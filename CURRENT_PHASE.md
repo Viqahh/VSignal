@@ -5,11 +5,16 @@ Gate 4A passed on the isolated Monex-Demo terminal. Gate 4B has no broker
 execution proof: five bounded transport intents were reconciled as
 `NOT_PLACED` after command expiry, complete flat broker history and absent
 durable EA claims. The last two commands reached the terminal file bridge but
-the EA did not claim them. Gate 4C remains unauthorized and unstarted. The
+the EA did not claim them. The pre-claim cause is proven offline: all five
+intents requested IOC while the broker reports FOK-only filling flags (`1`).
+The bridge now exports filling and stop rules, plans supported FOK, and records
+explicit refusal codes. Both read-only and send-gated EA builds compiled with
+zero errors or warnings; no-send contract checks cover fresh and stale ticks.
+Gate 4C remains unauthorized and unstarted. The
 kill switch is ON, the send EA and diagnostic sample command are removed, and
 the isolated terminal, engine and agent are stopped. A fresh one-order approval
-is required only after the EA pre-claim refusal is identified and checked
-offline. Raw evidence stays outside Git in
+is required before any new Gate 4B submission. The fixed EA has not been
+installed for live sending. Raw evidence stays outside Git in
 `../Phase3-Demo-UAT-Evidence-20261118`; see
 `docs/HANDOFF_CODEX_PHASE3_DEMO.md` for sanitized details.
 

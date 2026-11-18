@@ -225,12 +225,27 @@ class DemoSpec(BaseModel):
     digits: int = Field(ge=1, le=8)
     commission_per_lot: Decimal = Field(ge=0)
     trade_allowed: bool
+    filling_flags: int | None = Field(default=None, ge=0, le=7)
+    stop_level_points: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def range_is_valid(self):
         if self.volume_max < self.volume_min:
             raise ValueError("Demo volume range inverted")
         return self
+
+
+def demo_order_rules(raw: dict) -> tuple[str, Decimal]:
+    spec = DemoSpec.model_validate(raw)
+    if spec.filling_flags is None or spec.stop_level_points is None:
+        raise BrokerUnavailable("Demo filling or stop rule was not exported")
+    if spec.filling_flags & 2:
+        filling = "ORDER_FILLING_IOC"
+    elif spec.filling_flags & 1:
+        filling = "ORDER_FILLING_FOK"
+    else:
+        raise BrokerUnavailable("Demo broker supports neither IOC nor FOK")
+    return filling, spec.point * spec.stop_level_points
 
 
 def uat_planned_max_loss(direction: str, lot: Decimal, entry: Decimal, sl: Decimal,
@@ -463,9 +478,11 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         quote = self.quote()
         if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
             raise ExecutionNotAuthorized("Demo quote is older than five seconds")
+        filling, minimum_stop = demo_order_rules(self._data["symbol_spec"])
         request = build_order_request(
             intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
-            quote=quote, spec=self.spec(),
+            quote=quote, spec=self.spec(), min_stop_distance=minimum_stop,
+            filling=filling,
         )
         payload = request.as_dict()
         if self.smoke_approval is not None:
@@ -526,6 +543,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         quote = self.quote()
         if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
             raise BrokerUnavailable("Demo close quote is stale")
+        filling, _ = demo_order_rules(self._data["symbol_spec"])
         self.commands.queue(key, {
             "action": "TRADE_ACTION_DEAL", "close_only": "1",
             "symbol": self.spec().symbol, "position": position.ticket,
@@ -534,7 +552,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             "price": str(quote.bid if position.direction == "BUY" else quote.ask),
             "deviation": DEFAULT_DEVIATION_POINTS, "magic": VSIGNAL_MAGIC,
             "comment": intent_comment(intent_id), "type_time": "ORDER_TIME_GTC",
-            "type_filling": "ORDER_FILLING_IOC",
+            "type_filling": filling,
         }, now)
         return None
 

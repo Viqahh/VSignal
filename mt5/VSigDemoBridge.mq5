@@ -133,6 +133,8 @@ void ExportState()
       +"\"point\":\""+Number(point,digits)+"\","
       +"\"digits\":"+IntegerToString(digits)+","
       +"\"commission_per_lot\":\""+Number(MathMax(0,ApprovedCommissionPerLot),2)+"\","
+      +"\"filling_flags\":"+IntegerToString((int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_FILLING_MODE))+","
+      +"\"stop_level_points\":"+IntegerToString((int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_STOPS_LEVEL))+","
       +"\"trade_allowed\":"+(tradable ? "true" : "false")+"},"
       +"\"pending_orders_total\":"+IntegerToString(pending_orders_total)+","
       +"\"positions_total\":"+IntegerToString(positions_total)+",\"positions\":[";
@@ -199,6 +201,16 @@ string Field(const string body, const string name)
    return found;
 }
 
+void Refuse(const string id, const string reason)
+{
+   string key = Hex(id,64) ? id : "unknown";
+   string path = "VSignalDemoRefusal_"+key+".txt";
+   if(FileIsExist(path)) return;
+   Publish("VSignalDemoRefusal.part", path,
+           "command_id="+key+"\r\nreason="+reason+"\r\n", false);
+   Print("VSignal Demo command refused: "+reason);
+}
+
 void Receipt(const string id, const uint retcode, const ulong order,
              const ulong deal, const ulong position)
 {
@@ -214,34 +226,48 @@ void ProcessCommand()
 #ifndef VSIGNAL_DEMO_ORDER_SEND
    return;
 #else
-   if(ReadOnlyOnly || !Identity() || ApprovedCommissionPerLot < 0
-      || !FileIsExist(COMMAND_FILE)) return;
+   if(!FileIsExist(COMMAND_FILE)) return;
+   if(ReadOnlyOnly) { Refuse("", "SEND_DISABLED"); return; }
+   if(!Identity()) { Refuse("", "ACCOUNT_IDENTITY"); return; }
+   if(ApprovedCommissionPerLot < 0) { Refuse("", "COMMISSION_UNREVIEWED"); return; }
    int file = FileOpen(COMMAND_FILE, FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
-   if(file == INVALID_HANDLE) return;
+   if(file == INVALID_HANDLE) { Refuse("", "COMMAND_OPEN_FAILED"); return; }
    string body = "";
    while(!FileIsEnding(file)) body += FileReadString(file)+"\n";
    FileClose(file);
    string id = Field(body,"command_id");
-   if(!Hex(id,64) || Field(body,"account_binding") != AccountBinding
-      || (long)StringToInteger(Field(body,"account_login")) != ApprovedAccountLogin
-      || Field(body,"symbol") != SYMBOL_NAME
-      || Field(body,"action") != "TRADE_ACTION_DEAL"
-      || Field(body,"magic") != IntegerToString(VSIGNAL_MAGIC)
-      || !SafeComment(Field(body,"comment"))
-      || Field(body,"type_time") != "ORDER_TIME_GTC"
-      || TimeGMT() > (datetime)StringToInteger(Field(body,"expires_epoch"))
-      || (datetime)StringToInteger(Field(body,"expires_epoch")) > TimeGMT()+45) return;
-   if(Field(body,"uat_only") == "1" && (PositionsTotal()!=0 || OrdersTotal()!=0)) return;
+   if(!Hex(id,64)) { Refuse(id, "COMMAND_ID_INVALID"); return; }
+   if(Field(body,"account_binding") != AccountBinding)
+   { Refuse(id, "ACCOUNT_BINDING_MISMATCH"); return; }
+   if((long)StringToInteger(Field(body,"account_login")) != ApprovedAccountLogin)
+   { Refuse(id, "ACCOUNT_LOGIN_MISMATCH"); return; }
+   if(Field(body,"symbol") != SYMBOL_NAME) { Refuse(id, "SYMBOL_MISMATCH"); return; }
+   if(Field(body,"action") != "TRADE_ACTION_DEAL")
+   { Refuse(id, "ACTION_INVALID"); return; }
+   if(Field(body,"magic") != IntegerToString(VSIGNAL_MAGIC))
+   { Refuse(id, "MAGIC_INVALID"); return; }
+   if(!SafeComment(Field(body,"comment"))) { Refuse(id, "COMMENT_INVALID"); return; }
+   if(Field(body,"type_time") != "ORDER_TIME_GTC")
+   { Refuse(id, "TIME_TYPE_INVALID"); return; }
+   datetime expires = (datetime)StringToInteger(Field(body,"expires_epoch"));
+   if(TimeGMT() > expires) { Refuse(id, "COMMAND_EXPIRED"); return; }
+   if(expires > TimeGMT()+45) { Refuse(id, "EXPIRY_TOO_FAR"); return; }
+   if(Field(body,"uat_only") == "1" && (PositionsTotal()!=0 || OrdersTotal()!=0))
+   { Refuse(id, "UAT_BOOK_NOT_FLAT"); return; }
    string claim = "VSignalDemoClaim_"+id+".txt";
-   if(FileIsExist(claim) || FileIsExist("VSignalDemoReceipt_"+id+".txt")) return;
+   if(FileIsExist(claim)) { Refuse(id, "DUPLICATE_CLAIM"); return; }
+   if(FileIsExist("VSignalDemoReceipt_"+id+".txt"))
+   { Refuse(id, "ALREADY_RECEIPTED"); return; }
    bool buy = Field(body,"type") == "ORDER_TYPE_BUY";
-   if(!buy && Field(body,"type") != "ORDER_TYPE_SELL") return;
+   if(!buy && Field(body,"type") != "ORDER_TYPE_SELL")
+   { Refuse(id, "SIDE_INVALID"); return; }
    bool closing = Field(body,"close_only") == "1";
    ulong position_ticket = 0;
    if(closing)
    {
       string position_text = Field(body,"position");
-      if(position_text == "" || StringLen(position_text) > 20) return;
+      if(position_text == "" || StringLen(position_text) > 20)
+      { Refuse(id, "CLOSE_POSITION_INVALID"); return; }
       position_ticket = (ulong)StringToInteger(position_text);
       if(position_ticket == 0 || !PositionSelectByTicket(position_ticket)
          || PositionGetString(POSITION_SYMBOL) != SYMBOL_NAME
@@ -249,39 +275,57 @@ void ProcessCommand()
          || PositionGetString(POSITION_COMMENT) != Field(body,"comment")
          || PositionGetDouble(POSITION_SL) <= 0
          || (buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_SELL)
-         || (!buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_BUY)) return;
+         || (!buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_BUY))
+      { Refuse(id, "CLOSE_OWNERSHIP_MISMATCH"); return; }
    }
    double lot = StringToDouble(Field(body,"volume"));
    double sl = StringToDouble(Field(body,"sl"));
    double tp = StringToDouble(Field(body,"tp"));
    double requested = StringToDouble(Field(body,"price"));
    MqlTick tick;
-   if(!SymbolInfoTick(SYMBOL_NAME,tick) || tick.bid <= 0 || tick.ask < tick.bid
-      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) < 0
-      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) > 5) return;
+   if(!SymbolInfoTick(SYMBOL_NAME,tick) || tick.bid <= 0 || tick.ask < tick.bid)
+   { Refuse(id, "TICK_INVALID"); return; }
+   if(TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) < 0
+      || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) > 5)
+   { Refuse(id, "TICK_STALE_OR_FUTURE"); return; }
    double point = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_POINT);
    double step = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_STEP);
    double price = buy ? tick.ask : tick.bid;
    int deviation = (int)StringToInteger(Field(body,"deviation"));
    double minimum_stop = SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_STOPS_LEVEL)*point;
-   if(SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_MODE) != SYMBOL_TRADE_MODE_FULL
-      || lot < SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_MIN)
-      || lot > SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_MAX)
-      || step <= 0 || MathAbs(lot/step-MathRound(lot/step)) > 0.000001
-      || deviation < 0 || deviation > 1000 || MathAbs(price-requested) > deviation*point
-      || !MathIsValidNumber(lot) || !MathIsValidNumber(sl)
-      || !MathIsValidNumber(tp) || !MathIsValidNumber(requested)
-      || (closing && MathAbs(lot-PositionGetDouble(POSITION_VOLUME)) > 0.000001)
-      || (!closing && (sl <= 0 || tp <= 0 ||
-         (buy && !(sl < tick.bid-minimum_stop && tp > tick.bid+minimum_stop)) ||
-         (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop))))) return;
+   if(SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_MODE) != SYMBOL_TRADE_MODE_FULL)
+   { Refuse(id, "BROKER_TRADE_DISABLED"); return; }
+   if(!MathIsValidNumber(lot) || !MathIsValidNumber(sl)
+      || !MathIsValidNumber(tp) || !MathIsValidNumber(requested))
+   { Refuse(id, "NUMERIC_INVALID"); return; }
+   if(lot < SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_MIN)
+      || lot > SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_MAX))
+   { Refuse(id, "VOLUME_OUT_OF_RANGE"); return; }
+   if(step <= 0 || MathAbs(lot/step-MathRound(lot/step)) > 0.000001)
+   { Refuse(id, "VOLUME_STEP_INVALID"); return; }
+   if(point <= 0 || deviation < 0 || deviation > 1000)
+   { Refuse(id, "DEVIATION_INVALID"); return; }
+   if(MathAbs(price-requested) > deviation*point)
+   { Refuse(id, "QUOTE_MOVED"); return; }
+   if(closing && MathAbs(lot-PositionGetDouble(POSITION_VOLUME)) > 0.000001)
+   { Refuse(id, "CLOSE_VOLUME_MISMATCH"); return; }
+   if(!closing)
+   {
+      if(sl <= 0 || tp <= 0) { Refuse(id, "PROTECTIVE_EXIT_MISSING"); return; }
+      if((buy && !(sl < tick.bid-minimum_stop && tp > tick.bid+minimum_stop))
+         || (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop)))
+      { Refuse(id, "PROTECTIVE_EXIT_DISTANCE"); return; }
+   }
    string fill = Field(body,"type_filling");
    int modes = (int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_FILLING_MODE);
+   if(fill != "ORDER_FILLING_IOC" && fill != "ORDER_FILLING_FOK")
+   { Refuse(id, "FILL_INVALID"); return; }
    if((fill == "ORDER_FILLING_IOC" && (modes & SYMBOL_FILLING_IOC)==0)
-      || (fill == "ORDER_FILLING_FOK" && (modes & SYMBOL_FILLING_FOK)==0)) return;
-   if(fill != "ORDER_FILLING_IOC" && fill != "ORDER_FILLING_FOK") return;
+      || (fill == "ORDER_FILLING_FOK" && (modes & SYMBOL_FILLING_FOK)==0))
+   { Refuse(id, "FILL_UNSUPPORTED"); return; }
    // Claim before broker call. A crash can strand one intent, never replay it.
-   if(!Publish("VSignalDemoClaim.part", claim, id, false)) return;
+   if(!Publish("VSignalDemoClaim.part", claim, id, false))
+   { Refuse(id, "CLAIM_PUBLISH_FAILED"); return; }
    MqlTradeRequest request = {};
    MqlTradeResult result = {};
    request.action = TRADE_ACTION_DEAL;

@@ -22,15 +22,26 @@ Phase 2 live monitoring PASS and its recovered one-bar M15 miss remain accepted.
   A send-enabled isolated EA compiled with zero errors and warnings. A
   no-send diagnostic build showed the command file visible and its identity,
   account, side and comment fields parsing correctly; the sample expiry was
-  intentionally false. The remaining pre-claim refusal is not yet identified.
-  The next-tick EA experiment did not produce a claim and was not committed.
+  intentionally false. The next-tick EA experiment did not produce a claim
+  and was not committed.
+- All five intent payloads requested `ORDER_FILLING_IOC`. A no-send MQL
+  broker-spec probe reported `SYMBOL_FILLING_MODE=1` (FOK only) and a 1-point
+  stop level. The EA's `FILL_UNSUPPORTED` pre-claim condition explains the two
+  commands that reached it; the first three stopped upstream. The fixed state
+  export carries filling flags and
+  stop level; the platform selects FOK, checks the same rule at preview and
+  pickup, and fails closed if the rule is absent. The EA records a reason code
+  for every pre-claim refusal. Both edited EA paths compiled offline with zero
+  errors or warnings; binaries, logs and sources are retained outside Git as
+  `offline-rootfix-*`. A targeted no-send command-contract check produced a
+  FOK command, accepted a 2 s tick and rejected a 7 s tick. No order was sent.
 - All order approvals have expired. Kill is ON and ordinary execution is
   DISABLED. The isolated terminal, agent and engine are stopped; the
   read-only EA, startup preset and `AllowLiveTrading=0` configuration are
   restored. StarEA was untouched. Raw evidence and secrets are restricted to
   `../Phase3-Demo-UAT-Evidence-20261118`, outside Git.
 
-Gate 4B requires a proven EA pre-claim fix, one fresh owner-approved Demo
+Gate 4B requires one fresh owner-approved Demo
 order, actual broker receipt and ledger/position reconciliation. Gate 4C
 requires its separate consolidated authorization after Gate 4B passes.
 
@@ -113,7 +124,7 @@ switch on until the applicable gate is explicitly authorized.
    balance/equity/positions/P&L/dashboard updates, and safe teardown. Zero
    paid data calls and notifications unless separately authorized.
 
-**Unresolved live-only work:** The terminal's pre-claim refusal, supported
-stop/fill behavior, one real Demo receipt and autonomous M15/H1 acceptance.
+**Unresolved live-only work:** Live confirmation of the corrected pre-claim
+path, one real Demo receipt and autonomous M15/H1 acceptance.
 The earlier order approvals are expired. Do not call Phase 3 live PASS until
 Gate 4B and Gate 4C pass under fresh, separate authorizations.

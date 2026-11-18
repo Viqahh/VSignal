@@ -39,7 +39,8 @@ def state(now: datetime, **changes) -> dict:
         "symbol_spec": {"symbol": "XAUUSD.m", "volume_min": "0.01",
                         "volume_step": "0.01", "volume_max": "20", "contract_size": "100",
                         "digits": 2, "point": "0.01", "commission_per_lot": "0",
-                        "trade_allowed": True},
+                        "trade_allowed": True, "filling_flags": 3,
+                        "stop_level_points": 1},
         "positions_total": 0, "positions": [], "pending_orders_total": 0,
         "history_complete": True,
         "history_from_utc": (now-timedelta(days=1)).isoformat(),
@@ -72,6 +73,17 @@ def receipt(command_id: str, code: int, now: datetime, **ids):
             "retcode_name": name, "order_ticket": ids.get("order_ticket"),
             "deal_ticket": ids.get("deal_ticket"), "position_id": ids.get("position_id"),
             "observed_utc": now.isoformat()}
+
+
+def test_demo_order_rules_fail_closed_without_broker_capabilities():
+    spec = state(NOW())["symbol_spec"]
+    assert demo_bridge.demo_order_rules(spec | {"filling_flags": 1})[0] == "ORDER_FILLING_FOK"
+    assert demo_bridge.demo_order_rules(spec | {"filling_flags": 2})[0] == "ORDER_FILLING_IOC"
+    with pytest.raises(BrokerUnavailable):
+        demo_bridge.demo_order_rules(spec | {"filling_flags": 0})
+    with pytest.raises(BrokerUnavailable):
+        demo_bridge.demo_order_rules({key: value for key, value in spec.items()
+                                      if key != "filling_flags"})
 
 
 def test_standard_demo_commission_is_rounded_per_settled_side():
@@ -157,6 +169,7 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     now = NOW()
     book = state(now)
     book["symbol_spec"]["commission_per_lot"] = "1.00"
+    book["symbol_spec"]["filling_flags"] = 1
     workspace.demo_state_path().write_text(json.dumps(book))
     ledger = workspace.store()
     ledger.set_connection({"kind": "MT5_LOCAL"})
@@ -199,6 +212,7 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     commands = DemoCommands(store.open, workspace.user_id)
     pending = commands.pending(NOW())
     assert len(pending) == 1 and pending[0]["request"]["smoke_only"] == "1"
+    assert pending[0]["request"]["type_filling"] == "ORDER_FILLING_FOK"
     assert datetime.fromisoformat(pending[0]["expires_utc"]) <= approval.valid_until_utc
     ledger.set_killed(True)
     assert not account.client.get("/api/platform/agent/demo/commands",
@@ -206,6 +220,16 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     ledger.set_killed(False)
     assert account.client.get("/api/platform/agent/demo/commands",
                               headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), tick_at_utc=(NOW()-timedelta(seconds=2)).isoformat(),
+        symbol_spec=book["symbol_spec"])))
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), tick_at_utc=(NOW()-timedelta(seconds=7)).isoformat(),
+        symbol_spec=book["symbol_spec"])))
+    assert not account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()["commands"]
     workspace.demo_state_path().write_text(json.dumps(state(
         NOW(), bid="2700.01", ask="2700.21", symbol_spec=book["symbol_spec"])))
     assert account.client.get("/api/platform/agent/demo/commands",
@@ -221,6 +245,7 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     command_file = demo_terminal.write_command(tmp_path, pending[0], binding=BINDING,
                                                login="1234")
     assert b"smoke_only=1" in command_file.read_bytes()
+    assert b"type_filling=ORDER_FILLING_FOK" in command_file.read_bytes()
     again = account.post("/exec/demo-smoke/submit")
     assert again.status_code == 409
     assert len(commands.pending(NOW())) == 1

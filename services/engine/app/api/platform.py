@@ -631,7 +631,10 @@ class SmokeSide(BaseModel):
 def _demo_smoke_preview(store: Store, principal: Principal, workspace: Workspace,
                         side: str, now: datetime, issued: datetime, nonce: str):
     """Owner-selected Demo transport check; never a canonical market decision."""
-    from app.platform.demo_bridge import DemoCommands, DemoSpec, Mt5DemoBroker, uat_planned_max_loss
+    from app.platform.demo_bridge import (
+        DemoCommands, DemoSpec, Mt5DemoBroker, demo_order_rules, uat_planned_max_loss,
+    )
+    from app.local_gold_mt5_exec import build_order_request
 
     if config.synthetic():
         raise HTTPException(403, "real Demo terminal required")
@@ -661,6 +664,13 @@ def _demo_smoke_preview(store: Store, principal: Principal, workspace: Workspace
         entry = quote.ask if side == "BUY" else quote.bid
         if plan.lot is None or plan.lot != Decimal("0.01") or plan.sl is None or plan.tp is None:
             raise BrokerUnavailable("smoke lot or protective exits cannot be planned")
+        filling, minimum_stop = demo_order_rules(broker._data["symbol_spec"])
+        build_order_request(
+            intent_id=f"MT5_DEMO:SMOKE:{side}:{issued.isoformat()}",
+            direction=side, lot=plan.lot, sl=plan.sl, tp=plan.tp,
+            quote=quote, spec=broker.spec(), min_stop_distance=minimum_stop,
+            filling=filling,
+        )
         loss = uat_planned_max_loss(side, plan.lot, entry, plan.sl, spec)
         if loss > Decimal("10") or loss > plan.risk_budget - ledger.exposure(broker.spec(), now)["used"]:
             raise BrokerUnavailable("smoke planned loss exceeds the cash or daily risk cap")
@@ -935,7 +945,9 @@ def _demo_agent(request: Request, *, sending: bool = False):
 @router.get("/agent/demo/commands")
 def agent_demo_commands(request: Request) -> dict:
     from app.platform import demo_bridge
-    from app.platform.demo_bridge import DemoCommands, DemoSpec, Mt5DemoBroker, uat_planned_max_loss
+    from app.platform.demo_bridge import (
+        DemoCommands, DemoSpec, Mt5DemoBroker, demo_order_rules, uat_planned_max_loss,
+    )
     from app.local_gold_mt5_exec import DEFAULT_DEVIATION_POINTS, intent_comment
 
     store, principal, workspace, approval = _demo_agent(request, sending=True)
@@ -996,9 +1008,11 @@ def agent_demo_commands(request: Request) -> dict:
             entry = quote.ask if smoke.side == "BUY" else quote.bid
             try:
                 spec = DemoSpec.model_validate(terminal._data["symbol_spec"])
+                filling, _ = demo_order_rules(terminal._data["symbol_spec"])
                 deviation = int(request["deviation"])
                 return (timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
                         and spec.commission_per_lot == Decimal("1.00")
+                        and request["type_filling"] == filling
                         and 0 <= deviation <= DEFAULT_DEVIATION_POINTS
                         and abs(entry - smoke.entry_quote) <= deviation * spec.point
                         and uat_planned_max_loss(smoke.side, smoke.lot, smoke.entry_quote,
@@ -1008,7 +1022,7 @@ def agent_demo_commands(request: Request) -> dict:
                         and Decimal(request["price"]) == smoke.entry_quote
                         and Decimal(request["sl"]) == smoke.sl
                         and Decimal(request["tp"]) == smoke.tp)
-            except (KeyError, InvalidOperation, TypeError, ValueError):
+            except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
                 return False
         if not ordinary_current:
             return False
