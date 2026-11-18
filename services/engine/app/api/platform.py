@@ -1505,7 +1505,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             broker_detail = str(exc)[:300]
     connected_account = None
     connected_positions: list[dict] = []
-    if connection.get("kind") == "MT5_LOCAL" and exec_settings.mode == "SIMULATED":
+    if connection.get("kind") == "MT5_LOCAL":
         try:
             from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 

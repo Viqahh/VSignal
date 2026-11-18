@@ -104,6 +104,7 @@ def test_disabled_execution_still_reads_bound_demo_account(account, deployment, 
     assert broker.account().login_masked == "****123"
     assert ledger.settings().mode == "DISABLED"
     assert account.dashboard()["execution"]["account"]["login_masked"] == "****123"
+    assert account.dashboard()["execution"]["connected_account"]["login_masked"] == "****123"
     with store.open() as db:
         db.execute("UPDATE agents SET last_seen=NULL WHERE user_id=?", (workspace.user_id,))
     with pytest.raises(BrokerUnavailable, match="not reporting"):

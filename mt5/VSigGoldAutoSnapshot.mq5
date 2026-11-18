@@ -36,6 +36,8 @@ string BAR_CLAIM_FILE = "VSignal_MT5_2A_bar.claim";
 string SNAPSHOT_PART_FILE = "VSignal_MT5_2A_snapshot.part";
 string HISTORY_FILE = "VSignal_MT5_2A_history.csv";
 string HISTORY_PART_FILE = "VSignal_MT5_2A_history.part";
+string ARMED_CHALLENGE = "";
+long ARMED_TICK_MSC = 0;
 
 bool ReadClaim(long &claimed)
 {
@@ -307,7 +309,10 @@ void OnTimer()
       return;
    }
    if(claimed == (long)bar.time)
+   {
+      ARMED_CHALLENGE = "";
       return;  // One file per completed bar: this one is already claimed.
+   }
    if(claimed > (long)bar.time)
    {
       // The chart series moved backwards. Bars only ever move forward, so this
@@ -324,6 +329,7 @@ void OnTimer()
    }
    if(challenge == "")
    {
+      ARMED_CHALLENGE = "";
       // An automatic capture with no challenge could never be bound to a
       // request, so it is never written at all.
       Print("VSignal auto snapshot refused: no capture challenge to echo");
@@ -343,6 +349,15 @@ void OnTimer()
       Print("VSignal auto snapshot refused: tick outside the running candle");
       return;
    }
+   // A timer may read the last quote just before the nonce arrived; wait for a new broker tick.
+   if(ARMED_CHALLENGE != challenge)
+   {
+      ARMED_CHALLENGE = challenge;
+      ARMED_TICK_MSC = tick.time_msc;
+      return;
+   }
+   if(tick.time_msc <= ARMED_TICK_MSC)
+      return;
 
    string sessions = "";
    int session_count = 0;
@@ -440,4 +455,13 @@ void OnTimer()
       return;
    }
    Print("VSignal auto snapshot saved in terminal-local MQL5/Files: ", filename);
+   ARMED_CHALLENGE = "";
+}
+
+void OnTick()
+{
+   if(ARMED_CHALLENGE == "") return;
+   MqlTick tick;
+   if(SymbolInfoTick(SYMBOL_NAME, tick) && tick.time_msc > ARMED_TICK_MSC)
+      OnTimer();
 }
