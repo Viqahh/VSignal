@@ -141,7 +141,7 @@ class TerminalBridge:
         self._state_mtime = 0
 
     def tick(self) -> None:
-        if time.monotonic() - self._last < 15:
+        if time.monotonic() - self._last < (1 if HOST_DEMO_SMOKE_REVIEW_ID else 15):
             return
         self._last = time.monotonic()
         for path in self.directory.glob(f"{RECEIPT_PREFIX}*.txt"):

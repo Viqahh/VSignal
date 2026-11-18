@@ -636,3 +636,24 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
                                          mobile_id="WRONG123")
     with pytest.raises(ValueError, match="differs"):
         other._mobile()
+
+
+def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkeypatch):
+    calls = []
+
+    class Backend:
+        def demo_commands(self):
+            calls.append(1)
+            return {"state": "NOT_AUTHORIZED"}
+
+    clock = [100.0]
+    monkeypatch.setattr(demo_terminal.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    bridge.tick()
+    clock[0] += 1
+    bridge.tick()
+    assert len(calls) == 1
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_SMOKE_REVIEW_ID", "review")
+    bridge.tick()
+    assert len(calls) == 2
