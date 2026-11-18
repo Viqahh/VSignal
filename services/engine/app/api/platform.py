@@ -935,8 +935,8 @@ def _demo_agent(request: Request, *, sending: bool = False):
 @router.get("/agent/demo/commands")
 def agent_demo_commands(request: Request) -> dict:
     from app.platform import demo_bridge
-    from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
-    from app.local_gold_mt5_exec import intent_comment
+    from app.platform.demo_bridge import DemoCommands, DemoSpec, Mt5DemoBroker, uat_planned_max_loss
+    from app.local_gold_mt5_exec import DEFAULT_DEVIATION_POINTS, intent_comment
 
     store, principal, workspace, approval = _demo_agent(request, sending=True)
     ledger = workspace.store()
@@ -995,9 +995,14 @@ def agent_demo_commands(request: Request) -> dict:
             quote = terminal.quote()
             entry = quote.ask if smoke.side == "BUY" else quote.bid
             try:
+                spec = DemoSpec.model_validate(terminal._data["symbol_spec"])
+                deviation = int(request["deviation"])
                 return (timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
-                        and Decimal(terminal._data["symbol_spec"]["commission_per_lot"]) == Decimal("1.00")
-                        and entry == smoke.entry_quote
+                        and spec.commission_per_lot == Decimal("1.00")
+                        and 0 <= deviation <= DEFAULT_DEVIATION_POINTS
+                        and abs(entry - smoke.entry_quote) <= deviation * spec.point
+                        and uat_planned_max_loss(smoke.side, smoke.lot, smoke.entry_quote,
+                                                 smoke.sl, spec, deviation) <= smoke.max_cash_loss
                         and quote.ask - quote.bid <= smoke.max_spread
                         and Decimal(request["volume"]) == smoke.lot
                         and Decimal(request["price"]) == smoke.entry_quote

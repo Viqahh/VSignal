@@ -206,6 +206,15 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     ledger.set_killed(False)
     assert account.client.get("/api/platform/agent/demo/commands",
                               headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.01", ask="2700.21", symbol_spec=book["symbol_spec"])))
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.21", ask="2700.41", symbol_spec=book["symbol_spec"])))
+    assert not account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(book))
     with pytest.raises(PermissionError):
         demo_terminal.write_command(tmp_path, pending[0], binding=BINDING, login="1234")
     monkeypatch.setattr(demo_terminal, "HOST_DEMO_SMOKE_REVIEW_ID", approval.review_id)
