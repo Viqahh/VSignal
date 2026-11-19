@@ -1,5 +1,34 @@
 # Phase 3 Full Auto Trading Demo — offline handoff
 
+## Quote freshness diagnosis and bounded startup wait — 19 Nov 2026
+
+After the evening Gate 4C start refused a >5 s broker tick before kill
+release, a five-minute read-only probe used the existing bound MT5 bridge
+with command publication disabled. It sampled 299 EA books and relayed 15
+through the canonical engine endpoint, with no errors or orders. Tick age
+was 0.91–5.883 s (median 3.459 s, 53/299 over five seconds). The EA exported
+a current-second broker tick throughout, ruling out market inactivity in
+this period. File publication lag after its whole-second export timestamp
+was ~0.904 s. Agent pickup lag from the latest EA file to relay start was
+0.806 s median / 4.91 s max. Engine persistence took 5.71 ms median /
+14.62 ms max; HTTP roundtrip took 7.83 ms median / 15.9 ms max. Background
+relay intervals were ~20.1 s because a 15 s throttle met a 10 s host loop.
+The execution-cycle path already refreshes state independently of that
+background throttle. The evening start's instantaneous five-second check
+had an approximately one-in-six chance of landing between EA publications.
+
+`TerminalBridge.wait_for_fresh_quote` now waits at most 120 s for a fresh,
+account-bound EA tick and export, then relays the exact accepted book through
+the existing agent endpoint before the start script can release kill.
+Missing or stale data times out; malformed, future or mismatched evidence
+fails closed. Targeted tests cover delayed freshness, timeout, bound rejection,
+state relay and stale order refusal. The five-second execution guard and
+120 s observation bound were not changed. The prior evening start script
+was preserved as `gate4c_evening_start.attempt1.private.py`; its next-session
+copy uses the bounded wait. Probe cleanup removed its temporary read-only
+relay approval, leaving kill ON, execution DISABLED, no command, and no
+broker-first approval. Gate 4C still needs a new live authorization.
+
 ## Latest Gate 4C session and offline repair — 19 Nov 2026
 
 Gate 4B remains LIVE PASS. Gate 4C was separately authorized and ran from

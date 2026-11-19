@@ -1,5 +1,25 @@
 # Current Phase
 
+**Quote readiness repair (19 Nov 2026, read-only):** A five-minute isolated
+Monex-Demo timing probe collected 299 samples and 15 bound state relays with
+zero relay errors. Broker tick age was 0.91–5.883 s (median 3.459 s); 53
+samples exceeded the unchanged five-second execution guard. Every EA export
+contained a tick in the same whole second, so market inactivity was not the
+cause. EA file publication followed its whole-second `read_at_utc` by about
+0.904 s; agent pickup of the latest file took 0.806 s median, 4.91 s max;
+engine persistence after relay began took 5.71 ms median, 14.62 ms max.
+The background relay ran every ~20.1 s because the 15 s bridge throttle was
+checked on a 10 s host loop. The execution-cycle path already bypasses that
+throttle; the failed one-shot startup preflight caught the EA timer just
+before its next five-second publication. Startup now waits up to 120 s for a
+fresh, account-bound tick and relays that exact book before kill can be
+released. Timeout or invalid evidence fails closed. The live five-second
+execution guard, observation bound and order safeguards are unchanged. Probe
+cleanup restored kill ON, execution DISABLED, and no approvals or command.
+Raw timing evidence is outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/gate4c-quote-probe.private.jsonl`.
+Gate 4C remains PARTIAL pending a new authorized live session.
+
 **Latest Gate 4C checkpoint (19 Nov 2026, after mandatory 15:45 WIB pause):
 PARTIAL; live execution remains stopped.** The independent pause engaged kill,
 disabled execution and monitoring, and removed Demo approvals at 15:44:45 WIB.

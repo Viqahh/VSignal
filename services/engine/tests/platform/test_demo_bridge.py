@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -799,6 +800,31 @@ def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):
     path.write_text(json.dumps(state(NOW(), account_binding="wrong")))
     with pytest.raises(ValueError, match="binding mismatch"):
         bridge.refresh_state()
+
+
+def test_startup_wait_requires_fresh_quote_and_times_out_closed(tmp_path):
+    relayed = []
+
+    class Backend:
+        def demo_state(self, raw):
+            relayed.append(json.loads(raw)["tick_at_utc"])
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.STATE_FILE
+    path.write_text(json.dumps(state(NOW(), tick_at_utc=(NOW()-timedelta(seconds=8)).isoformat())))
+    with pytest.raises(TimeoutError, match="120-second startup bound"):
+        bridge.wait_for_fresh_quote(0.02)
+    assert relayed == []
+    with pytest.raises(ValueError, match="120 seconds"):
+        bridge.wait_for_fresh_quote(121)
+    timer = threading.Timer(0.05, lambda: path.write_text(json.dumps(state(NOW()))))
+    timer.start()
+    try:
+        assert bridge.wait_for_fresh_quote(0.5)["account_binding"] == BINDING
+    finally:
+        timer.join()
+    assert len(relayed) == 1
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
 
 
 def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkeypatch):

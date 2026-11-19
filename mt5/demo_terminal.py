@@ -201,6 +201,31 @@ class TerminalBridge:
             self.backend.demo_state(raw)
             self._state_mtime = mtime
 
+    def wait_for_fresh_quote(self, timeout_seconds: float = 120) -> dict:
+        """Relay a fresh EA book before a session can release its kill switch."""
+        if not 0 < timeout_seconds <= 120:
+            raise ValueError("startup quote wait exceeds the approved 120 seconds")
+        deadline = time.monotonic() + timeout_seconds
+        state = self.directory / STATE_FILE
+        while True:
+            if state.is_file():
+                raw = _read(state, 65536)
+                document = json.loads(raw)
+                if document.get("account_binding") != self.binding:
+                    raise ValueError("terminal account binding mismatch")
+                now = datetime.now(UTC)
+                tick = datetime.fromisoformat(document["tick_at_utc"])
+                exported = datetime.fromisoformat(document["read_at_utc"])
+                if (tick.tzinfo is not None and exported.tzinfo is not None
+                    and timedelta(0) <= now - tick <= timedelta(seconds=5)
+                    and timedelta(0) <= now - exported <= timedelta(seconds=5)):
+                    self.backend.demo_state(raw)
+                    return document
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("no fresh Demo quote within 120-second startup bound")
+            time.sleep(min(0.25, remaining))
+
     def _mobile(self) -> None:
         if not HOST_MOBILE_SEND_AUTHORIZED:
             return
