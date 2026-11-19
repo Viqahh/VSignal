@@ -1,5 +1,23 @@
 # Current Phase
 
+**Phase 3 Gate 4B LIVE PASS, Gate 4C NOT AUTHORIZED (19 Nov 2026).** The
+isolated Monex-Demo account filled one approved 0.01-lot XAUUSD.m SELL at
+3728.80 (order/position 110963412, deal 109422442, FOK/DONE 10009), with
+broker-side SL 3733.06 and TP 3723.06. The owner manually closed only that
+position at 3729.05 (deal 109422802). Full broker history and the authenticated
+ledger now agree: flat account, `CLOSED`, exit `OTHER`, gross −USD 0.25, actual
+entry+exit fees USD 0.10, net −USD 0.35. The balance fell by USD 0.35.
+No duplicate command or order. Kill ON, execution DISABLED, approvals revoked,
+engine and agent stopped, no-send EA attached, Algo Trading OFF. Raw evidence
+remains outside Git in `../Phase3-Demo-UAT-Evidence-20261118`.
+
+**Gate 4C calibration required:** the live broker charged USD 0.05 per side
+for 0.01 lot, equivalent to USD 5.00 per lot per side. The Gate 4B input of
+USD 1.00 per lot understated fees; the actual trade still stayed within the
+approved USD 6.02 planned loss cap. Update the owner-approved broker fee and
+compile the 342e58c send build before autonomous Demo authorization. Natural
+eligible M15/H1 signals only; no Gate 4C execution has started.
+
 **19 Nov Gate 4B preparation:** The exact no-send and send-gated 5725e66 EA
 builds compiled with zero errors and warnings; the send build is attached
 only to the isolated Demo chart. The authenticated engine and agent ran with

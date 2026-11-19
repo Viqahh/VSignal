@@ -140,10 +140,9 @@ switch on until the applicable gate is explicitly authorized.
    balance/equity/positions/P&L/dashboard updates, and safe teardown. Zero
    paid data calls and notifications unless separately authorized.
 
-**Unresolved live-only work:** Live confirmation of the corrected pre-claim
-path, one real Demo receipt and autonomous M15/H1 acceptance.
-The earlier order approvals are expired. Do not call Phase 3 live PASS until
-Gate 4B and Gate 4C pass under fresh, separate authorizations.
+**Remaining live work:** Gate 4B passed on 19 Nov 2026 (evidence below).
+Autonomous M15/H1 Gate 4C acceptance remains unstarted and requires a fresh,
+separate authorization. Do not call Phase 3 live PASS until Gate 4C passes.
 
 **19 Nov 2026 price-contract repair:** Owner-local `DemoApproval` now requires
 `max_deviation_points` and `max_spread`; the one-order smoke approval repeats the
@@ -172,3 +171,26 @@ preserves legacy claim rows and uses one immutable claim per review ID while
 blocking any prior in-flight command. The exact code revision must be loaded
 on engine/agent before a new one-order approval; no order or Gate 4C authority
 has been obtained.
+
+**19 Nov Gate 4B LIVE PASS:** With a fresh review ID and one approved command,
+the isolated Monex-Demo account filled a FOK 0.01-lot XAUUSD.m SELL at 3728.80.
+Broker receipt `DONE` 10009 named order/position 110963412 and entry deal
+109422442. The position had broker-side SL 3733.06 and TP 3723.06. The owner
+manually closed that exact position at 3729.05, broker deal 109422802. The
+bridge initially omitted this close because the manual exit deal had no
+VSignal magic; the corrected 342e58c read-only EA verifies ownership from
+the original entry and allocates entry fees across exit volume. It compiled
+with zero errors/warnings and exported the close. The durable ledger and
+authenticated dashboard show `CLOSED`, exit `OTHER`, gross −USD 0.25, actual
+entry+exit fees USD 0.10, net −USD 0.35; broker balance changed by −USD 0.35.
+The account is flat, kill ON, execution DISABLED, approvals revoked, agent and
+engine stopped, no-send EA attached and terminal Algo Trading OFF. Raw logs,
+command, receipt, state, owner approvals and dashboard are private outside Git.
+
+**Gate 4C prerequisite:** Actual commission was USD 0.05 per side at 0.01 lot,
+equivalent to USD 5.00 per lot per side, versus the Gate 4B EA input of USD
+1.00. Recalibrate the broker commission input and risk preview before any
+autonomous entry. Compile/install the 342e58c send build only with the
+separate Gate 4C authorization; do not reuse the 5725e66 send build. Renew
+M15/H1 monitoring policy, source rights, clock proof, session bounds and the
+broker-first execution approval. No Gate 4C signal or order was forced.
