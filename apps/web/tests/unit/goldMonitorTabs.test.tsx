@@ -253,6 +253,19 @@ describe("Gold Monitor five-tab interface", () => {
     expect(blocked.getByText("BLOCKED")).toBeInTheDocument();
   });
 
+  it("shows a refused Demo quote separately from its conservative risk entry", async () => {
+    const refused = { ...exec.orders[0], intent_id: "demo-refused", account_mode: "MT5_DEMO",
+      direction: "SELL", status: "REFUSED_BY_ADAPTER", ticket: null,
+      entry: "3731.13", planned_entry: "3733.13", sl: "3737.13", tp: "3727.13" };
+    await open({ ...exec, orders: [refused] as ExecView["orders"] });
+    tab("Trade History");
+    const table = within(await screen.findByRole("table"));
+    expect(table.getByText("3733.13")).toBeInTheDocument();
+    expect(table.queryByText("3731.13")).not.toBeInTheDocument();
+    expect(screen.getByText("Worst-case risk entry, no fill").parentElement)
+      .toHaveTextContent("3731.13");
+  });
+
   it("labels the win-rate sample and never merges account modes", async () => {
     await open({ ...exec, performance: {
       SIMULATED: exec.performance.SIMULATED,

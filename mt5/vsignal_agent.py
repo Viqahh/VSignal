@@ -480,9 +480,18 @@ class Pipeline:
         if len(challenge) != 32:
             raise CycleUnavailable(OBSERVATION_REFUSED, "challenge.malformed")
         capture = self.capture(timeframe, challenge)
-        observed = (self.backend.observe(timeframe, capture, self.capture.history(timeframe))
-                    if isinstance(self.capture, Mt5FileCapture)
-                    else self.backend.observe(timeframe, capture))
+        if isinstance(self.capture, Mt5FileCapture):
+            history = self.capture.history(timeframe)
+            if self.terminal_bridge is not None:
+                try:
+                    self.terminal_bridge.refresh_state()
+                except CycleUnavailable:
+                    raise
+                except (AgentError, OSError, ValueError) as failure:
+                    raise CycleUnavailable(CAPTURE_FAILED, "demo.state.refresh") from failure
+            observed = self.backend.observe(timeframe, capture, history)
+        else:
+            observed = self.backend.observe(timeframe, capture)
         state = str(observed.get("state") or "")
         if state == "CAPTURED_UNVERIFIED":
             return {"verification": "UNVERIFIED", "direction": None,
@@ -513,7 +522,10 @@ class Pipeline:
             try:
                 self.terminal_bridge.tick()
             except (CycleUnavailable, AgentError, OSError, ValueError) as failure:
-                print(json.dumps({"bridge": "DEGRADED", "reason": type(failure).__name__}),
+                print(json.dumps({"at_utc": datetime.now(UTC).isoformat(),
+                                  "bridge": "DEGRADED", "reason":
+                                  getattr(failure, "reason", type(failure).__name__),
+                                  "detail": getattr(failure, "detail", "")[:47]}),
                       file=sys.stderr)
 
         if time.monotonic() - self._last_report < REPORT_SECONDS:

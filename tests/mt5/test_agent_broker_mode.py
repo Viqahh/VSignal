@@ -7,10 +7,28 @@ from pathlib import Path
 from unittest import mock
 
 from mt5.local_gold_scheduler import Bounds, CycleUnavailable, MODE_MT5_BROKER, read_policy_window
-from mt5.vsignal_agent import AgentError, ApprovalMirror, Pipeline, REAL_DEPLOYMENT, main
+from mt5.vsignal_agent import AgentError, ApprovalMirror, Mt5FileCapture, Pipeline, REAL_DEPLOYMENT, main
 
 
 class BrokerAgentMode(unittest.TestCase):
+    def test_real_cycle_refreshes_broker_book_before_observation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sequence = []
+            backend = mock.Mock()
+            backend.challenge.return_value = {"challenge": "a" * 32}
+            backend.observe.side_effect = lambda *_: (sequence.append("observe") or {
+                "state": "OBSERVED", "cycle": {"verification": "BROKER_VERIFIED"},
+            })
+            bridge = mock.Mock()
+            bridge.refresh_state.side_effect = lambda: sequence.append("refresh")
+            capture = Mt5FileCapture(Path(folder))
+            with mock.patch.object(Mt5FileCapture, "__call__", return_value=b"capture"), \
+                 mock.patch.object(Mt5FileCapture, "history", return_value="history"):
+                answer = Pipeline(backend, capture, terminal_bridge=bridge)(
+                    "H1", datetime.now(UTC) - timedelta(hours=1))
+            self.assertEqual(answer["verification"], "BROKER_VERIFIED")
+            self.assertEqual(sequence, ["refresh", "observe"])
+
     def test_real_agent_refuses_paid_or_unconfigured_backend(self):
         class Capture:
             source = REAL_DEPLOYMENT

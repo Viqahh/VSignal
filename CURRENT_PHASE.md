@@ -1,6 +1,36 @@
 # Current Phase
 
-**Phase 3 Gate 4B LIVE PASS, Gate 4C NOT AUTHORIZED (19 Nov 2026).** The
+**Latest Gate 4C checkpoint (19 Nov 2026, after mandatory 15:45 WIB pause):
+PARTIAL; live execution remains stopped.** The independent pause engaged kill,
+disabled execution and monitoring, and removed Demo approvals at 15:44:45 WIB.
+The bound Monex-Demo account `****258` was flat with no pending order or
+VSignal command. No Gate 4C order reached MT5. The agent has been stopped;
+engine and web remain available only for offline checks. Do not resume live
+execution until the owner confirms arrival home and authorizes a new session.
+
+From 13:36 to the pause, eight M15 candles were `BROKER_VERIFIED NO_TRADE` and
+two H1 candles were `BROKER_VERIFIED SELL`. Both H1 AUTO intents were refused
+before command publication because the engine's Demo quote was over five
+seconds old. There were zero Gate 4C fills, closures or P/L changes. The
+apparently reversed stop/target distances in those ledger rows were a display
+error: `entry` held a conservative risk anchor two price units away from the
+broker quote. Actual planning used stop 4 and target 6 for both sides. The
+ledger now stores and shows the planned quote separately; no risk bound changed.
+The bridge refreshes the latest EA book before cycle observation; the five
+second quote guard remains. Agent degradation logs now carry timestamps and
+reason codes. Old logs lack both, so individual `CycleUnavailable` entries
+cannot all be assigned to the active window; the approved 15:45 revocation
+explains post-pause refusals. The three collector errors coincided with brief
+terminal account unavailability and did not create an in-session missed bar.
+Existing dashboard MISSED records all precede 13:36; the active agent's D5
+counters ended at zero missed bars and zero consecutive unhealthy cycles.
+The Next local origin and login error handling are repaired and confirmed in
+browser checks. Raw evidence remains outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/`. Gate 4C live acceptance has not passed.
+
+## Earlier checkpoints (retained for lineage)
+
+**Phase 3 Gate 4B LIVE PASS, Gate 4C preparation pending (earlier 19 Nov 2026).** The
 isolated Monex-Demo account filled one approved 0.01-lot XAUUSD.m SELL at
 3728.80 (order/position 110963412, deal 109422442, FOK/DONE 10009), with
 broker-side SL 3733.06 and TP 3723.06. The owner manually closed only that

@@ -170,14 +170,7 @@ class TerminalBridge:
                 f"alert_id={fields['alert_id']}\r\n".encode()
             ):
                 alert_path.unlink()
-        state = self.directory / STATE_FILE
-        if state.is_file() and state.stat().st_mtime_ns > self._state_mtime:
-            raw = _read(state, 65536)
-            document = json.loads(raw)
-            if document.get("account_binding") != self.binding:
-                raise ValueError("terminal account binding mismatch")
-            self.backend.demo_state(raw)
-            self._state_mtime = state.stat().st_mtime_ns
+        self.refresh_state()
         self._mobile()
         if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):
             return
@@ -195,6 +188,18 @@ class TerminalBridge:
             return
         for command in answer.get("commands", [])[:1]:
             write_command(self.directory, command, binding=self.binding, login=self.login)
+
+    def refresh_state(self) -> None:
+        """Publish the latest broker book before a decision can reach execution."""
+        state = self.directory / STATE_FILE
+        mtime = state.stat().st_mtime_ns if state.is_file() else 0
+        if mtime > self._state_mtime:
+            raw = _read(state, 65536)
+            document = json.loads(raw)
+            if document.get("account_binding") != self.binding:
+                raise ValueError("terminal account binding mismatch")
+            self.backend.demo_state(raw)
+            self._state_mtime = mtime
 
     def _mobile(self) -> None:
         if not HOST_MOBILE_SEND_AUTHORIZED:

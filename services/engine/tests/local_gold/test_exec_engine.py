@@ -176,6 +176,30 @@ def test_no_trade_is_never_converted_into_an_order(store, broker):
     assert gate(plan, "Canonical decision").state == "BLOCK"
 
 
+@pytest.mark.parametrize("direction", ["BUY", "SELL"])
+def test_manual_stop_target_and_risk_anchor_are_distinct(store, broker, direction):
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"),
+                     sl_distance=Decimal("4"), tp_distance=Decimal("6"))
+    sig = signal(direction)
+    plan = plan_entry(store=store, broker=broker, settings=policy,
+                      signal=sig, now=NOW, positions=())
+    assert plan.allowed
+    reference = plan.reference_price
+    assert reference is not None
+    assert plan.sl == reference + (Decimal("4") if direction == "SELL" else Decimal("-4"))
+    assert plan.tp == reference + (Decimal("-6") if direction == "SELL" else Decimal("6"))
+    store.save_settings(policy)
+    intent, detail = store.reserve_intent(
+        signal=sig, plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=policy,
+        entry_buffer=Decimal("2"),
+    )
+    assert intent, detail
+    row = store.orders()[0]
+    assert Decimal(row["planned_entry"]) == reference
+    assert Decimal(row["entry"]) == reference + (Decimal("2") if direction == "BUY" else Decimal("-2"))
+
+
 def test_direction_filter_refuses_the_opposite_side(store, broker):
     plan = plan_entry(store=store, broker=broker, settings=enabled(direction="SELL_ONLY"),
                       signal=signal("BUY"), now=NOW, positions=())

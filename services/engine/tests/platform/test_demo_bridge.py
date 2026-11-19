@@ -338,6 +338,38 @@ def test_stale_demo_quote_cannot_queue_order(account, deployment, monkeypatch):
     assert commands.for_intent(intent) is None
 
 
+def test_relayed_moving_quote_passes_only_within_approved_bound(
+    account, deployment, monkeypatch, tmp_path,
+):
+    store, workspace, approval = setup(account, deployment, monkeypatch)
+
+    class Backend:
+        def demo_state(self, raw):
+            workspace.demo_state_path().write_bytes(raw)
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    state_file = tmp_path / demo_terminal.STATE_FILE
+    state_file.write_text(json.dumps(state(NOW(), bid="2700.00", ask="2700.20")))
+    bridge.refresh_state()
+    # The next EA publication moves the bid, while the plan reference stays fixed.
+    state_file.write_text(json.dumps(state(NOW(), bid="2700.80", ask="2701.00")))
+    bridge.refresh_state()
+    commands = DemoCommands(store.open, workspace.user_id)
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, approval,
+                           account.device, NOW())
+    with pytest.raises(ExecutionNotAuthorized, match="price movement"):
+        broker.order_send(intent_id="too-far", direction="SELL", lot=Decimal("0.01"),
+                          sl=Decimal("2704.80"), tp=Decimal("2694.80"),
+                          reference_price=Decimal("2700.00"))
+    assert commands.for_intent("too-far") is None
+    # A plan whose reference remains within its own broker-point allowance queues once.
+    ack = broker.order_send(intent_id="within-bound", direction="SELL",
+                            lot=Decimal("0.01"), sl=Decimal("2704.80"),
+                            tp=Decimal("2694.80"), reference_price=Decimal("2700.70"))
+    assert ack.retcode == "QUEUED_UNCONFIRMED"
+    assert commands.for_intent("within-bound") is not None
+
+
 def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, monkeypatch, tmp_path):
     store, workspace, base = setup(account, deployment, monkeypatch)
     now = NOW()
@@ -744,6 +776,29 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
                                          mobile_id="WRONG123")
     with pytest.raises(ValueError, match="differs"):
         other._mobile()
+
+
+def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):
+    seen = []
+
+    class Backend:
+        def demo_state(self, raw):
+            seen.append(json.loads(raw)["bid"])
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.STATE_FILE
+    first = state(NOW(), bid="2700.00")
+    path.write_text(json.dumps(first))
+    bridge.refresh_state()
+    bridge.refresh_state()
+    second = state(NOW(), bid="2701.00")
+    path.write_text(json.dumps(second))
+    bridge.refresh_state()
+    assert seen == ["2700.00", "2701.00"]
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
+    path.write_text(json.dumps(state(NOW(), account_binding="wrong")))
+    with pytest.raises(ValueError, match="binding mismatch"):
+        bridge.refresh_state()
 
 
 def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkeypatch):

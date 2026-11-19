@@ -1,10 +1,62 @@
 # Phase 3 Full Auto Trading Demo — offline handoff
 
-**State:** LIVE UAT PARTIAL on `codex/phase2-unified` (2026-11-19).
-Gate 4A passed; Gate 4B has no broker receipt or position; Gate 4C is unstarted.
+## Latest Gate 4C session and offline repair — 19 Nov 2026
+
+Gate 4B remains LIVE PASS. Gate 4C was separately authorized and ran from
+13:36 WIB until the independent safety pause at 15:44:45 WIB. The pause
+engaged kill, disabled execution and monitoring, revoked Demo approvals and
+found Monex-Demo `****258` flat, with no pending order or VSignal command.
+The agent was stopped afterward. The owner has not authorized a post-pause
+restart. No live execution may resume on this checkpoint.
+
+Active-window evidence: M15 completed eight `BROKER_VERIFIED NO_TRADE`
+cycles (06:30–08:15 UTC bar opens); H1 completed two `BROKER_VERIFIED SELL`
+cycles (06:00 and 07:00 UTC bar opens). The two H1 AUTO intents were
+`REFUSED_BY_ADAPTER/NOT_AUTHORIZED` because the Demo quote was older than five
+seconds. Neither generated a terminal command, broker receipt, fill, closure
+or P/L. Balance stayed USD 9934.60; max open Gate 4C positions was zero.
+At pause, the 08:30 UTC M15 bar was rejected as `MONITORING_OFF`; it was not
+recorded as a verified cycle. In-window D5 counters had zero missed bars and
+zero consecutive unhealthy cycles. Dashboard MISSED entries were pre-session
+history (M15 through 06:00 UTC, H1 through 05:00 UTC).
+
+The broker book had been relayed on the 15-second host poll, which could leave
+the engine with a stale quote when a fresh decision arrived. The real capture
+path now relays the latest EA state immediately before observation and
+execution. The five-second quote guard, account binding, fill mode, price
+bounds, stop and risk checks remain unchanged. The H1 ledger's `entry` values
+(3731.13 and 3734.80) were conservative risk anchors, not planned quote or
+fill prices. The planned quotes were 3733.13 and 3736.80; those yield the
+approved SELL stops +4.00 and targets −6.00. New rows store `planned_entry`
+separately and the UI labels unfilled risk anchors. BUY and SELL formulas are
+covered by targeted offline tests.
+
+The shared agent log includes prior-session entries before its first STOPPED
+marker and current-session entries after it. It has no timestamps or refusal
+details, so the remaining `CycleUnavailable` lines cannot be reliably split
+between active and post-pause periods. The post-pause approval revocation
+would refuse bridge calls. Future bridge errors now include UTC time, reason
+and detail, preserving fail-closed behavior. The private collector saw three
+brief account-unavailable errors around broker connection losses; no active
+monitoring bar was missed. The local Next server had blocked `127.0.0.1`
+development resources, leaving the login form unhydrated. The allowed local
+origin and Indonesian 401 feedback are fixed; browser tests confirmed visible
+wrong-password feedback and a successful authenticated dashboard.
+
+Evidence: private `gate4c-live-dashboard.private.jsonl`, agent/collector/
+pause/engine logs, pause JSON, and browser screenshots in
+`../Phase3-Demo-UAT-Evidence-20261118/`. Raw evidence and credentials stay
+outside Git. Targeted tests cover quote relay/stale rejection, protective
+distances and risk anchors, browser proxy and history rendering. Gate 4C is
+PARTIAL and requires owner confirmation at home plus a new bounded live
+authorization before further acceptance.
+
+**State:** Gate 4A and 4B LIVE PASS; Gate 4C PARTIAL on
+`codex/phase2-unified` (2026-11-19). The latest checkpoint above controls
+the next live authorization boundary.
 Phase 2 live monitoring PASS and its recovered one-bar M15 miss remain accepted.
 
-## Live Demo evidence and current blocker (2026-11-19)
+## Earlier live Demo evidence and blockers (2026-11-19)
 
 - Gate 4A used authenticated web `:3017`, engine `:8018`, the bound isolated
   Monex-Demo account `****258`, automatic history and broker-only M15/H1

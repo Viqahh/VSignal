@@ -376,7 +376,7 @@ class ExecStore:
                     intent_id TEXT PRIMARY KEY,
                     created TEXT NOT NULL, trade_day TEXT NOT NULL,
                     account_mode TEXT NOT NULL, direction TEXT NOT NULL,
-                    lot TEXT NOT NULL, entry TEXT, sl TEXT, tp TEXT,
+                    lot TEXT NOT NULL, entry TEXT, planned_entry TEXT, sl TEXT, tp TEXT,
                     status TEXT NOT NULL, retcode TEXT, ticket TEXT,
                     refusals TEXT NOT NULL DEFAULT '[]',
                     signal_bar TEXT, signal_nonce TEXT,
@@ -398,6 +398,8 @@ class ExecStore:
             if "origin" not in columns:
                 db.execute("ALTER TABLE exec_orders ADD COLUMN origin TEXT NOT NULL "
                            "DEFAULT 'MANUAL'")
+            if "planned_entry" not in columns:
+                db.execute("ALTER TABLE exec_orders ADD COLUMN planned_entry TEXT")
 
     def state(self, key: str, default: str = "") -> str:
         with self._connect() as db:
@@ -446,11 +448,12 @@ class ExecStore:
         with self._connect() as db:
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
-                " origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?)",
+                " lot, entry, planned_entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
+                " origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot or Decimal("0")),
+                    str(plan.reference_price) if plan.reference_price else None,
                     str(plan.reference_price) if plan.reference_price else None,
                     str(plan.sl) if plan.sl else None, str(plan.tp) if plan.tp else None,
                     json.dumps(list(plan.refusals)),
@@ -675,11 +678,11 @@ class ExecStore:
                 )
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
+                " lot, entry, planned_entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
-                    signal.direction, str(plan.lot), str(worst_entry),
+                    signal.direction, str(plan.lot), str(worst_entry), str(plan.reference_price),
                     str(plan.sl), str(plan.tp),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
                     signal.nonce, signal.timeframe, origin,
@@ -712,6 +715,7 @@ class ExecStore:
     def orders(self, limit: int = 200) -> list[dict]:
         columns = (
             "intent_id", "created", "trade_day", "account_mode", "direction", "lot", "entry",
+            "planned_entry",
             "sl", "tp", "status", "retcode", "ticket", "refusals", "signal_bar", "signal_nonce",
             "closed", "exit_price", "exit_reason", "gross", "fees", "net", "timeframe", "origin",
         )

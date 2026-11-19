@@ -100,6 +100,7 @@ export type Order = {
   direction: string;
   lot: string;
   entry: string | null;
+  planned_entry?: string | null;
   sl: string | null;
   tp: string | null;
   status: string;

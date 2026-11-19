@@ -123,6 +123,17 @@ describe("platform BFF", () => {
     expect(cookie).toContain("SameSite=Strict");
   });
 
+  it("shows a useful login error without setting a session", async () => {
+    fetchMock.mockReturnValue(engineAnswer({ detail: "invalid credentials" }, 401));
+    const answer = await POST(
+      request("login", "POST", { body: { email: "person@example.test", password: "wrong-password" } }),
+      context(["login"]),
+    );
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toEqual({ error: "Email atau kata sandi salah." });
+    expect(answer.headers.get("set-cookie")).toBeNull();
+  });
+
   it("marks the cookie Secure anywhere but a plain-http local origin", async () => {
     fetchMock.mockReturnValue(engineAnswer({ session_token: SESSION, email: "a@b.test" }));
     const local = await POST(
