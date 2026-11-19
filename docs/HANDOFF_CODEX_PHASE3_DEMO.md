@@ -144,3 +144,16 @@ switch on until the applicable gate is explicitly authorized.
 path, one real Demo receipt and autonomous M15/H1 acceptance.
 The earlier order approvals are expired. Do not call Phase 3 live PASS until
 Gate 4B and Gate 4C pass under fresh, separate authorizations.
+
+**19 Nov 2026 price-contract repair:** Owner-local `DemoApproval` now requires
+`max_deviation_points` and `max_spread`; the one-order smoke approval repeats the
+point cap. Preview-to-command and command-to-EA movement each have that bound,
+with two-hop worst-case stop risk reserved before sending. Broker point, tick
+size and execution mode are exported and checked across engine, agent and EA.
+The EA refuses out-of-range quotes, excessive spread, off-grid prices, changed
+mode and cash risk before its one-use claim. The existing Gate 4B refusal path
+took 3.279 s from engine queue to EA; no new cap was inferred from that sample.
+Offline moving-quote and HTTP checks passed; MetaEditor compilation of this
+revision remains required before fresh live send authorization. The local Wine
+compiler launch was denied by the host (`wineserver: Can't check in
+server_mach_port`); no EA was installed or run and no order was sent.

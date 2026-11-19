@@ -1,5 +1,15 @@
 # Current Phase
 
+**19 Nov price-contract repair, offline only:** Gate 4B remains PARTIAL. The
+last command was refused `QUOTE_MOVED` before claim after 3.279 s from engine
+queue to EA; fixed 20 points covered only 0.20 price units. The engine,
+agent and EA now share an owner-configured two-hop point bound, broker tick
+grid/mode/spread checks and worst-case protective-stop cash risk. Moving-quote
+and targeted HTTP tests pass. The revised EA has not been compiled or
+installed: the local Wine compiler failed to start (`server_mach_port`).
+Execution remains disabled, kill ON, and no approval or order was reused.
+Compile the exact revision before requesting new Gate 4B order authority.
+
 **Phase 3 Full Auto Trading Demo: LIVE UAT PARTIAL (2026-11-19).**
 Gate 4A passed on the isolated Monex-Demo terminal. Gate 4B has no broker
 execution proof: six bounded transport intents were reconciled as

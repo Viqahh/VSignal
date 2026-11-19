@@ -147,6 +147,7 @@ def build_order_request(
     min_stop_distance: Decimal = Decimal("0"),
     filling: Literal["ORDER_FILLING_IOC", "ORDER_FILLING_FOK"] = "ORDER_FILLING_IOC",
     deviation: int = DEFAULT_DEVIATION_POINTS,
+    tick_size: Decimal | None = None,
 ) -> Mt5OrderRequest:
     """Validate and build one broker-native market entry. Raises `ValueError` on any defect."""
     if direction not in ("BUY", "SELL"):
@@ -172,6 +173,10 @@ def build_order_request(
     price = quote.ask if direction == "BUY" else quote.bid
     exit_side = quote.bid if direction == "BUY" else quote.ask
     price, sl, tp = (_normalize(item, spec.digits) for item in (price, sl, tp))
+    if tick_size is not None and (tick_size <= 0 or any(
+        item % tick_size != 0 for item in (price, sl, tp)
+    )):
+        raise ValueError("entry, stop or target is off the broker tick grid")
     if sl <= 0 or tp <= 0:
         raise ValueError("a protective stop and a target are both required")
     if direction == "BUY" and not sl < exit_side < tp:

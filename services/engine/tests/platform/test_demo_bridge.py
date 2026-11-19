@@ -39,6 +39,7 @@ def state(now: datetime, **changes) -> dict:
         "symbol_spec": {"symbol": "XAUUSD.m", "volume_min": "0.01",
                         "volume_step": "0.01", "volume_max": "20", "contract_size": "100",
                         "digits": 2, "point": "0.01", "commission_per_lot": "0",
+                        "tick_size": "0.01", "execution_mode": 2,
                         "trade_allowed": True, "filling_flags": 3,
                         "stop_level_points": 1},
         "positions_total": 0, "positions": [], "pending_orders_total": 0,
@@ -61,6 +62,7 @@ def setup(account, deployment, monkeypatch):
         user_id=principal.user_id, device_id=account.device, account_binding=BINDING,
         broker_utc_offset_seconds=7200, review_id="offline-test-review",
         valid_until_utc=NOW()+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
     )
     workspace.demo_approval_path().write_text(approval.model_dump_json())
     workspace.store().set_killed(False)
@@ -84,6 +86,10 @@ def test_demo_order_rules_fail_closed_without_broker_capabilities():
     with pytest.raises(BrokerUnavailable):
         demo_bridge.demo_order_rules({key: value for key, value in spec.items()
                                       if key != "filling_flags"})
+    for wrong in ({"execution_mode": 3}, {"tick_size": "0.015"},
+                  {"tick_size": "0.001"}):
+        with pytest.raises(BrokerUnavailable):
+            demo_bridge.demo_order_rules(spec | wrong)
 
 
 def test_standard_demo_commission_is_rounded_per_settled_side():
@@ -182,7 +188,7 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     payload = preview.json()
     assert payload["origin"] == "DEMO_TRANSPORT_SMOKE" and payload["ai_generated"] is False
     assert payload["ready"] is True and payload["lot"] == "0.01"
-    assert payload["commission"] == "0.02" and payload["max_cash_loss"] == "4.22"
+    assert payload["commission"] == "0.02" and payload["max_cash_loss"] == "4.42"
     assert payload["reference_status"] == "NOT_APPLICABLE_TRANSPORT_SMOKE"
     assert second_account.post("/exec/demo-smoke/preview", {"side": "BUY"}).status_code == 409
     assert account.post("/exec/demo-smoke/submit").status_code == 403
@@ -194,6 +200,7 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
         lot=Decimal(payload["lot"]), sl=Decimal(payload["sl"]), tp=Decimal(payload["tp"]),
         commission=Decimal(payload["commission"]),
         max_cash_loss=Decimal(payload["max_cash_loss"]), max_spread=Decimal("0.30"),
+        max_deviation_points=payload["max_deviation_points"],
         preview_issued_at_utc=datetime.fromisoformat(payload["preview_issued_at_utc"]),
         issued_at_utc=NOW(), valid_until_utc=NOW()+timedelta(seconds=45),
     )
@@ -204,6 +211,12 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     assert account.post("/exec/demo-smoke/submit").status_code == 409
     assert ledger.orders() == []
     ledger.set_killed(False)
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.21", ask="2700.41", symbol_spec=book["symbol_spec"])))
+    assert account.post("/exec/demo-smoke/submit").status_code == 409
+    assert ledger.orders() == []
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.15", ask="2700.35", symbol_spec=book["symbol_spec"])))
     sent = account.post("/exec/demo-smoke/submit")
     assert sent.status_code == 200, sent.text
     assert sent.json()["outcome"]["status"] == "UNCERTAIN"
@@ -213,6 +226,9 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     pending = commands.pending(NOW())
     assert len(pending) == 1 and pending[0]["request"]["smoke_only"] == "1"
     assert pending[0]["request"]["type_filling"] == "ORDER_FILLING_FOK"
+    assert pending[0]["request"]["price"] == "2700.35"
+    assert pending[0]["request"]["deviation"] == 20
+    assert pending[0]["request"]["max_cash_loss"] == "4.42"
     assert datetime.fromisoformat(pending[0]["expires_utc"]) <= approval.valid_until_utc
     ledger.set_killed(True)
     assert not account.client.get("/api/platform/agent/demo/commands",
@@ -235,7 +251,11 @@ def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
     assert account.client.get("/api/platform/agent/demo/commands",
                               headers=account.agent_headers()).json()["commands"]
     workspace.demo_state_path().write_text(json.dumps(state(
-        NOW(), bid="2700.21", ask="2700.41", symbol_spec=book["symbol_spec"])))
+        NOW(), bid="2700.34", ask="2700.54", symbol_spec=book["symbol_spec"])))
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.36", ask="2700.56", symbol_spec=book["symbol_spec"])))
     assert not account.client.get("/api/platform/agent/demo/commands",
                                   headers=account.agent_headers()).json()["commands"]
     workspace.demo_state_path().write_text(json.dumps(book))
@@ -517,6 +537,7 @@ def test_rejected_and_unknown_outcomes_never_become_a_phantom_fill(tmp_path):
         user_id="b" * 32, device_id="device-0123456789", account_binding=BINDING,
         broker_utc_offset_seconds=7200, review_id="offline-test-review",
         valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
     )
     path = tmp_path / "state.json"
     path.write_text(json.dumps(state(now)))
@@ -545,6 +566,8 @@ def test_terminal_files_are_one_use_and_never_sent_by_default(tmp_path, monkeypa
                "request": {"action": "TRADE_ACTION_DEAL", "symbol": "XAUUSD.m",
                            "volume": "0.02", "type": "ORDER_TYPE_BUY", "price": "2700.20",
                            "sl": "2696.00", "tp": "2706.00", "deviation": 20,
+                           "max_spread": "0.30", "max_cash_loss": "4.42",
+                           "execution_mode": "2", "tick_size": "0.01",
                            "magic": VSIGNAL_MAGIC, "comment": intent_comment("test"),
                            "type_filling": "ORDER_FILLING_IOC", "type_time": "ORDER_TIME_GTC"}}
     with pytest.raises(PermissionError):
@@ -572,6 +595,7 @@ def test_existing_risk_ledger_queues_once_and_recovers_after_restart(tmp_path, m
         user_id=user_id, device_id="device-0123456789", account_binding=BINDING,
         broker_utc_offset_seconds=7200, review_id="offline-test-review",
         valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
     )
     book = tmp_path / "book.json"
     book.write_text(json.dumps(state(now)))
@@ -625,6 +649,7 @@ def test_timed_close_command_targets_only_its_owned_demo_ticket(tmp_path, monkey
         user_id="d" * 32, device_id="device-0123456789", account_binding=BINDING,
         broker_utc_offset_seconds=7200, review_id="offline-timed-close",
         valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
     )
     intent = "MT5_DEMO:M15:BUY:2026-11-17T01:00:00+00:00"
     commands.queue(intent, {"comment": intent_comment(intent)}, now)

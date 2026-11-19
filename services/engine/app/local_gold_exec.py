@@ -14,7 +14,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, InvalidOperation
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -238,7 +238,7 @@ def order_risk(
 ) -> Decimal:
     """Cash this order loses if its protective stop is reached, fees included."""
     return (abs(entry - stop) * lot * spec.contract_size
-            + spec.settled_commission(lot)).quantize(Decimal("0.01"))
+            + spec.settled_commission(lot)).quantize(Decimal("0.01"), rounding=ROUND_UP)
 
 
 def _exposure(db, spec: SymbolSpec, day: str) -> dict:
@@ -567,6 +567,7 @@ class ExecStore:
         settings: ExecSettings,
         external: tuple[BrokerPosition, ...] = (),
         origin: str = "MANUAL",
+        entry_buffer: Decimal = Decimal("0"),
     ) -> tuple[str | None, str]:
         """Claim a durable, unique intent for one decision before anything is sent.
 
@@ -587,7 +588,9 @@ class ExecStore:
         bar = signal.bar_open_utc.isoformat() if signal.bar_open_utc else now.isoformat()
         intent_id = f"{account_mode}:{signal.timeframe}:{signal.direction}:{bar}"
         assert plan.lot is not None and plan.sl is not None and plan.reference_price is not None
-        risk = order_risk(plan.lot, plan.reference_price, plan.sl, spec)
+        worst_entry = plan.reference_price + (entry_buffer if signal.direction == "BUY"
+                                               else -entry_buffer)
+        risk = order_risk(plan.lot, worst_entry, plan.sl, spec)
         outside_risk, outside_lots, unbounded = external_risk(external, spec)
         day = trading_day(now).isoformat()
         with self._connect() as db:
@@ -676,7 +679,7 @@ class ExecStore:
                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
-                    signal.direction, str(plan.lot), str(plan.reference_price),
+                    signal.direction, str(plan.lot), str(worst_entry),
                     str(plan.sl), str(plan.tp),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
                     signal.nonce, signal.timeframe, origin,
@@ -1236,6 +1239,9 @@ def submit(
         signal=signal, plan=plan, now=now, account_mode=account_mode,
         spec=broker.spec(), risk_budget=plan.risk_budget, settings=settings,
         external=external_positions(store, positions), origin=origin,
+        entry_buffer=(2 * broker.approval.max_deviation_points *
+                      Decimal(str(broker._data["symbol_spec"]["point"])))
+                     if account_mode == "MT5_DEMO" else Decimal("0"),
     )
     if intent_id is None:
         return {
@@ -1261,9 +1267,11 @@ def submit(
                 "reason": "Separate broker-first execution approval expired before sending."}
 
     try:
-        ack = broker.order_send(
-            intent_id=intent_id, direction=signal.direction, lot=plan.lot, sl=plan.sl, tp=plan.tp,
-        )
+        kwargs = dict(intent_id=intent_id, direction=signal.direction,
+                      lot=plan.lot, sl=plan.sl, tp=plan.tp)
+        if account_mode == "MT5_DEMO":
+            kwargs["reference_price"] = plan.reference_price
+        ack = broker.order_send(**kwargs)
     except ExecutionNotAuthorized as exc:
         store.mark(intent_id, status="REFUSED_BY_ADAPTER", retcode="NOT_AUTHORIZED",
                    refusals=json.dumps([str(exc)]))

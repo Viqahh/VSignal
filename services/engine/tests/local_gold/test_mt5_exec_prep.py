@@ -87,6 +87,7 @@ def test_prices_are_normalized_to_the_symbol_digits():
         ({"quote": Quote(bid=Decimal("2700.3"), ask=Decimal("2700"), at_utc=NOW)}, "inverted"),
         ({"spec": SymbolSpec(**{**SPEC.__dict__, "trade_allowed": False})}, "not permitted"),
         ({"deviation": -1}, "deviation"),
+        ({"tick_size": Decimal("0.04")}, "tick grid"),
         ({"lot": Decimal("NaN")}, "invalid"),
         ({"spec": SymbolSpec(**{**SPEC.__dict__, "volume_step": Decimal("0")})}, "invalid"),
         ({"spec": SymbolSpec(**{**SPEC.__dict__, "symbol": "XAU/USD"})}, "invalid broker symbol"),

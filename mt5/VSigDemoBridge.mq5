@@ -131,6 +131,8 @@ void ExportState()
       +"\"volume_max\":\""+Number(volume_max)+"\","
       +"\"contract_size\":\""+Number(contract)+"\","
       +"\"point\":\""+Number(point,digits)+"\","
+      +"\"tick_size\":\""+Number(SymbolInfoDouble(SYMBOL_NAME,SYMBOL_TRADE_TICK_SIZE),digits)+"\","
+      +"\"execution_mode\":"+IntegerToString((int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_EXEMODE))+","
       +"\"digits\":"+IntegerToString(digits)+","
       +"\"commission_per_lot\":\""+Number(MathMax(0,ApprovedCommissionPerLot),2)+"\","
       +"\"filling_flags\":"+IntegerToString((int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_FILLING_MODE))+","
@@ -289,6 +291,7 @@ void ProcessCommand()
       || TimeGMT()-(tick.time-BrokerUtcOffsetSeconds) > 5)
    { Refuse(id, "TICK_STALE_OR_FUTURE"); return; }
    double point = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_POINT);
+   double tick_size = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_TRADE_TICK_SIZE);
    double step = SymbolInfoDouble(SYMBOL_NAME,SYMBOL_VOLUME_STEP);
    double price = buy ? tick.ask : tick.bid;
    int deviation = (int)StringToInteger(Field(body,"deviation"));
@@ -305,6 +308,27 @@ void ProcessCommand()
    { Refuse(id, "VOLUME_STEP_INVALID"); return; }
    if(point <= 0 || deviation < 0 || deviation > 1000)
    { Refuse(id, "DEVIATION_INVALID"); return; }
+   int mode = (int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_EXEMODE);
+   if(mode > 2 || Field(body,"execution_mode") != IntegerToString(mode))
+   { Refuse(id, "EXECUTION_MODE_CHANGED"); return; }
+   if(tick_size < point || MathAbs(tick_size-StringToDouble(Field(body,"tick_size"))) > point*0.000001)
+   { Refuse(id, "TICK_SIZE_CHANGED"); return; }
+   if(MathAbs(requested/tick_size-MathRound(requested/tick_size)) > 0.000001
+      || (!closing && (MathAbs(sl/tick_size-MathRound(sl/tick_size)) > 0.000001
+         || MathAbs(tp/tick_size-MathRound(tp/tick_size)) > 0.000001)))
+   { Refuse(id, "PRICE_OFF_TICK_GRID"); return; }
+   double max_spread = StringToDouble(Field(body,"max_spread"));
+   if(max_spread <= 0 || tick.ask-tick.bid > max_spread+point*0.000001)
+   { Refuse(id, "SPREAD_LIMIT"); return; }
+   if(!closing)
+   {
+      double max_loss = StringToDouble(Field(body,"max_cash_loss"));
+      double worst = price+(buy ? 1 : -1)*deviation*point;
+      double fee = 2*MathCeil(lot*ApprovedCommissionPerLot*100-0.000001)/100;
+      double loss = MathAbs(worst-sl)*lot*SymbolInfoDouble(SYMBOL_NAME,SYMBOL_TRADE_CONTRACT_SIZE)+fee;
+      if(max_loss <= 0 || loss > max_loss+0.000001)
+      { Refuse(id, "CASH_RISK_LIMIT"); return; }
+   }
    if(MathAbs(price-requested) > deviation*point)
    { Refuse(id, "QUOTE_MOVED"); return; }
    if(closing && MathAbs(lot-PositionGetDouble(POSITION_VOLUME)) > 0.000001)

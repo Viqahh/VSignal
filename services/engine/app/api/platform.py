@@ -669,9 +669,11 @@ def _demo_smoke_preview(store: Store, principal: Principal, workspace: Workspace
             intent_id=f"MT5_DEMO:SMOKE:{side}:{issued.isoformat()}",
             direction=side, lot=plan.lot, sl=plan.sl, tp=plan.tp,
             quote=quote, spec=broker.spec(), min_stop_distance=minimum_stop,
-            filling=filling,
+            filling=filling, deviation=base.max_deviation_points,
+            tick_size=spec.tick_size,
         )
-        loss = uat_planned_max_loss(side, plan.lot, entry, plan.sl, spec)
+        loss = uat_planned_max_loss(side, plan.lot, entry, plan.sl, spec,
+                                    2 * base.max_deviation_points)
         if loss > Decimal("10") or loss > plan.risk_budget - ledger.exposure(broker.spec(), now)["used"]:
             raise BrokerUnavailable("smoke planned loss exceeds the cash or daily risk cap")
         payload = {
@@ -686,7 +688,10 @@ def _demo_smoke_preview(store: Store, principal: Principal, workspace: Workspace
             "notional_exposure_usd": str((entry * plan.lot * spec.contract_size).quantize(
                 Decimal("0.01"))),
             "risk_budget_usd": str(plan.risk_budget),
-            "max_spread": str(settings.max_spread),
+            "max_spread": str(min(settings.max_spread, base.max_spread)),
+            "max_deviation_points": base.max_deviation_points,
+            "point": str(spec.point), "tick_size": str(spec.tick_size),
+            "execution_mode": spec.execution_mode,
             "cash_loss_basis": "stop-out including allowed entry deviation; gaps may exceed it",
             "preview_nonce": nonce, "preview_issued_at_utc": issued.isoformat(),
             "approval_expires_no_later_than_utc": (issued + timedelta(minutes=2)).isoformat(),
@@ -730,8 +735,15 @@ def demo_smoke_submit(request: Request) -> dict:
         or approved.account_binding != base.account_binding
         or approved.account_masked != payload["account_masked"]
         or any(str(getattr(approved, key)) != payload[key] for key in (
-            "side", "entry_quote", "lot", "sl", "tp", "commission", "max_cash_loss",
-        )) or approved.max_spread > ledger.settings().max_spread):
+            "side", "lot", "commission", "max_cash_loss",
+        )) or approved.max_deviation_points != base.max_deviation_points
+        or abs(Decimal(payload["entry_quote"]) - approved.entry_quote)
+           > base.max_deviation_points * Decimal(payload["point"])
+        or Decimal(payload["sl"]) - approved.sl
+           != Decimal(payload["entry_quote"]) - approved.entry_quote
+        or Decimal(payload["tp"]) - approved.tp
+           != Decimal(payload["entry_quote"]) - approved.entry_quote
+        or approved.max_spread > min(ledger.settings().max_spread, base.max_spread)):
         raise HTTPException(409, "smoke approval differs from fresh broker plan or risk gates")
     broker = demo_bridge.Mt5DemoBroker(
         workspace.demo_state_path(), demo_bridge.DemoCommands(store.open, principal.user_id),
@@ -948,7 +960,7 @@ def agent_demo_commands(request: Request) -> dict:
     from app.platform.demo_bridge import (
         DemoCommands, DemoSpec, Mt5DemoBroker, demo_order_rules, uat_planned_max_loss,
     )
-    from app.local_gold_mt5_exec import DEFAULT_DEVIATION_POINTS, intent_comment
+    from app.local_gold_mt5_exec import intent_comment
 
     store, principal, workspace, approval = _demo_agent(request, sending=True)
     ledger = workspace.store()
@@ -995,6 +1007,28 @@ def agent_demo_commands(request: Request) -> dict:
     commands = DemoCommands(store.open, principal.user_id).pending(now)
     def permitted(row: dict) -> bool:
         request = row["request"]
+        if request.get("close_only") != "1":
+            try:
+                spec = DemoSpec.model_validate(terminal._data["symbol_spec"])
+                filling, _ = demo_order_rules(terminal._data["symbol_spec"])
+                quote = terminal.quote()
+                side = "BUY" if request["type"] == "ORDER_TYPE_BUY" else "SELL"
+                entry = quote.ask if side == "BUY" else quote.bid
+                if (request["type_filling"] != filling
+                    or int(request["deviation"]) != approval.max_deviation_points
+                    or int(request["execution_mode"]) != spec.execution_mode
+                    or Decimal(request["tick_size"]) != spec.tick_size
+                    or Decimal(request["max_spread"]) > approval.max_spread
+                    or quote.ask - quote.bid > Decimal(request["max_spread"])
+                    or not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
+                    or abs(entry - Decimal(request["price"]))
+                       > approval.max_deviation_points * spec.point
+                    or uat_planned_max_loss(side, Decimal(request["volume"]), entry,
+                         Decimal(request["sl"]), spec, approval.max_deviation_points)
+                       > Decimal(request["max_cash_loss"])):
+                    return False
+            except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
+                return False
         if request.get("smoke_only") == "1":
             if (not smoke_current or terminal._data.get("positions_total") != 0
                 or terminal._data.get("pending_orders_total") != 0
@@ -1013,15 +1047,21 @@ def agent_demo_commands(request: Request) -> dict:
                 return (timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
                         and spec.commission_per_lot == Decimal("1.00")
                         and request["type_filling"] == filling
-                        and 0 <= deviation <= DEFAULT_DEVIATION_POINTS
-                        and abs(entry - smoke.entry_quote) <= deviation * spec.point
-                        and uat_planned_max_loss(smoke.side, smoke.lot, smoke.entry_quote,
-                                                 smoke.sl, spec, deviation) <= smoke.max_cash_loss
+                        and deviation == smoke.max_deviation_points
+                        and deviation == approval.max_deviation_points
+                        and abs(entry - Decimal(request["price"])) <= deviation * spec.point
+                        and abs(Decimal(request["price"]) - smoke.entry_quote)
+                            <= deviation * spec.point
+                        and Decimal(request["max_cash_loss"]) <= smoke.max_cash_loss
+                        and Decimal(request["max_spread"]) <= smoke.max_spread
+                        and Decimal(request["tick_size"]) == spec.tick_size
+                        and int(request["execution_mode"]) == spec.execution_mode
                         and quote.ask - quote.bid <= smoke.max_spread
                         and Decimal(request["volume"]) == smoke.lot
-                        and Decimal(request["price"]) == smoke.entry_quote
-                        and Decimal(request["sl"]) == smoke.sl
-                        and Decimal(request["tp"]) == smoke.tp)
+                        and Decimal(request["sl"]) - smoke.sl
+                            == Decimal(request["price"]) - smoke.entry_quote
+                        and Decimal(request["tp"]) - smoke.tp
+                            == Decimal(request["price"]) - smoke.entry_quote)
             except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
                 return False
         if not ordinary_current:
@@ -1047,9 +1087,17 @@ def agent_demo_commands(request: Request) -> dict:
                         "ORDER_TYPE_SELL" if position.direction == "BUY" else "ORDER_TYPE_BUY"
                     )
                     and Decimal(request["volume"]) == position.lot
-                    and Decimal(request["price"]) == (
+                    and int(request["deviation"]) == approval.max_deviation_points
+                    and Decimal(request["max_spread"]) <= approval.max_spread
+                    and quote.ask - quote.bid <= Decimal(request["max_spread"])
+                    and Decimal(request["tick_size"]) == DemoSpec.model_validate(
+                        terminal._data["symbol_spec"]).tick_size
+                    and int(request["execution_mode"]) == DemoSpec.model_validate(
+                        terminal._data["symbol_spec"]).execution_mode
+                    and abs(Decimal(request["price"]) - (
                         quote.bid if position.direction == "BUY" else quote.ask
-                    )
+                    )) <= approval.max_deviation_points * Decimal(
+                        terminal._data["symbol_spec"]["point"])
                 )
             except (KeyError, InvalidOperation, TypeError, ValueError):
                 return False

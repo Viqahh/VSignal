@@ -27,6 +27,8 @@ def test_terminal_exports_fields_needed_for_broker_reconciliation():
                   "positions_total", "pending_orders_total", "point", "history_complete", "history_from_utc",
                   "history_through_utc", "closed_deals", "order_ticket", "deal_ticket",
                   "position_id", "intent_comment", "magic", "sl", "tp",
-                  "filling_flags", "stop_level_points", "FILL_UNSUPPORTED"):
+                  "filling_flags", "stop_level_points", "FILL_UNSUPPORTED",
+                  "tick_size", "execution_mode", "SPREAD_LIMIT", "CASH_RISK_LIMIT",
+                  "PRICE_OFF_TICK_GRID", "QUOTE_MOVED"):
         assert field in SOURCE
     assert 'Field(body,"uat_only") == "1" && (PositionsTotal()!=0 || OrdersTotal()!=0)' in SOURCE

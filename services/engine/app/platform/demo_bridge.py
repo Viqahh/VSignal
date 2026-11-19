@@ -51,6 +51,8 @@ class DemoApproval(BaseModel):
     review_id: str = Field(min_length=8, max_length=128)
     valid_until_utc: datetime
     max_lot: Decimal = Field(gt=0, le=10)
+    max_deviation_points: int = Field(ge=0, le=1000)
+    max_spread: Decimal = Field(ge=0)
 
     def current(self, now: datetime) -> bool:
         return self.valid_until_utc.tzinfo is not None and now <= self.valid_until_utc
@@ -154,6 +156,7 @@ class DemoSmokeApproval(BaseModel):
     commission: Decimal = Field(ge=0)
     max_cash_loss: Decimal = Field(gt=0, le=10)
     max_spread: Decimal = Field(ge=0, le=Decimal("0.30"))
+    max_deviation_points: int = Field(ge=0, le=1000)
     preview_issued_at_utc: datetime
     issued_at_utc: datetime
     valid_until_utc: datetime
@@ -222,6 +225,8 @@ class DemoSpec(BaseModel):
     volume_max: Decimal = Field(gt=0)
     contract_size: Decimal = Field(gt=0)
     point: Decimal = Field(gt=0)
+    tick_size: Decimal | None = Field(default=None, gt=0)
+    execution_mode: int | None = Field(default=None, ge=0, le=3)
     digits: int = Field(ge=1, le=8)
     commission_per_lot: Decimal = Field(ge=0)
     trade_allowed: bool
@@ -237,8 +242,11 @@ class DemoSpec(BaseModel):
 
 def demo_order_rules(raw: dict) -> tuple[str, Decimal]:
     spec = DemoSpec.model_validate(raw)
-    if spec.filling_flags is None or spec.stop_level_points is None:
-        raise BrokerUnavailable("Demo filling or stop rule was not exported")
+    if (spec.filling_flags is None or spec.stop_level_points is None
+        or spec.tick_size is None or spec.execution_mode is None
+        or spec.execution_mode not in (0, 1, 2)
+        or spec.tick_size < spec.point or spec.tick_size % spec.point != 0):
+        raise BrokerUnavailable("Demo execution mode, tick size, filling or stop rule invalid")
     if spec.filling_flags & 2:
         filling = "ORDER_FILLING_IOC"
     elif spec.filling_flags & 1:
@@ -466,7 +474,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 raise ExecutionNotAuthorized("Demo UAT account is not bound and flat")
 
     def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
-                   sl: Decimal, tp: Decimal) -> BrokerAck:
+                   sl: Decimal, tp: Decimal, reference_price: Decimal | None = None) -> BrokerAck:
         now = datetime.now(UTC)
         send_enabled = (DEMO_SMOKE_SEND_REVIEW_ID == self.smoke_approval.review_id
                         if self.smoke_approval is not None
@@ -478,22 +486,41 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         quote = self.quote()
         if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
             raise ExecutionNotAuthorized("Demo quote is older than five seconds")
+        raw_spec = DemoSpec.model_validate(self._data["symbol_spec"])
         filling, minimum_stop = demo_order_rules(self._data["symbol_spec"])
+        entry = quote.ask if direction == "BUY" else quote.bid
+        if (quote.ask - quote.bid > self.approval.max_spread
+            or (reference_price is not None and abs(entry - reference_price)
+                > self.approval.max_deviation_points * raw_spec.point)):
+            raise ExecutionNotAuthorized("Demo spread or plan-to-command price movement exceeds approval")
         request = build_order_request(
             intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
             quote=quote, spec=self.spec(), min_stop_distance=minimum_stop,
-            filling=filling,
+            filling=filling, deviation=self.approval.max_deviation_points,
+            tick_size=raw_spec.tick_size,
         )
         payload = request.as_dict()
+        # One bound covers plan-to-command movement; the second covers the EA timer.
+        risk_anchor = reference_price if reference_price is not None else entry
+        worst_entry = risk_anchor + (1 if direction == "BUY" else -1) * (
+            2 * self.approval.max_deviation_points * raw_spec.point)
+        worst_loss = uat_planned_max_loss(direction, lot, worst_entry, sl, raw_spec, 0)
+        payload.update(max_spread=str(min(self.approval.max_spread,
+                                          self.smoke_approval.max_spread)
+                                          if self.smoke_approval else self.approval.max_spread),
+                       max_cash_loss=str(worst_loss),
+                       execution_mode=str(raw_spec.execution_mode),
+                       tick_size=str(raw_spec.tick_size))
         if self.smoke_approval is not None:
             approved = self.smoke_approval
-            entry = quote.ask if direction == "BUY" else quote.bid
-            spec = DemoSpec.model_validate(self._data["symbol_spec"])
-            cash_loss = uat_planned_max_loss(direction, lot, entry, sl, spec,
-                                             request.deviation)
+            spec = raw_spec
+            cash_loss = worst_loss
             if (not approved.current(now) or approved.side != direction
                 or approved.lot != lot or lot != Decimal("0.01")
-                or approved.sl != sl or approved.tp != tp or approved.entry_quote != entry
+                or sl - approved.sl != entry - approved.entry_quote
+                or tp - approved.tp != entry - approved.entry_quote
+                or abs(entry - approved.entry_quote) > approved.max_deviation_points * spec.point
+                or approved.max_deviation_points != request.deviation
                 or spec.commission_per_lot != Decimal("1.00")
                 or approved.commission != self.spec().settled_commission(lot)
                 or cash_loss > approved.max_cash_loss
@@ -513,7 +540,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 or approved.server != self.approval.server
                 or approved.symbol != self.approval.symbol
                 or approved.lot != lot or approved.sl != sl or approved.tp != tp
-                or approved.entry_quote != entry
+                or abs(approved.entry_quote - entry) > request.deviation * raw_spec.point
                 or abs(quote.bid - approved.canonical_entry) > Decimal("0.50")
                 or abs(quote.ask - approved.canonical_entry) > Decimal("0.50")
                 or quote.ask - quote.bid > approved.max_spread
@@ -544,13 +571,19 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
             raise BrokerUnavailable("Demo close quote is stale")
         filling, _ = demo_order_rules(self._data["symbol_spec"])
+        raw_spec = DemoSpec.model_validate(self._data["symbol_spec"])
+        if quote.ask - quote.bid > self.approval.max_spread:
+            raise BrokerUnavailable("Demo close spread exceeds approval")
         self.commands.queue(key, {
             "action": "TRADE_ACTION_DEAL", "close_only": "1",
             "symbol": self.spec().symbol, "position": position.ticket,
             "type": "ORDER_TYPE_SELL" if position.direction == "BUY" else "ORDER_TYPE_BUY",
             "volume": str(position.lot),
             "price": str(quote.bid if position.direction == "BUY" else quote.ask),
-            "deviation": DEFAULT_DEVIATION_POINTS, "magic": VSIGNAL_MAGIC,
+            "deviation": self.approval.max_deviation_points, "magic": VSIGNAL_MAGIC,
+            "max_spread": str(self.approval.max_spread),
+            "execution_mode": str(raw_spec.execution_mode),
+            "tick_size": str(raw_spec.tick_size),
             "comment": intent_comment(intent_id), "type_time": "ORDER_TIME_GTC",
             "type_filling": filling,
         }, now)

@@ -57,10 +57,11 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str) -
         or not re.fullmatch(r"[0-9]{4,16}", login)):
         raise ValueError("invalid Demo command identity")
     expected = {"action", "symbol", "volume", "type", "price", "sl", "tp",
-                "deviation", "magic", "comment", "type_filling", "type_time"}
+                "deviation", "magic", "comment", "type_filling", "type_time",
+                "max_spread", "max_cash_loss", "execution_mode", "tick_size"}
     close_only = request.get("close_only") == "1"
     if close_only:
-        expected = (expected - {"sl", "tp"}) | {"close_only", "position"}
+        expected = (expected - {"sl", "tp", "max_cash_loss"}) | {"close_only", "position"}
     uat = request.get("uat_only") == "1"
     if (set(request) != expected | ({"uat_only", "uat_review_id"} if uat else set())
         | ({"smoke_only"} if smoke else set())

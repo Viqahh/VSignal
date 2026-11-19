@@ -487,6 +487,7 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
             broker_utc_offset_seconds=7200, review_id="phase3-offline-demo",
             valid_until_utc=clock["now"] + timedelta(hours=2),
             max_lot=Decimal("0.10"),
+            max_deviation_points=20, max_spread=Decimal("0.30"),
         )
         workspace.demo_approval_path().write_text(base.model_dump_json())
         execution_approval = BrokerFirstExecutionApproval(
