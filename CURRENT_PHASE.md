@@ -1,5 +1,18 @@
 # Current Phase
 
+**19 Nov Gate 4B preparation:** The exact no-send and send-gated 5725e66 EA
+builds compiled with zero errors and warnings; the send build is attached
+only to the isolated Demo chart. The authenticated engine and agent ran with
+kill ON, execution DISABLED and D5 3/2/1. Two fresh approvals produced no
+terminal command or broker order: G was refused for a stale engine snapshot;
+H was blocked by the durable per-user claim from an earlier `NOT_PLACED`
+attempt. Both intents have complete flat-history/no-command evidence and
+are reconciled `NOT_PLACED` or `REFUSED_BY_ADAPTER`; both approvals are
+consumed. The private one-use script now publishes a fresh terminal state
+before submit. Durable claims now key by unique review ID, preserve legacy
+claims, and refuse a fresh claim while a prior command is in flight. Targeted
+claim tests pass. A fresh Gate 4B approval is required; Gate 4C remains closed.
+
 **19 Nov price-contract repair, offline only:** Gate 4B remains PARTIAL. The
 last command was refused `QUOTE_MOVED` before claim after 3.279 s from engine
 queue to EA; fixed 20 points covered only 0.20 price units. The engine,

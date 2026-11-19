@@ -327,6 +327,13 @@ class DemoCommands:
                     user_id TEXT PRIMARY KEY, review_id TEXT NOT NULL,
                     intent_id TEXT NOT NULL)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS demo_uat_claims_v2 (
+                    user_id TEXT NOT NULL, review_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL, PRIMARY KEY(user_id, review_id))
+            """)
+            db.execute("INSERT OR IGNORE INTO demo_uat_claims_v2 "
+                       "SELECT user_id, review_id, intent_id FROM demo_uat_claims")
 
     def queue(self, intent_id: str, request: dict, now: datetime,
               review_id: str | None = None,
@@ -337,7 +344,12 @@ class DemoCommands:
         with self.connect() as db:
             try:
                 if review_id is not None:
-                    db.execute("INSERT INTO demo_uat_claims VALUES (?, ?, ?)",
+                    if db.execute(
+                        "SELECT 1 FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
+                        "AND expires_utc>=? LIMIT 1", (self.user_id, now.isoformat()),
+                    ).fetchone():
+                        raise BrokerUnavailable("prior Demo command already exists and remains in flight")
+                    db.execute("INSERT INTO demo_uat_claims_v2 VALUES (?, ?, ?)",
                                (self.user_id, review_id, intent_id))
                 db.execute(
                     "INSERT INTO demo_commands VALUES (?, ?, ?, ?, ?, ?, NULL)",

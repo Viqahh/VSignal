@@ -92,6 +92,32 @@ def test_demo_order_rules_fail_closed_without_broker_capabilities():
             demo_bridge.demo_order_rules(spec | wrong)
 
 
+def test_new_owner_review_can_follow_expired_resolved_claim_but_never_replay(tmp_path):
+    platform = Store(tmp_path / "platform.sqlite")
+    commands = DemoCommands(platform.open, "a" * 32)
+    now = NOW()
+    request = {"uat_only": "1"}
+    commands.queue("old-intent", request, now - timedelta(minutes=2),
+                   review_id="old-review")
+    with pytest.raises(BrokerUnavailable):
+        commands.queue("replay", request, now, review_id="old-review")
+    commands.queue("new-intent", request, now, review_id="fresh-review")
+    with pytest.raises(BrokerUnavailable, match="in flight"):
+        commands.queue("another-intent", request, now, review_id="another-review")
+
+
+def test_legacy_owner_claim_is_preserved_when_new_review_is_allowed(tmp_path):
+    platform = Store(tmp_path / "platform.sqlite")
+    DemoCommands(platform.open, "a" * 32)
+    with platform.open() as db:
+        db.execute("INSERT INTO demo_uat_claims VALUES (?, ?, ?)",
+                   ("a" * 32, "legacy-review", "resolved-intent"))
+    commands = DemoCommands(platform.open, "a" * 32)
+    with pytest.raises(BrokerUnavailable):
+        commands.queue("replay", {"uat_only": "1"}, NOW(), review_id="legacy-review")
+    commands.queue("fresh-intent", {"uat_only": "1"}, NOW(), review_id="fresh-review")
+
+
 def test_standard_demo_commission_is_rounded_per_settled_side():
     spec = DemoSpec.model_validate(state(NOW())["symbol_spec"] | {
         "commission_per_lot": "1.00",
@@ -384,7 +410,7 @@ def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, mon
                       base, account.device, NOW(), approved).order_send(
             intent_id=intent, direction="BUY", lot=Decimal("0.01"),
             sl=Decimal("2696"), tp=Decimal("2706"))
-    with pytest.raises(BrokerUnavailable, match="one-order UAT claim"):
+    with pytest.raises(BrokerUnavailable, match="in flight"):
         DemoCommands(store.open, workspace.user_id).queue(
             "MT5_DEMO:H1:BUY:another-bar", {"uat_only": "1"}, NOW(),
             review_id="different-offline-review",

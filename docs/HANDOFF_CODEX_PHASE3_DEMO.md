@@ -154,6 +154,21 @@ The EA refuses out-of-range quotes, excessive spread, off-grid prices, changed
 mode and cash risk before its one-use claim. The existing Gate 4B refusal path
 took 3.279 s from engine queue to EA; no new cap was inferred from that sample.
 Offline moving-quote and HTTP checks passed; MetaEditor compilation of this
-revision remains required before fresh live send authorization. The local Wine
+revision was still required at that checkpoint. The local Wine
 compiler launch was denied by the host (`wineserver: Can't check in
 server_mach_port`); no EA was installed or run and no order was sent.
+
+**Later 19 Nov Gate 4B setup:** The owner compiled the exact 5725e66 no-send
+and send-gated EA with zero errors/warnings. The send build was attached on
+the isolated Monex-Demo chart; terminal Algo Trading was enabled only while
+platform kill and account policy were closed. The first new approval reached
+only the adapter (`REFUSED_BY_ADAPTER`, stale published quote). The second
+reached intent reservation but no command: the legacy per-user UAT claim
+blocked queue insertion. Both attempts have no terminal command/claim/receipt,
+complete flat broker history and consumed approval records in private local
+evidence. The H intent was recovered `NOT_PLACED`. The private one-shot runner
+now republishes a fresh terminal state before submission. `DemoCommands`
+preserves legacy claim rows and uses one immutable claim per review ID while
+blocking any prior in-flight command. The exact code revision must be loaded
+on engine/agent before a new one-order approval; no order or Gate 4C authority
+has been obtained.
