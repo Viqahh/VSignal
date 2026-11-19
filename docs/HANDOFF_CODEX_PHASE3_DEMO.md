@@ -1,10 +1,10 @@
 # Phase 3 Full Auto Trading Demo — offline handoff
 
-**State:** LIVE UAT PARTIAL on `codex/phase2-unified` (2026-11-18).
+**State:** LIVE UAT PARTIAL on `codex/phase2-unified` (2026-11-19).
 Gate 4A passed; Gate 4B has no broker receipt or position; Gate 4C is unstarted.
 Phase 2 live monitoring PASS and its recovered one-bar M15 miss remain accepted.
 
-## Live Demo evidence and current blocker (2026-11-18)
+## Live Demo evidence and current blocker (2026-11-19)
 
 - Gate 4A used authenticated web `:3017`, engine `:8018`, the bound isolated
   Monex-Demo account `****258`, automatic history and broker-only M15/H1
@@ -35,13 +35,29 @@ Phase 2 live monitoring PASS and its recovered one-bar M15 miss remain accepted.
   errors or warnings; binaries, logs and sources are retained outside Git as
   `offline-rootfix-*`. A targeted no-send command-contract check produced a
   FOK command, accepted a 2 s tick and rejected a 7 s tick. No order was sent.
+- On 19 November, the corrected send EA was installed on only the isolated
+  Demo terminal after a fresh clock offset of 0.023 s. MT5 disabled Algo
+  Trading on account connection; the owner enabled it before the final order
+  approval while platform kill remained ON and execution mode DISABLED. An
+  hourly agent request budget exhausted during preparation, so the agent
+  waited for the normal reset and resumed at a slower cadence; the budget was
+  neither reset nor raised. The final approved SELL reference was 3713.27,
+  with a USD 10 price band, 0.01 lot, broker SL 4.00 and TP 6.00 away, and
+  USD 4.22 planned loss. One exact preview at 3716.57 passed every risk gate
+  after brief kill release and produced one FOK command. At 10:55:09 WIB the
+  EA recorded `QUOTE_MOVED` before claim. There was no receipt, order, deal or
+  position. Kill was restored; complete flat broker history through expiry,
+  absent claim and stopped terminal supported `NOT_PLACED` reconciliation.
+  No retry occurred. The private one-shot helper now requires a broker-confirmed
+  `OPEN` or `CLOSED` dashboard state before reporting success. Private
+  `gate4b-F-*` files retain the exact evidence.
 - All order approvals have expired. Kill is ON and ordinary execution is
   DISABLED. The isolated terminal, agent and engine are stopped; the
   read-only EA, startup preset and `AllowLiveTrading=0` configuration are
   restored. StarEA was untouched. Raw evidence and secrets are restricted to
   `../Phase3-Demo-UAT-Evidence-20261118`, outside Git.
 
-Gate 4B requires one fresh owner-approved Demo
+Gate 4B still requires one fresh owner-approved Demo
 order, actual broker receipt and ledger/position reconciliation. Gate 4C
 requires its separate consolidated authorization after Gate 4B passes.
 
