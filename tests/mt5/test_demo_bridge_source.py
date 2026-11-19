@@ -32,3 +32,11 @@ def test_terminal_exports_fields_needed_for_broker_reconciliation():
                   "PRICE_OFF_TICK_GRID", "QUOTE_MOVED"):
         assert field in SOURCE
     assert 'Field(body,"uat_only") == "1" && (PositionsTotal()!=0 || OrdersTotal()!=0)' in SOURCE
+
+
+def test_manual_close_uses_owned_entry_not_exit_deal_magic():
+    export = SOURCE.split('"closed_deals\\":[', 1)[1].split('state += "]}";', 1)[0]
+    assert 'EntryComment((ulong)HistoryDealGetInteger(ticket, DEAL_POSITION_ID))' in export
+    assert 'EntryFeeShare((ulong)HistoryDealGetInteger(ticket,DEAL_POSITION_ID)' in export
+    assert 'HistoryDealGetInteger(ticket, DEAL_MAGIC)' not in export
+    assert 'HistoryDealGetInteger(deal, DEAL_MAGIC) != VSIGNAL_MAGIC' in SOURCE

@@ -89,6 +89,22 @@ string EntryComment(const ulong position)
    return "";
 }
 
+double EntryFeeShare(const ulong position, const double closed_volume)
+{
+   double entry_volume = 0, entry_fees = 0;
+   for(int i=0; i<HistoryDealsTotal(); i++)
+   {
+      ulong deal = HistoryDealGetTicket(i);
+      if(deal == 0 || HistoryDealGetInteger(deal, DEAL_POSITION_ID) != (long)position
+         || HistoryDealGetInteger(deal, DEAL_ENTRY) != DEAL_ENTRY_IN
+         || HistoryDealGetInteger(deal, DEAL_MAGIC) != VSIGNAL_MAGIC) continue;
+      entry_volume += HistoryDealGetDouble(deal, DEAL_VOLUME);
+      entry_fees -= HistoryDealGetDouble(deal, DEAL_COMMISSION)
+                    + HistoryDealGetDouble(deal, DEAL_SWAP);
+   }
+   return entry_volume > 0 ? entry_fees*closed_volume/entry_volume : 0;
+}
+
 void ExportState()
 {
    if(!Identity()) return;
@@ -163,8 +179,7 @@ void ExportState()
    for(int i=0; i<HistoryDealsTotal(); i++)
    {
       ulong ticket = HistoryDealGetTicket(i);
-      if(ticket == 0 || HistoryDealGetInteger(ticket, DEAL_ENTRY) != DEAL_ENTRY_OUT
-         || HistoryDealGetInteger(ticket, DEAL_MAGIC) != VSIGNAL_MAGIC) continue;
+      if(ticket == 0 || HistoryDealGetInteger(ticket, DEAL_ENTRY) != DEAL_ENTRY_OUT) continue;
       string comment = EntryComment((ulong)HistoryDealGetInteger(ticket, DEAL_POSITION_ID));
       if(!SafeComment(comment)) continue;
       long reason = HistoryDealGetInteger(ticket, DEAL_REASON);
@@ -179,7 +194,9 @@ void ExportState()
          +"\"closed_utc\":\""+UtcText((datetime)HistoryDealGetInteger(ticket,DEAL_TIME)-BrokerUtcOffsetSeconds)+"\","
          +"\"gross\":\""+Number(HistoryDealGetDouble(ticket,DEAL_PROFIT),2)+"\","
          +"\"fees\":\""+Number(-HistoryDealGetDouble(ticket,DEAL_COMMISSION)
-                                   -HistoryDealGetDouble(ticket,DEAL_SWAP),2)+"\"}";
+                                   -HistoryDealGetDouble(ticket,DEAL_SWAP)
+                                   +EntryFeeShare((ulong)HistoryDealGetInteger(ticket,DEAL_POSITION_ID),
+                                                  HistoryDealGetDouble(ticket,DEAL_VOLUME)),2)+"\"}";
    }
    state += "]}";
    Publish("VSignalDemoState.part", STATE_FILE, state);

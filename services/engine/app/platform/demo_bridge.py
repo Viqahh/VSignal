@@ -643,6 +643,8 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                                 else "TP" if all(raw["exit_reason"] == "TP" for raw in matching)
                                 else "TIME_LIMIT" if all(raw["exit_reason"] == "TIME_LIMIT"
                                                          for raw in matching)
+                                else "OTHER" if all(raw["exit_reason"] == "OTHER"
+                                                    for raw in matching)
                                 else "AMBIGUOUS_SL_ASSUMED",
                     closed_utc=max(datetime.fromisoformat(raw["closed_utc"]) for raw in matching),
                     gross=sum(Decimal(str(raw["gross"])) for raw in matching),

@@ -575,6 +575,29 @@ def test_rejected_and_unknown_outcomes_never_become_a_phantom_fill(tmp_path):
     assert broker.order_evidence(intent).state == "ABSENT"
     with pytest.raises(ValueError, match="conflicting"):
         commands.receipt(key, receipt(key, 10009, NOW()))
+
+
+def test_owned_position_manual_close_reconciles_without_false_sl_reentry(tmp_path):
+    now = NOW()
+    commands = DemoCommands(Store(tmp_path / "platform.sqlite").open, "b" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="b" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="manual-close-review",
+        valid_until_utc=now + timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    intent = "MT5_DEMO:SMOKE:SELL:2026-11-19T05:13:00+00:00"
+    commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    path = tmp_path / "book.json"
+    path.write_text(json.dumps(state(now, closed_deals=[{
+        "position_id": "110963412", "intent_comment": intent_comment(intent),
+        "magic": VSIGNAL_MAGIC, "exit_price": "3729.05", "volume": "0.01",
+        "exit_reason": "OTHER", "closed_utc": now.isoformat(),
+        "gross": "-0.25", "fees": "0.01",
+    }])))
+    evidence = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW()).order_evidence(intent)
+    assert evidence.state == "CLOSED" and evidence.deal is not None
+    assert evidence.deal.exit_reason == "OTHER" and evidence.deal.ticket == "110963412"
     restarted_intent = "MT5_DEMO:M15:BUY:2026-11-12T03:15:00+00:00"
     commands.queue(restarted_intent, {"comment": intent_comment(restarted_intent)}, NOW())
     recovered = {"ticket": "9012", "intent_comment": intent_comment(restarted_intent),
