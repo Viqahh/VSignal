@@ -193,11 +193,18 @@ class TerminalBridge:
         """Publish the latest broker book before a decision can reach execution."""
         state = self.directory / STATE_FILE
         mtime = state.stat().st_mtime_ns if state.is_file() else 0
+        if not mtime:
+            raise ValueError("terminal book missing")
+        raw = _read(state, 65536)
+        document = json.loads(raw)
+        if document.get("account_binding") != self.binding:
+            raise ValueError("terminal account binding mismatch")
+        now = datetime.now(UTC)
+        for field in ("read_at_utc", "tick_at_utc"):
+            observed = datetime.fromisoformat(document[field])
+            if observed.tzinfo is None or not timedelta(0) <= now - observed <= timedelta(seconds=30):
+                raise ValueError(f"terminal {field} stale or future dated")
         if mtime > self._state_mtime:
-            raw = _read(state, 65536)
-            document = json.loads(raw)
-            if document.get("account_binding") != self.binding:
-                raise ValueError("terminal account binding mismatch")
             self.backend.demo_state(raw)
             self._state_mtime = mtime
 

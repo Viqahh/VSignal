@@ -1,5 +1,29 @@
 # Phase 3 Full Auto Trading Demo — offline handoff
 
+## 20 Nov Gate 4C disconnect and ledger repair — offline only
+
+The 19 Nov evening Gate 4C run remains PARTIAL. Two natural AUTO M15 SELLs
+(tickets 111092384 and 111097691) reached TP; complete broker deals, immutable
+`FILLED / DONE 10009` receipts, and the ledger agree on net USD +12.08. The
+independent 21:55 WIB pause left kill ON, execution DISABLED and the account
+flat. An offline, receipt- and broker-book-validated correction changed only
+the two ledger `retcode` fields to `DONE 10009`; gross, fees and net did not
+change. Private repair proof and original evidence remain outside Git.
+
+The EA stopped publishing current books during the 21:21–21:29 disconnect.
+Backend relay 422s match its 30-second export/tick age rejection; the original
+HTTP response did not identify which timestamp failed. The host now validates
+both timestamps and binding before relay, on every read, and accepts only a
+newer book after reconnection. Captures at 21:30 and 21:45 were stale because
+the challenge began at boundary +1 s and the EA completed publication at
+about +5–6 s. MT5 capture now defaults to +3 s grace, keeping the five-second
+quote limit, 120-second observation limit, D5 bounds, and one-cycle-per-bar
+claims intact. The local evidence collector now treats web-token 401 as a
+fail-closed safe pause, without refreshing execution authorization. Targeted
+offline tests passed. The next owner-approved live session must confirm a
+fresh broker book and a BROKER_VERIFIED M15/H1 cycle after a real reconnect;
+no automatic order or live restart was attempted during this repair.
+
 ## Quote freshness diagnosis and bounded startup wait — 19 Nov 2026
 
 After the evening Gate 4C start refused a >5 s broker tick before kill

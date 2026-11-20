@@ -210,6 +210,28 @@ def test_challenge_narrows_capture_without_rescuing_a_stale_tick():
     )
 
 
+def test_reconnected_m15_capture_needs_a_recent_nonce_and_tick():
+    approved = policy(max_quote_age_seconds=5)
+    late_nonce = witnessed(
+        capture_challenge="c" * 32, capture_after_utc=NOW-timedelta(seconds=6),
+        host_observed_before_utc=NOW-timedelta(seconds=6),
+        host_observed_after_utc=NOW-timedelta(seconds=1),
+        host_monotonic_elapsed_ns=5_000_000_000,
+        tick_time_server=NOW.replace(tzinfo=None)-timedelta(seconds=2),
+    )
+    assert broker_freshness(late_nonce, approved, NOW) == "Capture observation stale or future dated"
+    fresh_nonce = late_nonce.model_copy(update={
+        "capture_after_utc": NOW-timedelta(seconds=3),
+        "host_observed_before_utc": NOW-timedelta(seconds=3),
+        "host_monotonic_elapsed_ns": 2_000_000_000,
+    })
+    assert broker_freshness(fresh_nonce, approved, NOW) is None
+    stale_tick = fresh_nonce.model_copy(update={
+        "tick_time_server": NOW.replace(tzinfo=None)-timedelta(seconds=7),
+    })
+    assert broker_freshness(stale_tick, approved, NOW) == "Broker tick stale or future dated"
+
+
 def test_millisecond_tick_inside_capture_is_not_rejected_by_second_truncation():
     moment = NOW + timedelta(seconds=24)
     server_tick = (moment + timedelta(hours=2, microseconds=-244_000)).replace(tzinfo=None)

@@ -346,6 +346,9 @@ class Mt5FileCapture:
                         raise CycleUnavailable(CAPTURE_FAILED, type(failure).__name__) from failure
                     if evidence.get("capture_challenge") != challenge:
                         continue
+                    # The terminal tick can lead the host file timestamp by a few
+                    # milliseconds; witness after one existing poll interval.
+                    time.sleep(0.1)
                     after = datetime.now(UTC)
                     elapsed = time.monotonic_ns() - started
                     if after <= before or elapsed <= 0:
@@ -499,7 +502,8 @@ class Pipeline:
         if state != "OBSERVED":
             # The backend refused, and said why. The loop records the refusal
             # against this candle and does not retry it.
-            raise CycleUnavailable(state[:47] or OBSERVATION_REFUSED, "")
+            raise CycleUnavailable(state[:47] or OBSERVATION_REFUSED,
+                                   str(observed.get("detail") or "")[:47])
         cycle = observed.get("cycle") or {}
         _ = bar_open_utc
         return {
@@ -525,7 +529,7 @@ class Pipeline:
                 print(json.dumps({"at_utc": datetime.now(UTC).isoformat(),
                                   "bridge": "DEGRADED", "reason":
                                   getattr(failure, "reason", type(failure).__name__),
-                                  "detail": getattr(failure, "detail", "")[:47]}),
+                                  "detail": getattr(failure, "detail", str(failure))[:47]}),
                       file=sys.stderr)
 
         if time.monotonic() - self._last_report < REPORT_SECONDS:
@@ -577,7 +581,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--max-missed-bars", type=int)
     run.add_argument("--max-provider-calls-per-day", type=int)
     run.add_argument("--tick-seconds", type=float, default=5.0)
-    run.add_argument("--grace-seconds", type=int, default=1)
+    run.add_argument("--grace-seconds", type=int)
     run.add_argument("--cycle-timeout-seconds", type=int, default=60)
     run.add_argument("--log", type=Path, default=None, help="log path prefix to bound")
     run.add_argument("--ticks", type=int, default=None, help="bounded run, for tests")
@@ -684,7 +688,8 @@ def main(argv: list[str] | None = None) -> int:
     timeframes = tuple(args.timeframe or (("M15", "H1") if args.mt5_files else ("M15",)))
     limits = Limits(
         tick_seconds=args.tick_seconds,
-        grace_seconds=args.grace_seconds,
+        grace_seconds=(args.grace_seconds if args.grace_seconds is not None
+                       else 3 if args.mt5_files else 1),
         cycle_timeout_seconds=args.cycle_timeout_seconds,
     )
     mirror = ApprovalMirror(args.state.parent / "approvals", timeframes)

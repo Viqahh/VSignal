@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -762,12 +763,16 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
     digest, _ = mobile_id_record("ABCD1234")
 
     class Backend:
+        def demo_state(self, _raw):
+            pass
+
         def mobile_pending(self):
             return {"state": "READY", "id_hash": digest,
                     "alerts": [{"alert_id": 7, "message": "VSignal · M15 BUY verified"}]}
 
     bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
                                           mobile_id="ABCD1234")
+    (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
     bridge.tick()
     assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
     monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", True)
@@ -802,6 +807,68 @@ def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):
         bridge.refresh_state()
 
 
+def test_disconnected_book_is_not_relayed_and_fresh_reconnect_is(tmp_path):
+    seen = []
+
+    class Backend:
+        def demo_state(self, raw):
+            seen.append(json.loads(raw)["tick_at_utc"])
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.STATE_FILE
+    path.write_text(json.dumps(state(NOW(), tick_at_utc=(NOW()-timedelta(seconds=31)).isoformat())))
+    with pytest.raises(ValueError, match="tick_at_utc stale"):
+        bridge.refresh_state()
+    assert seen == [] and bridge._state_mtime == 0
+    path.write_text(json.dumps(state(NOW())))
+    bridge.refresh_state()
+    bridge.refresh_state()
+    assert len(seen) == 1
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
+
+
+def test_confirmed_receipt_replaces_queued_retcode_after_tp_and_restart(tmp_path):
+    user = "b" * 32
+    db = tmp_path / "platform.sqlite"
+    commands = DemoCommands(Store(db).open, user)
+    ledger_db = tmp_path / "ledger.sqlite"
+    ledger = ExecStore(lambda: sqlite3.connect(ledger_db))
+    now = NOW()
+    approval = demo_bridge.DemoApproval(
+        user_id=user, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="receipt-recovery",
+        valid_until_utc=now + timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    intent = "MT5_DEMO:M15:SELL:2026-11-19T14:00:00+00:00"
+    key = commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    with sqlite3.connect(ledger_db) as db_conn:
+        db_conn.execute(
+            "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction, "
+            "lot, status, retcode, gross, fees, net) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (intent, now.isoformat(), "2026-11-19", "MT5_DEMO", "SELL", "0.01",
+             "CLOSED", "QUEUED_UNCONFIRMED", "6.26", "0.10", "6.16"),
+        )
+    path = tmp_path / "book.json"
+    deal = {"position_id": "111092384", "intent_comment": intent_comment(intent),
+            "magic": VSIGNAL_MAGIC, "exit_price": "3707.37", "volume": "0.01",
+            "exit_reason": "TP", "closed_utc": now.isoformat(),
+            "gross": "6.26", "fees": "0.10"}
+    path.write_text(json.dumps(state(now, closed_deals=[deal])))
+    broker = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW())
+    reconcile(store=ledger, broker=broker)
+    assert ledger.orders()[0]["retcode"] == "QUEUED_UNCONFIRMED"
+    commands.receipt(key, receipt(key, 10009, NOW(), position_id="111092384"))
+    restarted = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW())
+    reconcile(store=ledger, broker=restarted)
+    row = ledger.orders()[0]
+    assert (row["status"], row["retcode"], row["gross"], row["fees"], row["net"]) == (
+        "CLOSED", "DONE 10009", "6.26", "0.10", "6.16")
+    assert commands.for_intent(intent)["receipt"]["retcode"] == 10009
+    reconcile(store=ledger, broker=restarted)
+    assert ledger.orders()[0] == row
+
+
 def test_startup_wait_requires_fresh_quote_and_times_out_closed(tmp_path):
     relayed = []
 
@@ -831,6 +898,9 @@ def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkey
     calls = []
 
     class Backend:
+        def demo_state(self, _raw):
+            pass
+
         def demo_commands(self):
             calls.append(1)
             return {"state": "NOT_AUTHORIZED"}
@@ -839,6 +909,7 @@ def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkey
     monkeypatch.setattr(demo_terminal.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
     bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
     bridge.tick()
     clock[0] += 1
     bridge.tick()

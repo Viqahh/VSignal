@@ -617,10 +617,12 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         receipt = command["receipt"]
         comment = intent_comment(intent_id)
         try:
+            confirmed_retcode = (f"{receipt['retcode_name']} {receipt['retcode']}"
+                                 if receipt and receipt["state"] == "FILLED" else None)
             positions = self.positions()
             found = next((p for p in positions if p.intent_id == intent_id), None)
             if found:
-                return OrderEvidence("OPEN", position=found)
+                return OrderEvidence("OPEN", position=found, retcode=confirmed_retcode)
             deals = self._data.get("closed_deals", [])
             if not isinstance(deals, list):
                 raise ValueError("invalid deal history")
@@ -650,7 +652,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                     gross=sum(Decimal(str(raw["gross"])) for raw in matching),
                     fees=sum(Decimal(str(raw["fees"])) for raw in matching),
                 )
-                return OrderEvidence("CLOSED", deal=deal)
+                return OrderEvidence("CLOSED", deal=deal, retcode=confirmed_retcode)
             if receipt and receipt["state"] == "REJECTED" and self._history_covers(command):
                 return OrderEvidence("ABSENT", detail=f"Broker rejected: {receipt['retcode_name']}")
         except (KeyError, TypeError, ValueError, ArithmeticError):

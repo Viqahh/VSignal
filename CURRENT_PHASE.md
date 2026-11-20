@@ -1,5 +1,31 @@
 # Current Phase
 
+**Gate 4C offline recovery checkpoint (20 Nov 2026): PARTIAL; live execution
+remains stopped.** The 19 Nov evening session's two natural AUTO M15 SELLs
+closed at TP; immutable broker receipts report `FILLED / DONE 10009`, and
+broker history and ledger agree on tickets 111092384 and 111097691 and net
+USD +12.08. The ledger's mutable `retcode` was corrected from
+`QUEUED_UNCONFIRMED` to `DONE 10009` for both rows after checking receipt,
+VSignal comment, broker position ID, TP deal and unchanged gross/fees/net.
+Future reconciliation now performs this transition after a confirmed receipt,
+including CLOSED rows left by a restart. Raw repair proof is outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/gate4c-retcode-repair.private.json`.
+
+During MT5 disconnection, the EA book aged beyond the backend's 30-second
+observation bound and bridge relay attempts returned 422. The host bridge now
+checks account binding and both export/tick timestamps on every read, avoids
+relaying a stale book, and retries only a newer EA publication. The 21:30 and
+21:45 M15 captures failed the unchanged five-second capture age limit: the
+agent armed its challenge at boundary +1 s, while the EA published near +5–6 s.
+The MT5 agent now defaults to a +3 s challenge grace; the existing CLI remains
+explicitly configurable, and missing/delayed publications still fail closed.
+The 21:49 collector web-session expiry now invokes the independent local safe
+pause instead of retrying 401 indefinitely. This does not renew Demo authority.
+Targeted offline broker-state, scheduler, capture freshness, agent and receipt
+tests passed. No live revalidation, order, runtime restart or authorization
+was performed. A separately authorized Gate 4C session must prove the repaired
+recovery with real EA timing before PASS.
+
 **Quote readiness repair (19 Nov 2026, read-only):** A five-minute isolated
 Monex-Demo timing probe collected 299 samples and 15 bound state relays with
 zero relay errors. Broker tick age was 0.91–5.883 s (median 3.459 s); 53

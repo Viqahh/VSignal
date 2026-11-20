@@ -1304,7 +1304,8 @@ def submit(
     if evidence.state == "OPEN" and evidence.position is not None:
         confirmed = evidence.position
         store.mark(intent_id, status="OPEN", ticket=confirmed.ticket,
-                   entry=str(confirmed.entry), lot=str(confirmed.lot))
+                   entry=str(confirmed.entry), lot=str(confirmed.lot),
+                   **({"retcode": evidence.retcode} if evidence.retcode else {}))
         return {"status": "OPEN", "intent_id": intent_id, "ticket": confirmed.ticket,
                 "plan": plan.as_dict()}
     store.mark(intent_id, status="UNCERTAIN")
@@ -1337,7 +1338,8 @@ def reconcile(
     notes: list[str] = []
     now = now or datetime.now(UTC)
     for row in store.orders(500):
-        if row["status"] not in ("RESERVED", "UNCERTAIN", "OPEN"):
+        closed_pending = row["status"] == "CLOSED" and row["retcode"] == "QUEUED_UNCONFIRMED"
+        if row["status"] not in ("RESERVED", "UNCERTAIN", "OPEN") and not closed_pending:
             continue
         intent = row["intent_id"]
         if row["status"] == "RESERVED":
@@ -1351,14 +1353,22 @@ def reconcile(
         try:
             evidence = broker.order_evidence(intent)
         except Exception as exc:  # noqa: BLE001 - an unreadable broker is reported, not fatal
+            if closed_pending:
+                notes.append(f"{intent} receipt remains unconfirmed: broker evidence unreadable")
+                continue
             store.mark(intent, status="UNCERTAIN",
                        refusals=json.dumps([f"Broker evidence unreadable: {exc}"]))
             notes.append(f"{intent} still unresolved: broker evidence unreadable")
             continue
+        if closed_pending:
+            if evidence.state == "CLOSED" and evidence.retcode:
+                store.mark(intent, retcode=evidence.retcode)
+            continue
         if evidence.state == "OPEN" and evidence.position is not None:
             found = evidence.position
             store.mark(intent, status="OPEN", ticket=found.ticket,
-                       entry=str(found.entry), lot=str(found.lot))
+                       entry=str(found.entry), lot=str(found.lot),
+                       **({"retcode": evidence.retcode} if evidence.retcode else {}))
             notes.append(f"{intent} confirmed open as {found.ticket}")
         elif evidence.state == "CLOSED" and evidence.deal is not None:
             deal = evidence.deal
@@ -1366,7 +1376,8 @@ def reconcile(
             store.mark(intent, status="CLOSED", ticket=deal.ticket,
                        closed=deal.closed_utc.isoformat(), exit_price=str(deal.exit_price),
                        exit_reason=deal.exit_reason, gross=str(deal.gross),
-                       fees=str(deal.fees), net=str(net))
+                       fees=str(deal.fees), net=str(net),
+                       **({"retcode": evidence.retcode} if evidence.retcode else {}))
             notes.append(f"{intent} was filled and has already closed {deal.exit_reason}")
         elif evidence.state == "ABSENT":
             store.mark(intent, status="NOT_PLACED",

@@ -166,6 +166,7 @@ class OrderEvidence:
     position: BrokerPosition | None = None
     deal: BrokerDeal | None = None
     detail: str = ""
+    retcode: str | None = None
 
 
 @dataclass(frozen=True)
