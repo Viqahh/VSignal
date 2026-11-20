@@ -288,6 +288,7 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
     from app import local_gold_broker as broker_module
     from app.api import local_gold as gold_api
     from app.api import platform as platform_api
+    from app.platform import pipeline as pipeline_module
     from app.local_gold import period
     from app.platform.identity import Store
     from app.platform.demo_bridge import BrokerFirstExecutionApproval, DemoApproval
@@ -315,6 +316,7 @@ def test_broker_history_multiwindow_account_journey_over_http(served, monkeypatc
     monkeypatch.setattr(bridge_module, "datetime", Clock)
     monkeypatch.setattr(broker_module, "datetime", Clock)
     monkeypatch.setattr(agent_module, "datetime", Clock)
+    monkeypatch.setattr(pipeline_module, "datetime", Clock)
     monkeypatch.delenv(config.SYNTHETIC_ENV)
     monkeypatch.setenv("VSIGNAL_PLATFORM_MARKET_DATA", "BROKER")
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_ENABLED", "true")

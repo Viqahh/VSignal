@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   RECONCILIATION_COPY,
   CHART_STATUS_COPY,
@@ -67,7 +67,9 @@ describe("copy regression", () => {
       ...collectSourceFiles(join(root, "components")),
       ...collectSourceFiles(join(root, "lib")),
     ];
+    const indonesianDemoPaths = ["account", "gold"].map((page) => join(root, "app", page) + sep);
     const offenders = files.filter((file) => {
+      if (indonesianDemoPaths.some((path) => file.startsWith(path))) return false;
       const content = readFileSync(file, "utf-8")
         .replace(/\/\*[\s\S]*?\*\//g, "")
         .replace(/^\s*\/\/.*$/gm, "");

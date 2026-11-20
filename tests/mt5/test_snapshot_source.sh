@@ -133,15 +133,19 @@ forbid 'FileOpen\(filename|FileDelete\(filename'
 forbid 'pair\[1\]\.(open|high|low|close)'
 # No trading, networking, account identity or tester entry point anywhere.
 forbid 'OrderSend|CTrade|WebRequest|Socket[A-Za-z]*|#import|FILE_COMMON|ACCOUNT_LOGIN|ACCOUNT_BALANCE|ACCOUNT_NAME|ACCOUNT_COMPANY|AccountInfoDouble|History[A-Za-z]*|Position[A-Za-z]*'
-forbid 'OnTick|OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent'
+# A fresh tick may wake the already guarded timer publication path.
+require 'void OnTick()'
+require 'if(ARMED_CHALLENGE == "") return;'
+require 'tick.time_msc > ARMED_TICK_MSC'
+forbid 'OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent'
 
 timer_line=$(grep -nF 'EventSetTimer(TIMER_SECONDS)' "$source_file" | cut -d: -f1)
 file_line=$(grep -nF 'FileOpen(SNAPSHOT_PART_FILE' "$source_file" | cut -d: -f1)
-for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'MQLInfoInteger(MQL_TESTER)'; do
+for guard in 'MQLInfoInteger(MQL_TESTER)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$timer_line" ]
 done
-for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)bar.time)' 'if(claimed > (long)bar.time)' 'if(FileIsExist(filename))' '!ClaimBar(bar.time)'; do
+for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)bar.time)' 'if(claimed > (long)bar.time)' 'if(FileIsExist(filename))' '!ClaimBar(bar.time)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$file_line" ]
 done
