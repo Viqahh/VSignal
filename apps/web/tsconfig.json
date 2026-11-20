@@ -28,6 +28,8 @@
     "**/*.tsx",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts",
+    ".next-vsignal-launcher/types/**/*.ts",
+    ".next-vsignal-launcher/dev/types/**/*.ts",
     "**/*.mts"
   ],
   "exclude": ["node_modules"]
