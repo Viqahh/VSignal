@@ -1,0 +1,73 @@
+import importlib.util
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+SOURCE = Path(__file__).resolve().parents[1] / "refresh_runtime.py"
+spec = importlib.util.spec_from_file_location("vsignal_refresh", SOURCE)
+refresh = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(refresh)
+
+
+class ActivationTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.support = Path(self.temp.name)
+        self.runtime = self.support / "runtime"
+        self.runtime.mkdir()
+        (self.runtime / "account-marker").write_text("unchanged")
+        (self.support / "runtime-releases").mkdir()
+        self.candidate = self.support / "runtime-releases/new"
+        self.candidate.mkdir()
+        self.patchers = [
+            patch.object(refresh, "SUPPORT", self.support),
+            patch.object(refresh, "RUNTIME", self.runtime),
+            patch.object(refresh, "safe_state"),
+            patch.object(refresh, "owned_ports", return_value=True),
+            patch.object(refresh, "listeners", return_value=set()),
+        ]
+        for item in self.patchers:
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_success_keeps_previous_runtime(self):
+        with patch.object(refresh.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(refresh, "health"):
+            refresh.activate(self.candidate, "approved")
+        self.assertEqual(self.runtime.resolve(), self.candidate.resolve())
+        previous = list((self.support / "runtime-releases").glob("previous-*"))
+        self.assertEqual(len(previous), 1)
+        self.assertEqual((previous[0] / "account-marker").read_text(), "unchanged")
+
+    def test_failed_health_restores_previous_runtime(self):
+        commands = []
+
+        def record(command, **kwargs):
+            commands.append(command[-1])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(refresh.subprocess, "run", side_effect=record), \
+             patch.object(refresh, "health", side_effect=RuntimeError("unhealthy")):
+            with self.assertRaisesRegex(RuntimeError, "unhealthy"):
+                refresh.activate(self.candidate, "approved")
+        self.assertFalse(self.runtime.is_symlink())
+        self.assertEqual((self.runtime / "account-marker").read_text(), "unchanged")
+        self.assertEqual(commands[-2:], ["stop", "start"])
+
+    def test_failed_second_refresh_restores_previous_link(self):
+        previous = self.support / "runtime-releases/previous-approved"
+        self.runtime.rename(previous)
+        self.runtime.symlink_to(previous, target_is_directory=True)
+        with patch.object(refresh.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)), \
+             patch.object(refresh, "health", side_effect=RuntimeError("unhealthy")):
+            with self.assertRaisesRegex(RuntimeError, "unhealthy"):
+                refresh.activate(self.candidate, "approved")
+        self.assertTrue(self.runtime.is_symlink())
+        self.assertEqual(self.runtime.resolve(), previous.resolve())
+
+
+if __name__ == "__main__":
+    unittest.main()
