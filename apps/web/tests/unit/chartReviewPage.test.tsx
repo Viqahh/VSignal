@@ -154,14 +154,20 @@ describe("Chart Review page", () => {
     expect(screen.queryByText(/Terverifikasi sepenuhnya/)).not.toBeInTheDocument();
   });
 
-  it("renders the authoritative snapshot before the AI extraction, and marks extraction non-authoritative", async () => {
+  it("leads with the summary carrying authoritative data, and marks extraction non-authoritative", async () => {
     postChartReviewMock.mockResolvedValueOnce(withCapture(buildChartReviewSymbolMismatchFixture()));
     render(<ChartReviewPage />);
     const input = screen.getByLabelText("Choose Chart File") as HTMLInputElement;
     await userEvent.upload(input, pngFile());
     await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
-    await waitFor(() => expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument());
+    // A2C: the authoritative data is no longer a separate leading table.
+    // Technical Bias -- the only decision source on this page -- is the
+    // first value in the summary, and the rest of the snapshot moved into
+    // Advanced Evidence beside its provenance.
+    await waitFor(() => expect(screen.getByText("Visual Analysis Summary")).toBeInTheDocument());
+    expect(screen.getByText("Technical Bias (Decides)")).toBeInTheDocument();
+    expect(screen.getByText("Market Data Source")).toBeInTheDocument();
     expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument();
     expect(
       screen.getByText(/chart symbol appears different from the selected symbol/),
@@ -187,7 +193,9 @@ describe("Chart Review page", () => {
     expect(
       screen.queryByText("The symbol on the chart differs from the market you selected."),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("Not Verified", { exact: false })).toBeInTheDocument();
+    // Exact: A2C's unverified explainer sentence also contains the
+    // phrase, and the assertion is about the status label itself.
+    expect(screen.getByText("Not Verified")).toBeInTheDocument();
   });
 
   it("keeps a warning the classification does not already state", async () => {
@@ -221,7 +229,7 @@ describe("Chart Review page", () => {
     await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() =>
-      expect(screen.getByText("Visual Chart Analysis")).toBeInTheDocument(),
+      expect(screen.getByText("Visual Analysis Summary")).toBeInTheDocument(),
     );
     expect(screen.getByText("Verified Reconciliation")).toBeInTheDocument();
     expect(screen.getByText(/nothing could be verified either way/)).toBeInTheDocument();
@@ -285,7 +293,8 @@ describe("Chart Review page", () => {
     expect(screen.queryByText(/CHART_CONTEXT_INCOMPLETE/)).not.toBeInTheDocument();
     expect(screen.queryByText(/CHART_TIMESTAMP_NOT_VISIBLE/)).not.toBeInTheDocument();
     // The authoritative snapshot is unaffected by an unreconcilable reading.
-    expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument();
+    expect(screen.getByText("Technical Bias (Decides)")).toBeInTheDocument();
+    expect(screen.getByText("Market Data Source")).toBeInTheDocument();
   });
 
   it("renders a result carrying only the legacy generic warning", async () => {
@@ -324,7 +333,9 @@ describe("Chart Review page", () => {
         screen.getByText("AI Chart Review is unavailable. Authoritative market data remains visible."),
       ).toBeInTheDocument(),
     );
-    expect(screen.getByText("Authoritative Market Data")).toBeInTheDocument();
+    expect(screen.getByText("Visual Analysis Summary")).toBeInTheDocument();
+    expect(screen.getByText("Technical Bias (Decides)")).toBeInTheDocument();
+    expect(screen.getByText("Market Data Source")).toBeInTheDocument();
   });
 
   it("D96 Finding 2: renders every non-empty accepted ChartReading extraction field", async () => {
@@ -334,30 +345,37 @@ describe("Chart Review page", () => {
     await userEvent.upload(input, pngFile());
     await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
-    await waitFor(() => expect(screen.getByText("Visible Price Levels")).toBeInTheDocument());
+    // A2C relabelled and relocated these, but every v0.1 extraction
+    // field must still reach the user: the flat support/resistance
+    // candidate lists render in Support & Resistance (the accepted
+    // fallback when the provider returned no evidenced zone), and the
+    // remaining literal extractions in Advanced Evidence.
+    await waitFor(() =>
+      expect(screen.getByText("Other Visible Price Levels")).toBeInTheDocument(),
+    );
     expect(screen.getByText("81,000, 79,500")).toBeInTheDocument();
 
-    expect(screen.getByText("Support Candidates")).toBeInTheDocument();
+    expect(screen.getByText("Support Levels Read")).toBeInTheDocument();
     expect(screen.getByText("79,200")).toBeInTheDocument();
 
-    expect(screen.getByText("Resistance Candidates")).toBeInTheDocument();
+    expect(screen.getByText("Resistance Levels Read")).toBeInTheDocument();
     expect(screen.getByText("80,900")).toBeInTheDocument();
 
-    expect(screen.getByText("Visible Indicators")).toBeInTheDocument();
+    expect(screen.getByText("Indicator Labels Read")).toBeInTheDocument();
     expect(screen.getByText("RSI(14) = 58, EMA(20) crossing above EMA(50)")).toBeInTheDocument();
 
-    expect(screen.getByText("Annotations")).toBeInTheDocument();
+    expect(screen.getByText("Annotations On The Chart")).toBeInTheDocument();
     expect(screen.getByText("An upward trend line is visible from the start of the session")).toBeInTheDocument();
 
-    expect(screen.getByText("Limitations")).toBeInTheDocument();
+    expect(screen.getByText("Reading Limitations")).toBeInTheDocument();
     expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument();
 
     // The extracted support/resistance values must never leak into the
-    // authoritative snapshot section -- only the backend's own
-    // authoritative fields (symbol/timeframe/close/bias/as-of) appear
-    // there, none of which are these extracted decimal candidates.
+    // section carrying the authoritative snapshot -- only the backend's
+    // own authoritative fields appear there, none of which are these
+    // extracted decimal candidates.
     const authoritativeSection = screen
-      .getByText("Authoritative Market Data")
+      .getByText("Technical Bias (Decides)")
       .closest("section");
     expect(authoritativeSection).not.toBeNull();
     expect(authoritativeSection).not.toHaveTextContent("79,200");
@@ -372,11 +390,14 @@ describe("Chart Review page", () => {
     await userEvent.click(screen.getByRole("button", { name: /Review Chart with AI/ }));
 
     await waitFor(() => expect(screen.getByText("From Image · Non-Authoritative")).toBeInTheDocument());
-    expect(screen.queryByText("Visible Price Levels")).not.toBeInTheDocument();
-    expect(screen.queryByText("Support Candidates")).not.toBeInTheDocument();
-    expect(screen.queryByText("Resistance Candidates")).not.toBeInTheDocument();
-    expect(screen.queryByText("Visible Indicators")).not.toBeInTheDocument();
-    expect(screen.queryByText("Annotations")).not.toBeInTheDocument();
+    expect(screen.queryByText("Other Visible Price Levels")).not.toBeInTheDocument();
+    expect(screen.queryByText("Support Levels Read")).not.toBeInTheDocument();
+    expect(screen.queryByText("Resistance Levels Read")).not.toBeInTheDocument();
+    expect(screen.queryByText("Indicator Labels Read")).not.toBeInTheDocument();
+    expect(screen.queryByText("Annotations On The Chart")).not.toBeInTheDocument();
+    // A2C: an absent interpretation section is absent, not an empty card.
+    expect(screen.queryByRole("heading", { name: "Support & Resistance" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Visible Indicators" })).not.toBeInTheDocument();
   });
 
   describe("A5 History save", () => {

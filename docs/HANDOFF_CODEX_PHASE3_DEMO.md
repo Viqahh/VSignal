@@ -1,4 +1,43 @@
-# Phase 3 Full Auto Trading Demo — offline handoff
+# Phase 3 Full Auto Trading Demo — acceptance and engineering handoff
+
+## Accepted live closeout — 20 Nov 2026
+
+Phase 2 LIVE PASS and Phase 3 Gate 4C LIVE PASS are accepted. The 19 Nov
+autonomous Monex-Demo session filled two natural AUTO M15 SELLs, tickets
+111092384 and 111097691; both closed at broker TP. Immutable receipts show
+`FILLED / DONE 10009`, and reconciled net P/L is USD +12.08. The max-two
+position cap, TP cooldown and independent 21:55 WIB safe pause worked.
+The 20 Nov owner-authorized **read-only** recovery session used the isolated
+terminal's existing read-only launcher (`AllowLiveTrading=0`) and its own Wine
+prefix. A terminal-only restart restored fresh EA book export and engine
+relay. The next M15 and H1 completed candles each recorded exactly one
+`BROKER_VERIFIED` cycle (10:15 and 11:00 WIB), with no new intent, command,
+order or deal. Host-clock drift was 0.128 s. The 11:03:30 WIB teardown left
+monitoring OFF, kill ON, execution DISABLED, approvals revoked, agent stopped
+and the Demo account flat. These acceptances do not authorize future trading,
+merge or deployment. Raw evidence is outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/`: see
+`gate4c-readonly-h1-final-20261120.private.json`,
+`gate4c-readonly-recovery-20261120.private.jsonl`,
+`gate4c-evening-pause-1103.private.json`, and
+`gate4c-retcode-repair.private.json`.
+
+## Claude handoff: standalone macOS launcher after PR review
+
+Use this branch's existing Next.js web app (`:3017`), FastAPI engine (`:8018`)
+and single device-bound MT5 agent; the launcher is a local process manager,
+not another product runtime. Read `AGENTS.md`, `CURRENT_PHASE.md`, this handoff
+and `docs/HANDOFF_CODEX_PHASE2.md` from the reviewed PR first. Start in the
+safe state: kill ON, execution DISABLED, monitoring OFF, no Demo approval or
+command. Keep account credentials, device token, owner-local workspace and raw
+evidence outside Git; configure portable paths and inspect existing process
+leases before starting anything. The isolated Demo terminal uses its existing
+Wine prefix and read-only profile; StarEA and other terminals stay separate.
+Login and monitoring may start only under fresh owner bounds. Demo send EA
+installation, order sending and autonomous execution require their own new
+authorization. Preserve browser login feedback, account isolation, broker
+freshness, 120 s observation, D5 3/2/1, receipt reconciliation and safe
+teardown. No launcher deployment is included in this PR.
 
 ## 20 Nov Gate 4C disconnect and ledger repair — offline only
 
@@ -245,9 +284,8 @@ switch on until the applicable gate is explicitly authorized.
    balance/equity/positions/P&L/dashboard updates, and safe teardown. Zero
    paid data calls and notifications unless separately authorized.
 
-**Remaining live work:** Gate 4B passed on 19 Nov 2026 (evidence below).
-Autonomous M15/H1 Gate 4C acceptance remains unstarted and requires a fresh,
-separate authorization. Do not call Phase 3 live PASS until Gate 4C passes.
+**Historical pre-acceptance note:** Gate 4B passed on 19 Nov 2026. Gate 4C
+subsequently passed on the combined 19–20 Nov evidence summarized above.
 
 **19 Nov 2026 price-contract repair:** Owner-local `DemoApproval` now requires
 `max_deviation_points` and `max_spread`; the one-order smoke approval repeats the

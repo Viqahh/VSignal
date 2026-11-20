@@ -37,6 +37,9 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.chart_review.history_compat import project_chart_review_payload
+from app.chart_review.models import ChartReviewResult
+
 from ._strict_b64url import b64url_encode, strict_b64url_decode
 from .config import get_history_signing_key
 
@@ -65,6 +68,15 @@ def canonicalize_artifact(model: BaseModel) -> bytes:
     compact separator so the exact same logical artifact always produces
     byte-identical output regardless of field insertion order."""
     data = model.model_dump(mode="json")
+    if isinstance(model, ChartReviewResult):
+        # Canonicalize a Chart Review artifact at the schema version it
+        # declares, so a capture token minted before A2C added four
+        # optional fields still verifies. See
+        # `app.chart_review.history_compat` -- the MAC and every other
+        # part of verification are untouched, and a v0.1-labelled payload
+        # that actually carries v0.2 content is left intact so it fails
+        # closed.
+        data = project_chart_review_payload(data)
     return json.dumps(
         data,
         sort_keys=True,

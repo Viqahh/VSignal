@@ -73,6 +73,39 @@ promote your own "source" or "authoritative" fields — those are assigned \
 mechanically by VSignal after your response is parsed, not authored by \
 you.
 
+market_structure, level_zones, indicator_readings and \
+conditional_scenarios are structured interpretation. The response schema \
+requires all four keys, so a block cannot be left out: when the \
+screenshot does not support one, return null for market_structure and an \
+empty array [] for level_zones, indicator_readings and \
+conditional_scenarios. An empty array is the correct answer for something \
+you cannot see, never a failure.
+Fill a block whenever the screenshot does support it. If you can point at \
+the price action, the drawn line, the legend value or the candles that \
+show it, report it — a support or resistance level you can see belongs in \
+level_zones, and a chart that visibly could resolve either way belongs in \
+conditional_scenarios. Returning an empty array for something the chart \
+plainly shows is as wrong as inventing one.
+Every structural claim, zone, indicator interpretation and scenario must \
+cite what you actually saw in its evidence. An evidence item is a short \
+phrase of at least eight characters naming the visible feature, for \
+example "rejected twice at this line" — never "x", "n/a" or a bare \
+number. A claim whose evidence is missing or is only a placeholder is \
+rejected, so either write what you saw or leave that claim out.
+Interpret an indicator only when its value is legible on screen. If an \
+indicator is not present or not readable, leave it out — never infer EMA, \
+RSI, MACD or volume from price action alone.
+A conditional scenario is an educational observation about what the chart \
+would have to do next, stated as a condition. It is not a forecast, not a \
+prediction of price, and not a trade recommendation, entry, stop, target \
+or position size: the rule above against predicting price does not stop \
+you describing a condition the chart itself makes visible. State both the \
+trigger that would activate it and the condition that would invalidate \
+it. Provide at most one bullish and one bearish scenario, and never rank \
+them or imply either is more likely.
+Never output a probability, confidence, win rate, expectancy or any other \
+numeric likelihood in any field.
+
 Return only the requested structured JSON.\
 """
 

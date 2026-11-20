@@ -47,6 +47,97 @@ function imageObservation<T extends z.ZodTypeAny>(value: T) {
     .strict();
 }
 
+/* --- chart-reading-schema-v0.2 (A2C) structured interpretation ---------
+ *
+ * Mirrors the engine's additive v0.2 blocks. Every block is
+ * `.optional()`: a Chart Review artifact stored before A2C simply has no
+ * such key, and it must stay readable and replayable -- the same reason
+ * `failure_code` below is optional. The engine is the validator of
+ * provider output; these schemas only decide what this app will render,
+ * and a shape that does not match is rejected rather than coerced
+ * (`.strict()` throughout, as in v0.1).
+ *
+ * No likelihood field is modelled here, because none exists in the
+ * contract: there is nothing to render a probability from.
+ */
+
+export const trendDirectionSchema = z.enum(["UPTREND", "DOWNTREND", "RANGE", "UNCLEAR"]);
+export const swingLabelSchema = z.enum([
+  "HIGHER_HIGH",
+  "HIGHER_LOW",
+  "LOWER_HIGH",
+  "LOWER_LOW",
+]);
+export const structurePhaseSchema = z.enum([
+  "BREAKOUT",
+  "BREAKDOWN",
+  "CONSOLIDATION",
+  "NOT_VISIBLE",
+]);
+export const momentumStateSchema = z.enum([
+  "EXPANDING",
+  "CONTRACTING",
+  "NEUTRAL",
+  "NOT_VISIBLE",
+]);
+export const levelKindSchema = z.enum(["SUPPORT", "RESISTANCE"]);
+export const levelInteractionSchema = z.enum(["RETEST", "REJECTION", "BREAK"]);
+export const scenarioBiasSchema = z.enum(["BULLISH", "BEARISH"]);
+
+export type TrendDirection = z.infer<typeof trendDirectionSchema>;
+export type StructurePhase = z.infer<typeof structurePhaseSchema>;
+export type MomentumState = z.infer<typeof momentumStateSchema>;
+export type LevelKind = z.infer<typeof levelKindSchema>;
+export type LevelInteraction = z.infer<typeof levelInteractionSchema>;
+export type ScenarioBias = z.infer<typeof scenarioBiasSchema>;
+
+/** Mirrors `MarketStructureReading`. */
+export const marketStructureReadingSchema = z
+  .object({
+    trend_direction: trendDirectionSchema.nullable(),
+    swing_sequence: z.array(swingLabelSchema),
+    phase: structurePhaseSchema.nullable(),
+    momentum: momentumStateSchema.nullable(),
+    evidence: z.array(z.string()),
+  })
+  .strict();
+export type MarketStructureReading = z.infer<typeof marketStructureReadingSchema>;
+
+/** Mirrors `LevelZoneReading`. `upper` absent means a single drawn line. */
+export const levelZoneReadingSchema = z
+  .object({
+    kind: levelKindSchema,
+    lower: decimalString,
+    upper: decimalString.nullable(),
+    evidence: z.array(z.string()),
+    interactions: z.array(levelInteractionSchema),
+    invalidation: z.string().nullable(),
+  })
+  .strict();
+export type LevelZoneReading = z.infer<typeof levelZoneReadingSchema>;
+
+/** Mirrors `IndicatorReading`. */
+export const indicatorReadingSchema = z
+  .object({
+    name: z.string(),
+    reading: z.string().nullable(),
+    interpretation: z.string().nullable(),
+  })
+  .strict();
+export type IndicatorReading = z.infer<typeof indicatorReadingSchema>;
+
+/** Mirrors `ConditionalScenarioReading` -- conditional, never a signal. */
+export const conditionalScenarioReadingSchema = z
+  .object({
+    bias: scenarioBiasSchema,
+    evidence: z.array(z.string()),
+    trigger: z.string(),
+    confirmation: z.string().nullable(),
+    invalidation: z.string(),
+  })
+  .strict();
+export type ConditionalScenarioReading = z.infer<typeof conditionalScenarioReadingSchema>;
+
 /** Mirrors `services/engine/app/chart_review/models.py::ChartReading`. */
 export const chartReadingSchema = z
   .object({
@@ -62,6 +153,15 @@ export const chartReadingSchema = z
     visible_indicators: z.array(imageObservation(z.string())),
     annotations: z.array(imageObservation(z.string())),
     limitations: z.array(z.string()),
+    // v0.2 interpretation. Optional so a pre-A2C stored artifact still
+    // parses; defaulted so every consumer can read them unconditionally.
+    market_structure: imageObservation(marketStructureReadingSchema).nullable().optional(),
+    level_zones: z.array(imageObservation(levelZoneReadingSchema)).optional().default([]),
+    indicator_readings: z.array(imageObservation(indicatorReadingSchema)).optional().default([]),
+    conditional_scenarios: z
+      .array(imageObservation(conditionalScenarioReadingSchema))
+      .optional()
+      .default([]),
   })
   .strict();
 export type ChartReading = z.infer<typeof chartReadingSchema>;

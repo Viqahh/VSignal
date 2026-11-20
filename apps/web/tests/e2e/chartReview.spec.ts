@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import {
   buildChartReviewFullExtractionFixture,
+  buildChartReviewInterpretationFixture,
   buildChartReviewSymbolMismatchFixture,
 } from "../fixtures/chartReview";
 import { CROSS_ASSET_CATALOG_FIXTURE } from "../fixtures/crossAssetCatalog";
@@ -33,7 +34,7 @@ test("capability controls are keyboard-operable and responsive", async ({ page }
   }
 });
 
-test("Chart Review mismatch: authoritative snapshot first, extracted ETH marked non-authoritative", async ({
+test("Chart Review mismatch: deciding Technical Bias above the extracted ETH, marked non-authoritative", async ({
   page,
 }) => {
   await page.route("**/api/chart-review/BTCUSDT**", async (route) => {
@@ -48,21 +49,25 @@ test("Chart Review mismatch: authoritative snapshot first, extracted ETH marked 
   });
   await page.getByRole("button", { name: "Review Chart with AI" }).click();
 
-  const authoritative = page.getByText("Authoritative Market Data");
+  // A2C: the summary leads, and inside it the authoritative Technical
+  // Bias -- the only decision source on the page -- sits above the
+  // non-authoritative image tag, so a reader meets the deciding value
+  // before any image-derived one.
+  const bias = page.getByText("Technical Bias (Decides)");
   const extraction = page.getByText("From Image · Non-Authoritative");
-  await expect(authoritative).toBeVisible();
+  await expect(bias).toBeVisible();
   await expect(extraction).toBeVisible();
 
-  const authoritativeBox = await authoritative.boundingBox();
+  const biasBox = await bias.boundingBox();
   const extractionBox = await extraction.boundingBox();
-  expect(authoritativeBox!.y).toBeLessThan(extractionBox!.y);
+  expect(biasBox!.y).toBeLessThan(extractionBox!.y);
 
   await expect(
     page.getByText(/chart symbol appears different from the selected symbol/),
   ).toBeVisible();
 });
 
-test("D96 Finding 2: full extraction renders in authoritative -> reconciliation -> extraction DOM order, and extracted values never appear in the authoritative section", async ({
+test("A2C: full extraction renders in the accepted section order, and extracted values never appear beside the authoritative snapshot", async ({
   page,
 }) => {
   await page.route("**/api/chart-review/BTCUSDT**", async (route) => {
@@ -77,30 +82,91 @@ test("D96 Finding 2: full extraction renders in authoritative -> reconciliation 
   });
   await page.getByRole("button", { name: "Review Chart with AI" }).click();
 
-  // Authoritative data leads; the non-authoritative visual analysis sits
-  // below it, above the verdict it is the subject of.
-  const authoritative = page.getByText("Authoritative Market Data");
-  const visual = page.getByText("Visual Chart Analysis");
-  const reconciliation = page.getByText("Verified Reconciliation");
+  // A2C accepted order: the summary leads, the verdict it is the subject
+  // of follows the interpretation, and the raw evidence closes.
+  const summary = page.getByText("Visual Analysis Summary");
+  const levels = page.getByRole("heading", { name: "Support & Resistance" });
+  // Heading role, not text: the summary's honesty note names this
+  // section too, so a text locator is ambiguous by design.
+  const reconciliation = page.getByRole("heading", { name: "Verified Reconciliation" });
+  const advanced = page.getByText("Advanced Evidence & Limitations");
   const extraction = page.getByText("From Image · Non-Authoritative");
-  await expect(authoritative).toBeVisible();
-  await expect(visual).toBeVisible();
+  await expect(summary).toBeVisible();
+  await expect(levels).toBeVisible();
   await expect(reconciliation).toBeVisible();
+  await expect(advanced).toBeVisible();
   await expect(extraction).toBeVisible();
 
-  const authoritativeBox = await authoritative.boundingBox();
-  const visualBox = await visual.boundingBox();
+  const summaryBox = await summary.boundingBox();
+  const levelsBox = await levels.boundingBox();
   const reconciliationBox = await reconciliation.boundingBox();
-  expect(authoritativeBox!.y).toBeLessThan(visualBox!.y);
-  expect(visualBox!.y).toBeLessThan(reconciliationBox!.y);
+  const advancedBox = await advanced.boundingBox();
+  expect(summaryBox!.y).toBeLessThan(levelsBox!.y);
+  expect(levelsBox!.y).toBeLessThan(reconciliationBox!.y);
+  expect(reconciliationBox!.y).toBeLessThan(advancedBox!.y);
 
-  await expect(page.getByText("Visible Price Levels")).toBeVisible();
-  await expect(page.getByText("Support Candidates")).toBeVisible();
-  await expect(page.getByText("Resistance Candidates")).toBeVisible();
-  await expect(page.getByText("Visible Indicators")).toBeVisible();
-  await expect(page.getByText("Annotations")).toBeVisible();
+  // The v0.1 flat candidate lists render in Support & Resistance -- the
+  // accepted fallback when the provider returned no evidenced zone.
+  await expect(page.getByText("Support Levels Read")).toBeVisible();
+  await expect(page.getByText("Resistance Levels Read")).toBeVisible();
 
-  const authoritativeSection = page.locator("section", { hasText: "Authoritative Market Data" }).first();
-  await expect(authoritativeSection).not.toContainText("79,200");
-  await expect(authoritativeSection).not.toContainText("80,900");
+  // The remaining literal extractions live behind progressive disclosure,
+  // so they are in the DOM but not visible until it is opened.
+  await expect(page.getByText("Other Visible Price Levels")).toBeHidden();
+  await advanced.click();
+  await expect(page.getByText("Other Visible Price Levels")).toBeVisible();
+  await expect(page.getByText("Indicator Labels Read")).toBeVisible();
+  await expect(page.getByText("Annotations On The Chart")).toBeVisible();
+
+  // The extracted decimals must never appear in the section carrying the
+  // authoritative snapshot values.
+  const summarySection = page
+    .locator("section", { hasText: "Visual Analysis Summary" })
+    .first();
+  await expect(summarySection).not.toContainText("79,200");
+  await expect(summarySection).not.toContainText("80,900");
+});
+
+test("A2C: the interpretation sections stay readable at phone, tablet and desktop widths", async ({
+  page,
+}) => {
+  await page.route("**/api/cross-assets", async (route) => {
+    await route.fulfill({ json: CROSS_ASSET_CATALOG_FIXTURE });
+  });
+  await page.route("**/api/chart-review/BTCUSDT**", async (route) => {
+    await route.fulfill({ json: buildChartReviewInterpretationFixture() });
+  });
+
+  await page.goto("/chart-review");
+  await page.setInputFiles("#chart-file-input", {
+    name: "chart.png",
+    mimeType: "image/png",
+    buffer: FAKE_PNG,
+  });
+  await page.getByRole("button", { name: "Review Chart with AI" }).click();
+
+  await expect(page.getByRole("heading", { name: "Market Structure" })).toBeVisible();
+
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    // No horizontal page scroll: the zone/scenario sub-cards must wrap,
+    // not push the layout wider than the viewport.
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(1);
+    // Every interpretation section stays laid out, not collapsed to zero
+    // or overflowing its card.
+    for (const name of [
+      "Market Structure",
+      "Support & Resistance",
+      "Visible Indicators",
+      "Bullish / Bearish Scenarios",
+    ]) {
+      const box = await page.getByRole("heading", { name }).boundingBox();
+      expect(box!.width).toBeGreaterThan(0);
+      expect(box!.width).toBeLessThanOrEqual(width);
+    }
+  }
 });

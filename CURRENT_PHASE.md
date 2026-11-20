@@ -1,6 +1,69 @@
 # Current Phase
 
-**Gate 4C offline recovery checkpoint (20 Nov 2026): PARTIAL; live execution
+**VSignal Phase 2 LIVE PASS and Phase 3 Gate 4C LIVE PASS (20 Nov 2026).**
+The accepted 19 Nov autonomous Monex-Demo session produced two natural AUTO
+M15 SELL fills, both closed at broker TP: tickets 111092384 and 111097691,
+immutable receipts `FILLED / DONE 10009`, and reconciled net P/L USD +12.08.
+The max-two exposure cap, TP cooldown and 21:55 WIB independent safe pause
+worked. The 20 Nov owner-authorized read-only isolated-terminal recovery test
+restored a fresh account-bound EA book and engine relay after a terminal-only
+restart, then recorded unique `BROKER_VERIFIED` M15 cycles at 10:00/10:15 WIB
+and one H1 cycle at 11:00 WIB. NTP drift was 0.128 s. There were zero new
+intents, commands, orders or broker deals. At 11:03:30 WIB the test paused:
+monitoring OFF, kill ON, execution DISABLED, approvals revoked, agent stopped
+and Demo account flat. Phase 3 live acceptance is PASS on the combined evidence;
+this does not authorize deployment or future Demo execution. Raw proof remains
+outside Git under `../Phase3-Demo-UAT-Evidence-20261118/`, including
+`gate4c-readonly-h1-final-20261120.private.json`,
+`gate4c-readonly-recovery-20261120.private.jsonl`, and
+`gate4c-evening-pause-1103.private.json`.
+
+**A2C — Chart Review Interpretation v0.2 = `AUTHORIZED / IMPLEMENTATION
+(PARALLEL NON-RELEASE WORKSTREAM)` (owner authorization, 2026-11-16).**
+Phase prompt:
+`prompts/OPTION_A_A2C_CHART_REVIEW_INTERPRETATION_PROMPT.md`;
+specification basis: `docs/RESEARCH_AND_SYSTEM_SPEC.md` §19 (§19.5-§19.7).
+A2C adds a **strictly additive, versioned** `chart-reading-schema-v0.2` /
+`chart-review-v0.2` / `chart-review-prompt-v0.3` carrying structured
+interpretation — market structure, support/resistance zones,
+visible-indicator interpretation and conditional bullish/bearish
+scenarios — plus the re-hierarchized Chart Review UI. Every
+interpretation claim must carry a substantive written justification or
+it is refused as `INVALID_RESPONSE`; that check is **structural only**,
+and **no semantic or image-level grounding is claimed or implemented** —
+nothing re-reads the screenshot, so a fluent fabrication passes schema
+validation and is rendered as the provider's non-authoritative claim.
+A pre-A2C History capture token still verifies: the canonical payload is
+now built at the schema version the artifact declares, with the v0.2
+fields dropped only when empty, so a v0.1 label carrying v0.2 content
+still fails closed.
+The prompt is at `v0.3` after UAT-1: the first live run returned a
+grounded market structure but empty zones and scenarios, because the
+instruction told the provider to omit a block that OpenAI strict mode
+requires, and the evidence rule lived only in a validator the provider
+never sees. The correction is instruction and schema-description text
+only — no block became mandatory, the reading schema and review
+contract stay at v0.2, and no stored artifact or minted token is
+affected. See `reviews/OPTION_A_A2C_REVIEW_FINDINGS.md`.
+
+**This changes no decision authority:** the deterministic engine remains
+the sole BUY / SELL / NO_TRADE source, reconciliation and `chart-reconciliation-v0.2`
+are untouched, and `MISSING_CONTEXT` / `Not Verified` stays fail-closed
+without a UTC timestamp. **Explicitly out of scope:** pixel/coordinate
+annotation overlay, any probability/confidence/win-rate value, any trade
+recommendation from an image, and any change to strategy, risk, NEWS,
+monitoring, provider selection or production defaults.
+
+**A2C does not alter the release lineage.** **A12 remains the active
+closeout** (`CLOSEOUT / INDEPENDENT ACCEPTANCE PENDING`) and A2C neither
+advances nor claims any part of it; **A13 remains `LOCKED / FUTURE`**;
+and the **A2A/A2B acceptances are untouched** — `chart-reading-schema-v0.1`
+remains a valid, supported, replayable contract, which is why every v0.2
+field is nullable or empty-defaulted. A2C is a **non-release** workstream:
+local implementation and local verification only, with no push, merge or
+deployment authorized by this entry.
+
+**Historical Gate 4C offline recovery checkpoint (20 Nov 2026): PARTIAL; live execution
 remains stopped.** The 19 Nov evening session's two natural AUTO M15 SELLs
 closed at TP; immutable broker receipts report `FILLED / DONE 10009`, and
 broker history and ledger agree on tickets 111092384 and 111097691 and net
