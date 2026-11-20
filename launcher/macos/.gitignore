@@ -1,0 +1,9 @@
+config.env
+*.db
+*.sqlite*
+.venv/
+node_modules/
+runtime/
+runtime-releases/
+*.log
+.DS_Store

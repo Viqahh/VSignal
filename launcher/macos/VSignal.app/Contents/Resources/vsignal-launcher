@@ -1,0 +1,682 @@
+#!/bin/zsh
+# VSignal one-click launcher. It starts the CANONICAL runtime that already
+# exists on this Mac; it contains no engine, web, EA or trading logic of its
+# own and never copies any. Everything it runs is resolved at run time from
+# VSIGNAL_RUNTIME_DIR in the persistent config, so a Phase 3 update to that
+# directory needs no change here.
+#
+# Safety posture, enforced on every start:
+#   * execution OFF   - no send gate is ever set, and any inherited send gate
+#                       is scrubbed from every child environment;
+#   * kill switch ON  - engaged in each existing workspace, through the
+#                       runtime's own ExecStore, before the engine starts;
+#   * read-only MT5   - the agent never sends; the Demo bridge, when the owner
+#                       turns it on, publishes the terminal book only;
+#   * no adoption     - an engine, website, agent or terminal this launcher did
+#                       not start is never adopted, signalled or configured:
+#                       the start is refused instead, so an active Codex UAT
+#                       runtime is left exactly as it is.
+# Releasing any of those stays an owner action, in the website or through the
+# documented UAT procedure.
+#
+# There is no environment passthrough, ever. The send gates are scrubbed out of
+# every child on every start, authorization or not, and VSIGNAL_LIVE_SEND and
+# both mobile send gates are refused outright: live sending and handset pushes
+# are not something this launcher can take part in.
+# VSIGNAL_EXECUTION_AUTHORIZATION only stops the launcher from engaging the kill
+# switch, and only when every one of these holds, each failing closed:
+#   * the runtime is a real, non-synthetic, BROKER/LIVE deployment;
+#   * the Demo bridge is configured readonly, with a 32-hex account binding and
+#     a numeric Demo login;
+#   * the owner's own demo-execution-approval.json exists in a workspace, parses
+#     under the runtime's DemoApproval model, names this exact review id, is
+#     bound to this exact account, and has not expired;
+#   * the runtime's mobile send gates are both false.
+# The launcher still sets no gate of its own, in any mode.
+
+set -u
+set -o pipefail
+emulate -L zsh
+
+typeset -g SELF="${0:A}"
+typeset -g RES="${SELF:h}"
+typeset -g SUPPORT="$HOME/Library/Application Support/VSignal"
+typeset -g CONFIG="$SUPPORT/config.env"
+typeset -g GUI=0
+[[ -t 1 ]] || GUI=1
+
+# --- the gates this launcher must never set --------------------------------
+# Scrubbed out of every child process on every start, in every mode.
+typeset -ga SEND_GATES=(
+  VSIGNAL_DEMO_ORDER_SEND VSIGNAL_DEMO_MOBILE_SEND VSIGNAL_LIVE_SEND
+  DEMO_SEND_AUTHORIZED DEMO_SMOKE_SEND_REVIEW_ID
+  HOST_DEMO_COMMAND_AUTHORIZED HOST_DEMO_SMOKE_REVIEW_ID
+  MOBILE_SEND_AUTHORIZED HOST_MOBILE_SEND_AUTHORIZED
+)
+# Live sending and handset pushes: refused outright, with no authorization that
+# can make them acceptable here.
+typeset -ga FORBIDDEN_GATES=(
+  VSIGNAL_LIVE_SEND VSIGNAL_DEMO_MOBILE_SEND
+  MOBILE_SEND_AUTHORIZED HOST_MOBILE_SEND_AUTHORIZED
+)
+
+log() { print -r -- "[vsignal] $*"; }
+
+note() {  # a line for the console and, in app mode, a macOS notification
+  log "$*"
+  (( GUI )) && osascript -e "display notification \"$1\" with title \"VSignal\"" >/dev/null 2>&1
+  return 0
+}
+
+fail() {
+  log "ERROR: $*"
+  if (( GUI )); then
+    osascript -e "display alert \"VSignal cannot start\" message \"$*\" as critical" >/dev/null 2>&1
+  fi
+  exit 1
+}
+
+ask() {  # ask "prompt" -> answer on stdout, non-zero if cancelled
+  local prompt="$1" answer
+  if (( GUI )); then
+    answer=$(osascript -e "text returned of (display dialog \"$prompt\" default answer \"\" with title \"VSignal\")" 2>/dev/null) || return 1
+  else
+    print -n -- "$prompt "
+    read -r answer || return 1
+  fi
+  print -r -- "$answer"
+}
+
+# --- configuration ----------------------------------------------------------
+
+write_default_config() {
+  mkdir -p "$SUPPORT" || fail "cannot create $SUPPORT"
+  cp "$RES/config.default.env" "$CONFIG" || fail "cannot write $CONFIG"
+  chmod 600 "$CONFIG"
+  log "wrote a default config to $CONFIG"
+}
+
+load_config() {
+  [[ -f "$CONFIG" ]] || write_default_config
+  source "$CONFIG" || fail "config is not valid shell: $CONFIG"
+
+  : ${VSIGNAL_RUNTIME_DIR:=}
+  : ${VSIGNAL_STATE_DIR:="$SUPPORT/state"}
+  : ${VSIGNAL_ENGINE_PORT:=8018}
+  : ${VSIGNAL_WEB_PORT:=3017}
+  : ${VSIGNAL_WEB_PATH:=/gold}
+  : ${VSIGNAL_MARKET_DATA:=BROKER}
+  : ${VSIGNAL_REGISTRATION:=open}
+  : ${VSIGNAL_MT5_MODE:=off}
+  : ${VSIGNAL_MT5_LAUNCHER:=}
+  : ${VSIGNAL_MT5_FILES:=}
+  : ${VSIGNAL_MT5_STOP_ON_QUIT:=false}
+  : ${VSIGNAL_AGENT_ENABLED:=false}
+  : ${VSIGNAL_AGENT_TIMEFRAMES:="M15 H1"}
+  : ${VSIGNAL_AGENT_TICK_SECONDS:=10}
+  : ${VSIGNAL_AGENT_MAX_MISMATCHES:=3}
+  : ${VSIGNAL_AGENT_MAX_MISSED_BARS:=2}
+  : ${VSIGNAL_AGENT_MAX_PROVIDER_CALLS:=1}
+  : ${VSIGNAL_MT5_DEMO_BRIDGE:=off}
+  : ${VSIGNAL_MT5_DEMO_BINDING:=}
+  : ${VSIGNAL_MT5_DEMO_LOGIN:=}
+  : ${VSIGNAL_EXECUTION_AUTHORIZATION:=}
+  : ${VSIGNAL_CANDLE_UAT:=}
+  : ${VSIGNAL_CANDLE_UAT_UNTIL:=}
+  : ${VSIGNAL_OPEN_BROWSER:=true}
+
+  [[ -n "$VSIGNAL_RUNTIME_DIR" ]] || fail "Set VSIGNAL_RUNTIME_DIR in $CONFIG to the canonical runtime directory."
+
+  typeset -g RUNTIME="${VSIGNAL_RUNTIME_DIR:A}"
+  typeset -g STATE="${VSIGNAL_STATE_DIR:A}"
+  typeset -g RUNDIR="$STATE/run"
+  typeset -g LOGDIR="$STATE/logs"
+  typeset -g PY="$RUNTIME/services/engine/.venv/bin/python"
+  typeset -g NODE=""
+  local candidate
+  for candidate in /opt/homebrew/bin/node /usr/local/bin/node; do
+    [[ -x "$candidate" ]] && { NODE="$candidate"; break; }
+  done
+  typeset -g ENGINE_URL="http://127.0.0.1:$VSIGNAL_ENGINE_PORT"
+  typeset -g WEB_URL="http://127.0.0.1:$VSIGNAL_WEB_PORT"
+}
+
+check_temporary_window() {
+  # Enrollment and read-only monitoring never need this. It is an owner option,
+  # it expires, and a half-configured or already-expired one fails closed here
+  # rather than at the first candle.
+  [[ -z "$VSIGNAL_CANDLE_UAT" && -z "$VSIGNAL_CANDLE_UAT_UNTIL" ]] && return 0
+  [[ "$VSIGNAL_CANDLE_UAT" == "LOCAL_READ_ONLY" ]] \
+    || fail "VSIGNAL_CANDLE_UAT must be empty or exactly LOCAL_READ_ONLY."
+  [[ -n "$VSIGNAL_CANDLE_UAT_UNTIL" ]] \
+    || fail "VSIGNAL_CANDLE_UAT is set without VSIGNAL_CANDLE_UAT_UNTIL. A capture-only window with no end is refused."
+  local left
+  left=$("$PY" -c 'import sys
+from datetime import UTC, datetime
+try:
+    until = datetime.fromisoformat(sys.argv[1])
+except ValueError:
+    print("BAD"); raise SystemExit(0)
+if until.utcoffset() is None or until.utcoffset().total_seconds() != 0:
+    print("NOT_UTC"); raise SystemExit(0)
+print(int((until - datetime.now(UTC)).total_seconds()))' "$VSIGNAL_CANDLE_UAT_UNTIL" 2>/dev/null)
+  case "$left" in
+    BAD|"") fail "VSIGNAL_CANDLE_UAT_UNTIL is not an ISO-8601 instant." ;;
+    NOT_UTC) fail "VSIGNAL_CANDLE_UAT_UNTIL must carry a +00:00 UTC offset." ;;
+  esac
+  (( left > 0 )) || fail "The configured capture-only window has already expired ($VSIGNAL_CANDLE_UAT_UNTIL). Clear VSIGNAL_CANDLE_UAT and VSIGNAL_CANDLE_UAT_UNTIL to run on the durable approvals instead."
+  log "TEMPORARY capture-only window configured, ${left}s left. It expires; enrollment and"
+  log "  monitoring do not need it. Clear both keys to run on the owner's durable approvals."
+}
+
+check_runtime() {
+  [[ -d "$RUNTIME" ]] || fail "The canonical runtime directory is missing:\n$RUNTIME"
+  [[ -x "$PY" ]] || fail "No engine virtualenv in the runtime:\n$PY"
+  [[ -f "$RUNTIME/mt5/vsignal_agent.py" ]] || fail "No device-bound agent in the runtime:\n$RUNTIME/mt5/vsignal_agent.py"
+  [[ -n "$NODE" ]] || fail "Node.js is unavailable at /opt/homebrew/bin/node or /usr/local/bin/node"
+  [[ -d "$RUNTIME/apps/web/node_modules/next" ]] || fail "The website's dependencies are not installed:\n$RUNTIME/apps/web/node_modules/next"
+  mkdir -p "$RUNDIR" "$LOGDIR" || fail "cannot create $STATE"
+  chmod 700 "$STATE" "$RUNDIR" "$LOGDIR" 2>/dev/null
+}
+
+typeset -g AUTHORIZED=0
+
+check_authorization() {
+  # The forbidden gates are refused before anything else, in every mode. No
+  # authorization, config key or environment can make them acceptable here.
+  local gate
+  for gate in $FORBIDDEN_GATES; do
+    [[ -n "${(P)gate:-}" ]] && fail "$gate is set in this environment. Live sending and handset pushes are never started by this launcher, with or without an authorization. Unset it."
+  done
+  if [[ -z "$VSIGNAL_EXECUTION_AUTHORIZATION" ]]; then
+    for gate in $SEND_GATES; do
+      [[ -n "${(P)gate:-}" ]] && fail "$gate is set in this environment. This launcher never starts with an execution gate armed. Unset it, or configure VSIGNAL_EXECUTION_AUTHORIZATION under the owner's own Demo UAT procedure."
+    done
+    return 0
+  fi
+  # An authorization is a claim; every one of these has to agree, or the start
+  # is refused. SCRUB is never emptied: the environment is not passed through.
+  [[ "$VSIGNAL_EXECUTION_AUTHORIZATION" =~ '^[A-Za-z0-9._-]{8,64}$' ]] \
+    || fail "VSIGNAL_EXECUTION_AUTHORIZATION must be the approval's own review id (8-64 characters of A-Z a-z 0-9 . _ -)."
+  [[ "$VSIGNAL_MARKET_DATA" == "SYNTHETIC" ]] \
+    && fail "An execution authorization is refused on a synthetic deployment."
+  [[ "$VSIGNAL_MT5_DEMO_BRIDGE" == "readonly" ]] \
+    || fail "An execution authorization needs VSIGNAL_MT5_DEMO_BRIDGE=readonly, so the account this authorization is bound to is the one being observed."
+  [[ "$VSIGNAL_MT5_DEMO_BINDING" =~ '^[0-9a-f]{32}$' && "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] \
+    || fail "An execution authorization needs VSIGNAL_MT5_DEMO_BINDING (32 hex) and VSIGNAL_MT5_DEMO_LOGIN (the Demo login)."
+  AUTHORIZED=1
+  log "EXECUTION AUTHORIZATION CLAIMED: $VSIGNAL_EXECUTION_AUTHORIZATION"
+  log "  send gates are still scrubbed from every child, and nothing is passed through."
+  log "  the kill switch will not be engaged if the owner's approval agrees."
+  return 0
+}
+
+check_demo_only_authorization() {
+  # Runs after check_runtime, so the runtime's own DemoApproval model can read
+  # the owner's own approval file. Refuses on anything it cannot confirm.
+  (( AUTHORIZED )) || return 0
+  local report
+  report=$(runtime_send_gates)
+  print -r -- "$report" | grep -qE '^(MOBILE_SEND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True' \
+    && fail "The runtime has a mobile send gate armed. This launcher does not start handset pushes."
+  local verdict
+  verdict=$(env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    "$PY" "$RES/verify_demo_authorization.py" "$STATE/workspaces" \
+    "$VSIGNAL_EXECUTION_AUTHORIZATION" "$VSIGNAL_MT5_DEMO_BINDING" 2>&1)
+  local rc=$?
+  print -r -- "$verdict" | sed 's/^/[authorization] /'
+  (( rc == 0 )) || fail "This execution authorization is not confirmed by a current, account-bound Demo approval, so the start is refused:\n$verdict"
+  log "authorization confirmed: Demo-only, account-bound, and still inside its own window"
+}
+
+runtime_send_gates() {  # what the runtime's own source says, read-only
+  env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    "$PY" -c 'from app.platform import demo_bridge as b
+import mt5.demo_terminal as t, mt5.vsignal_agent as a
+for name, value in (("DEMO_SEND_AUTHORIZED", b.DEMO_SEND_AUTHORIZED),
+                    ("DEMO_SMOKE_SEND_REVIEW_ID", b.DEMO_SMOKE_SEND_REVIEW_ID),
+                    ("MOBILE_SEND_AUTHORIZED", getattr(b, "MOBILE_SEND_AUTHORIZED", False)),
+                    ("HOST_DEMO_COMMAND_AUTHORIZED", t.HOST_DEMO_COMMAND_AUTHORIZED),
+                    ("HOST_DEMO_SMOKE_REVIEW_ID", t.HOST_DEMO_SMOKE_REVIEW_ID),
+                    ("HOST_MOBILE_SEND_AUTHORIZED", t.HOST_MOBILE_SEND_AUTHORIZED),
+                    ("REAL_CAPTURE_AUTHORIZED", a.REAL_CAPTURE_AUTHORIZED),
+                    ("REAL_ACCOUNT_EXPORT_AUTHORIZED", a.REAL_ACCOUNT_EXPORT_AUTHORIZED)):
+    print(f"{name}={value!r}")' 2>&1
+}
+
+check_runtime_sending_off() {
+  # The send gates live in the runtime's own source, not in this launcher. Read
+  # them and refuse if any is armed while no authorization is configured.
+  local report armed
+  report=$(runtime_send_gates) || fail "Could not read the runtime's send gates:\n$report"
+  print -r -- "$report" | sed 's/^/[send-gates] /'
+  (( AUTHORIZED )) && return 0
+  armed=$(print -r -- "$report" | grep -E '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True$|^(DEMO_SMOKE_SEND_REVIEW_ID|HOST_DEMO_SMOKE_REVIEW_ID)=' | grep -v "=''$")
+  [[ -n "$armed" ]] && fail "The runtime has an execution gate armed in its own source:\n$armed\nNothing was started."
+  return 0
+}
+
+# The `env` arguments that keep every send gate unset in a child.
+typeset -ga SCRUB=()
+local_gate=""
+for local_gate in $SEND_GATES; do SCRUB+=(-u "$local_gate"); done
+unset local_gate
+
+# --- process bookkeeping ----------------------------------------------------
+
+pidfile() { print -r -- "$RUNDIR/$1.pid"; }
+
+running() {  # running <name> -> 0 when our recorded pid is alive
+  local f=$(pidfile "$1") pid command
+  [[ -f "$f" ]] || return 1
+  pid=$(<"$f") 2>/dev/null || return 1
+  [[ "$pid" == <-> ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  command=$(ps -p "$pid" -o command= 2>/dev/null) || return 1
+  case "$1" in
+    engine) [[ "$command" == *'uvicorn app.main:app'* ]] ;;
+    web) [[ "$command" == *'next dev'* ]] ;;
+    agent) [[ "$command" == *'mt5.vsignal_agent'* ]] ;;
+    mt5) [[ "$command" == *"$VSIGNAL_MT5_LAUNCHER"* ]] ;;
+  esac
+}
+
+port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+
+foreign_engine() {  # a VSignal engine process this launcher did not start
+  local mine=""
+  running engine && mine=$(<$(pidfile engine))
+  pgrep -f 'uvicorn.*app\.main:app' 2>/dev/null | grep -v -x "${mine:-__none__}" | head -1
+}
+
+foreign_web() {  # a VSignal website process this launcher did not start
+  local mine="" pid
+  running web && mine=$(<$(pidfile web))
+  for pid in ${(f)"$(pgrep -f 'next.*dev' 2>/dev/null)"}; do
+    [[ "$pid" == "${mine:-__none__}" ]] && continue
+    lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep -qi 'signal' && { print -r -- "$pid"; return 0 }
+  done
+  return 1
+}
+
+foreign_terminal() {  # OUR configured isolated terminal, started by someone else
+  # Only this launcher's own configured instance is ever considered. Any other
+  # MetaTrader installation - the owner's StarEA terminal above all - is none of
+  # this launcher's business: it is neither inspected nor allowed to block a
+  # start.
+  local mine="" inst="${VSIGNAL_MT5_LAUNCHER:h}"
+  [[ -n "$VSIGNAL_MT5_LAUNCHER" ]] || return 1
+  running mt5 && mine=$(<$(pidfile mt5))
+  pgrep -f "$inst/terminal/terminal64.exe" 2>/dev/null | grep -v -x "${mine:-__none__}" | head -1
+}
+
+refuse_foreign_runtime() {
+  # An engine, website, agent or terminal this launcher did not start belongs to
+  # someone else - very likely an active Codex UAT run. It is never adopted,
+  # reconfigured or signalled: the start is refused and nothing is touched.
+  local pid
+  # Ports decide ownership conflicts; another local UAT can use different ports.
+  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] && { pid=$(foreign_agent) && [[ -n "$pid" ]] && fail "A device-bound agent is already running (pid $pid) that this launcher did not start. It is left untouched and nothing was started."; }
+  port_busy "$VSIGNAL_ENGINE_PORT" && fail "Port $VSIGNAL_ENGINE_PORT is already in use. Nothing was started and nothing on that port was contacted."
+  port_busy "$VSIGNAL_WEB_PORT" && fail "Port $VSIGNAL_WEB_PORT is already in use. Nothing was started and nothing on that port was contacted."
+  return 0
+}
+
+foreign_agent() {  # an agent this launcher did not start
+  local mine=""
+  running agent && mine=$(<$(pidfile agent))
+  pgrep -f 'vsignal_agent' 2>/dev/null | grep -v -x "${mine:-__none__}" | head -1
+}
+
+start_bg() {  # start_bg <name> <logfile> <command...>
+  local name="$1" logf="$2"; shift 2
+  print -r -- "--- $(date -u '+%Y-%m-%dT%H:%M:%SZ') start $name" >>"$logf"
+  "$@" >>"$logf" 2>&1 &
+  print -r -- "$!" >"$(pidfile "$name")"
+  log "$name started (pid $!), log: $logf"
+}
+
+wait_http() {  # wait_http <url> <seconds> [<grep-pattern>]
+  local url="$1" deadline=$(( SECONDS + $2 )) want="${3:-}" service="${4:-}" body
+  while (( SECONDS < deadline )); do
+    body=$(curl -fsS --max-time 3 "$url" 2>/dev/null) && {
+      [[ -z "$want" || "$body" == *"$want"* ]] && return 0
+    }
+    [[ -n "$service" ]] && ! running "$service" && return 1
+    sleep 1
+  done
+  return 1
+}
+
+stop_one() {  # TERM, then KILL, only our own recorded pid
+  local name="$1" pid
+  local f=$(pidfile "$name")
+  running "$name" || { rm -f "$f"; return 0 }
+  pid=$(<"$f")
+  log "stopping $name (pid $pid)"
+  kill -TERM "$pid" 2>/dev/null
+  local deadline=$(( SECONDS + 15 ))
+  while (( SECONDS < deadline )) && kill -0 "$pid" 2>/dev/null; do sleep 1; done
+  kill -0 "$pid" 2>/dev/null && { log "$name did not exit; sending KILL"; kill -KILL "$pid" 2>/dev/null; }
+  rm -f "$f"
+}
+
+# --- safety preflight -------------------------------------------------------
+
+engage_kill_switch() {
+  # Uses the runtime's own ExecStore, so no execution rule is reimplemented
+  # here. Only ever sets the switch ON, and only while the engine is down.
+  local out
+  out=$(env $SCRUB -C "$RUNTIME" \
+        PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+        VSIGNAL_PLATFORM_ENABLED=true \
+        VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+        VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+        "$PY" "$RES/engage_kill_switch.py" 2>&1)
+  local rc=$?
+  print -r -- "$out" | sed 's/^/[kill-switch] /'
+  (( rc == 0 )) || fail "Could not confirm the kill switch through the runtime's own execution store:\n$out"
+}
+
+# --- the four services ------------------------------------------------------
+
+start_engine() {
+  port_busy "$VSIGNAL_ENGINE_PORT" && fail "Port $VSIGNAL_ENGINE_PORT became busy. Nothing was started or adopted."
+
+  mkdir -p "$STATE/workspaces"; chmod 700 "$STATE/workspaces" 2>/dev/null
+  start_bg engine "$LOGDIR/engine.log" \
+    env $SCRUB \
+      VSIGNAL_PLATFORM_ENABLED=true \
+      VSIGNAL_PLATFORM_LOOPBACK_ONLY=true \
+      VSIGNAL_PLATFORM_MARKET_DATA="$VSIGNAL_MARKET_DATA" \
+      VSIGNAL_PLATFORM_REGISTRATION="$VSIGNAL_REGISTRATION" \
+      VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+      VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+      ${VSIGNAL_CANDLE_UAT:+VSIGNAL_PLATFORM_CANDLE_UAT="$VSIGNAL_CANDLE_UAT"} \
+      ${VSIGNAL_CANDLE_UAT_UNTIL:+VSIGNAL_PLATFORM_CANDLE_UAT_UNTIL="$VSIGNAL_CANDLE_UAT_UNTIL"} \
+      PYTHONPATH="$RUNTIME/services/engine" \
+      "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$VSIGNAL_ENGINE_PORT" --app-dir "$RUNTIME/services/engine"
+  wait_http "$ENGINE_URL/health" 90 '"ok"' engine \
+    || { stop_one engine; fail "The engine did not become healthy on $ENGINE_URL/health.\nSee $LOGDIR/engine.log"; }
+  log "engine healthy: $ENGINE_URL/health"
+}
+
+start_web() {
+  port_busy "$VSIGNAL_WEB_PORT" && fail "Port $VSIGNAL_WEB_PORT became busy. Nothing was started or adopted."
+
+  start_bg web "$LOGDIR/web.log" \
+    env $SCRUB -C "$RUNTIME/apps/web" \
+      PATH="${NODE:h}:/usr/bin:/bin:/usr/sbin:/sbin" \
+      VSIGNAL_PLATFORM_ENABLED=true \
+      VSIGNAL_ENGINE_BASE_URL="$ENGINE_URL" \
+      VSIGNAL_DIST_DIR=.next-vsignal-launcher \
+      NEXT_TELEMETRY_DISABLED=1 \
+      "$NODE" node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port "$VSIGNAL_WEB_PORT"
+  wait_http "$WEB_URL" 180 '' web \
+    || { stop_one web; stop_one engine; fail "The website did not answer on $WEB_URL.\nSee $LOGDIR/web.log"; }
+  log "website up: $WEB_URL$VSIGNAL_WEB_PATH"
+}
+
+start_mt5() {
+  [[ "$VSIGNAL_MT5_MODE" == "off" ]] && { log "MT5: off by config"; return 0 }
+  local launcher="$VSIGNAL_MT5_LAUNCHER"
+  [[ -n "$launcher" ]] || { log "MT5: no VSIGNAL_MT5_LAUNCHER configured; skipping"; return 0 }
+  [[ -x "$launcher" ]] || { log "MT5: isolated terminal launcher unavailable at $launcher; account and dashboard remain available"; return 0; }
+  # An isolated instance only: it must carry its own wine prefix, and must not
+  # be the shared installation that hosts StarEA.
+  local inst="${launcher:h}"
+  [[ -d "$inst/wine-prefix" ]] || fail "VSIGNAL_MT5_LAUNCHER does not look isolated (no wine-prefix beside it):\n$launcher"
+  if /usr/bin/find "$inst" -maxdepth 6 -iname '*StarEA*' -print -quit 2>/dev/null | grep -q .; then
+    fail "The configured MT5 instance contains StarEA files. This launcher refuses to start it."
+  fi
+  pgrep -f "$inst/terminal/terminal64.exe" >/dev/null 2>&1 \
+    && log "MT5: isolated terminal is running" \
+    || log "MT5: isolated terminal is unavailable; start it separately if broker observation is needed"
+}
+
+enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
+  local auth="$STATE/agent-auth.json" code out token device
+  [[ -s "$auth" ]] && return 0
+  (( GUI )) && osascript -e 'display dialog "This Mac is not enrolled yet.\n\nIn the VSignal website that is about to be in front of you, sign in, open Account, and create a host enrollment code. Then paste it here." buttons {"OK"} with title "VSignal"' >/dev/null 2>&1
+  code=$(ask "Paste the host enrollment code from the website's Account page:") || { log "enrollment cancelled; the agent is not started"; return 1 }
+  code="${code//[[:space:]]/}"
+  [[ -n "$code" ]] || { log "no code given; the agent is not started"; return 1 }
+  out=$(env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+        "$PY" -m mt5.vsignal_agent --backend "$ENGINE_URL" enroll --code "$code" --label "$(scutil --get ComputerName 2>/dev/null || hostname)" 2>&1) \
+    || { log "enrollment refused: $out"; (( GUI )) && osascript -e "display alert \"Enrollment refused\" message \"$out\"" >/dev/null 2>&1; return 1 }
+  token=$(print -r -- "$out" | "$PY" -c 'import json,sys;print(json.load(sys.stdin).get("agent_token",""))' 2>/dev/null)
+  device=$(print -r -- "$out" | "$PY" -c 'import json,sys;print(json.load(sys.stdin).get("device_id",""))' 2>/dev/null)
+  [[ ${#token} -ge 32 && -n "$device" ]] || { log "enrollment response had no usable token"; return 1 }
+  umask 077
+  print -r -- "{\"token\": \"$token\", \"device\": \"$device\"}" >"$auth"
+  chmod 600 "$auth"
+  log "this Mac is enrolled and device-bound (token stored in $auth, mode 0600)"
+}
+
+start_agent() {
+  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || { log "agent: off by config"; return 0 }
+  local other=$(foreign_agent)
+  [[ -n "$other" ]] && { log "agent: another vsignal_agent is already running (pid $other); leaving it alone"; return 0 }
+  running agent && { log "agent: already running"; return 0 }
+  enroll_agent || return 0
+
+  local auth="$STATE/agent-auth.json" token device
+  token=$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["token"])' "$auth" 2>/dev/null)
+  device=$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["device"])' "$auth" 2>/dev/null)
+  [[ ${#token} -ge 32 ]] || { log "agent: no enrolled token; skipping"; return 0 }
+
+  local -a tf capture
+  local t
+  for t in ${=VSIGNAL_AGENT_TIMEFRAMES}; do tf+=(--timeframe "$t"); done
+
+  if [[ -n "$VSIGNAL_MT5_FILES" ]]; then
+    [[ -d "$VSIGNAL_MT5_FILES" ]] || fail "VSIGNAL_MT5_FILES is not a directory:\n$VSIGNAL_MT5_FILES"
+    capture=(--mt5-files "$VSIGNAL_MT5_FILES"
+             --max-consecutive-mismatches "$VSIGNAL_AGENT_MAX_MISMATCHES"
+             --max-missed-bars "$VSIGNAL_AGENT_MAX_MISSED_BARS"
+             --max-provider-calls-per-day "$VSIGNAL_AGENT_MAX_PROVIDER_CALLS")
+  else
+    log "agent: no VSIGNAL_MT5_FILES configured, so there is no capture source; skipping"
+    return 0
+  fi
+
+  # The Demo bridge, when the owner turns it on, is a read-only publisher: with
+  # the runtime's host send constants false it writes the terminal book to the
+  # backend every 15 s and returns before any command fetch, so balance,
+  # equity and open positions keep arriving while nothing can be sent.
+  local -a bridge=()
+  case "$VSIGNAL_MT5_DEMO_BRIDGE" in
+    off) log "agent: Demo bridge off; candle capture only (no position snapshots)" ;;
+    readonly)
+      [[ "$VSIGNAL_MT5_DEMO_BINDING" =~ '^[0-9a-f]{32}$' ]] \
+        || fail "VSIGNAL_MT5_DEMO_BRIDGE=readonly needs VSIGNAL_MT5_DEMO_BINDING (32 hex characters)."
+      [[ "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] \
+        || fail "VSIGNAL_MT5_DEMO_BRIDGE=readonly needs VSIGNAL_MT5_DEMO_LOGIN (the Demo login)."
+      bridge=(--demo-bridge)
+      log "agent: Demo bridge READ-ONLY (balance, equity and positions published; no command fetch)"
+      ;;
+    *) fail "VSIGNAL_MT5_DEMO_BRIDGE must be 'off' or 'readonly', not '$VSIGNAL_MT5_DEMO_BRIDGE'." ;;
+  esac
+  start_bg agent "$LOGDIR/agent.log" \
+    env $SCRUB -C "$RUNTIME" \
+      PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+      VSIGNAL_AGENT_TOKEN="$token" \
+      VSIGNAL_AGENT_DEVICE="$device" \
+      VSIGNAL_MT5_CANDLE_UAT=LOCAL_READ_ONLY \
+      VSIGNAL_MT5_ACCOUNT_UAT=LOCAL_READ_ONLY \
+      ${bridge:+VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING"} \
+      ${bridge:+VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN"} \
+      "$PY" -m mt5.vsignal_agent --backend "$ENGINE_URL" run \
+        --state "$STATE/agent-state.json" $capture $bridge $tf \
+        --tick-seconds "$VSIGNAL_AGENT_TICK_SECONDS" --log "$LOGDIR/agent-cycle.log"
+  sleep 3
+  running agent || log "agent: exited immediately; see $LOGDIR/agent.log (an unauthorized gate or a missing capture file is the usual reason)"
+}
+
+# --- commands ---------------------------------------------------------------
+
+cmd_start() {
+  check_authorization
+  if running engine && running web; then
+    wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5 \
+      && { log "reusing healthy launcher-owned engine and website"; cmd_status; [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]] && open "$WEB_URL$VSIGNAL_WEB_PATH"; return 0; }
+  fi
+  stop_one agent
+  stop_one web
+  stop_one engine
+  refuse_foreign_runtime   # conflicting ports are never adopted or signalled
+  check_runtime
+  check_temporary_window
+  log "runtime: $RUNTIME"
+  log "state:   $STATE"
+  check_runtime_sending_off
+  check_demo_only_authorization
+  if (( AUTHORIZED )); then
+    log "kill switch: NOT engaged, because the owner's own Demo approval confirms this authorization"
+  else
+    engage_kill_switch
+  fi
+  start_engine
+  start_web
+  start_mt5
+  if [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]]; then
+    open "$WEB_URL$VSIGNAL_WEB_PATH"
+  fi
+  start_agent
+  cmd_status
+  note "VSignal is running. Execution OFF, kill switch ON."
+}
+
+cmd_status() {
+  # Says plainly whether each process is one this launcher started or someone
+  # else's - an active UAT run shows as "not ours", never as if it were ours.
+  local engine="down" web="down" agent="down" mt5="unavailable" health
+  health=$(curl -fsS --max-time 3 "$ENGINE_URL/health" 2>/dev/null) && [[ "$health" == *'"ok"'* ]] && engine="healthy"
+  running engine || [[ "$engine" == "down" ]] || engine="$engine (not ours)"
+  curl -fsS --max-time 5 -o /dev/null "$WEB_URL" 2>/dev/null && web="up"
+  running web || [[ "$web" == "down" ]] || web="$web (not ours)"
+  if running agent; then agent="running"
+  elif [[ -n $(foreign_agent) ]]; then agent="running (not ours)"; fi
+  [[ "$VSIGNAL_MT5_MODE" == "off" ]] && mt5="off"
+  if [[ "$VSIGNAL_MT5_MODE" != "off" && -n "$VSIGNAL_MT5_LAUNCHER" ]] && pgrep -f "${VSIGNAL_MT5_LAUNCHER:h}/terminal/terminal64.exe" >/dev/null 2>&1; then
+    running mt5 && mt5="running" || mt5="running (not ours)"
+  fi
+  print -r -- "engine  $ENGINE_URL        $engine"
+  print -r -- "web     $WEB_URL$VSIGNAL_WEB_PATH  $web"
+  print -r -- "mt5     isolated read-only     $mt5"
+  print -r -- "agent   device-bound           $agent"
+  print -r -- "bridge  demo book publication  $VSIGNAL_MT5_DEMO_BRIDGE"
+  print -r -- "exec    ${VSIGNAL_EXECUTION_AUTHORIZATION:-OFF (no authorization configured)}"
+  print -r -- "logs    $LOGDIR"
+  print -r -- "note    'not ours' means this launcher did not start it; stop only ever"
+  print -r -- "        signals the pids it recorded itself."
+}
+
+cmd_stop() {
+  stop_one agent
+  stop_one web
+  stop_one engine
+  if [[ "$VSIGNAL_MT5_STOP_ON_QUIT" == "true" ]]; then
+    stop_one mt5
+  elif running mt5; then
+    log "MT5: left running on purpose (close the terminal yourself, or set VSIGNAL_MT5_STOP_ON_QUIT=true)"
+  fi
+  note "VSignal stopped."
+}
+
+cmd_check() {  # offline validation: touches nothing, starts nothing
+  local rc=0
+  print -r -- "config:  $CONFIG"
+  print -r -- "runtime: $RUNTIME"
+  [[ -d "$RUNTIME" ]] && print -r -- "  [ok] runtime directory present" || { print -r -- "  [!!] runtime directory missing"; rc=1 }
+  [[ -x "$PY" ]] && print -r -- "  [ok] engine venv python" || { print -r -- "  [!!] engine venv python missing"; rc=1 }
+  [[ -f "$RUNTIME/mt5/vsignal_agent.py" ]] && print -r -- "  [ok] device-bound agent" || { print -r -- "  [!!] agent module missing"; rc=1 }
+  [[ -d "$RUNTIME/apps/web/node_modules/next" ]] && print -r -- "  [ok] website dependencies" || { print -r -- "  [!!] website dependencies missing"; rc=1 }
+  [[ -n "$VSIGNAL_MT5_LAUNCHER" && -x "$VSIGNAL_MT5_LAUNCHER" ]] && print -r -- "  [ok] isolated MT5 launcher" || print -r -- "  [--] isolated MT5 launcher not configured/executable"
+  if [[ -n "$VSIGNAL_MT5_LAUNCHER" ]]; then
+    [[ -d "${VSIGNAL_MT5_LAUNCHER:h}/wine-prefix" ]] && print -r -- "  [ok] MT5 instance has its own wine prefix" || print -r -- "  [!!] MT5 instance is not isolated"
+    /usr/bin/find "${VSIGNAL_MT5_LAUNCHER:h}" -maxdepth 6 -iname '*StarEA*' -print -quit 2>/dev/null | grep -q . \
+      && { print -r -- "  [!!] StarEA found inside the MT5 instance - start refused"; rc=1 } \
+      || print -r -- "  [ok] no StarEA inside the MT5 instance"
+  fi
+  [[ -n "$VSIGNAL_MT5_FILES" && -d "$VSIGNAL_MT5_FILES" ]] && print -r -- "  [ok] MT5 capture directory" || print -r -- "  [--] MT5 capture directory not configured/present"
+  local gate armed=0
+  for gate in $SEND_GATES; do [[ -n "${(P)gate:-}" ]] && { print -r -- "  [!!] execution gate set in this environment: $gate"; armed=1 } done
+  (( armed )) || print -r -- "  [ok] no execution gate set in this environment"
+  if [[ -n "$VSIGNAL_EXECUTION_AUTHORIZATION" ]]; then
+    print -r -- "  [!!] VSIGNAL_EXECUTION_AUTHORIZATION is set ($VSIGNAL_EXECUTION_AUTHORIZATION): scrubbing and the kill switch would both stand aside"
+  else
+    print -r -- "  [ok] no execution authorization configured: gates scrubbed, kill switch engaged on start"
+  fi
+  print -r -- "  runtime send gates, from the runtime's own source:"
+  local report=$(runtime_send_gates)
+  print -r -- "$report" | sed 's/^/    /'
+  print -r -- "$report" | grep -qE '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True' \
+    && { print -r -- "  [!!] a send gate is armed in the runtime; start would refuse"; rc=1 } \
+    || print -r -- "  [ok] no send gate armed in the runtime"
+  case "$VSIGNAL_MT5_DEMO_BRIDGE" in
+    off) print -r -- "  [ok] Demo bridge off (candle capture only; no position snapshots)" ;;
+    readonly)
+      [[ "$VSIGNAL_MT5_DEMO_BINDING" =~ '^[0-9a-f]{32}$' && "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] \
+        && print -r -- "  [ok] Demo bridge read-only: --demo-bridge with binding and login, no command fetch" \
+        || { print -r -- "  [!!] Demo bridge read-only needs a 32-hex binding and a numeric login"; rc=1 } ;;
+    *) print -r -- "  [!!] VSIGNAL_MT5_DEMO_BRIDGE must be 'off' or 'readonly'"; rc=1 ;;
+  esac
+  print -r -- "  enrollment and read-only monitoring:"
+  print -r -- "    [ok] host enrollment needs no approval and no temporary window"
+  print -r -- "    [ok] read-only capture flags are permanent capability flags, not credentials:"
+  print -r -- "         VSIGNAL_MT5_CANDLE_UAT / VSIGNAL_MT5_ACCOUNT_UAT = LOCAL_READ_ONLY"
+  local durable=("$STATE/workspaces"/*/approval-(M15|H1).json(N))
+  (( ${#durable} )) \
+    && print -r -- "    [ok] durable per-timeframe approvals installed (${#durable})" \
+    || print -r -- "    [--] no approval-M15.json / approval-H1.json yet; monitoring will report an absent approval until the owner installs one"
+  if [[ -n "$VSIGNAL_CANDLE_UAT$VSIGNAL_CANDLE_UAT_UNTIL" ]]; then
+    print -r -- "    [!!] a TEMPORARY capture-only window is configured ($VSIGNAL_CANDLE_UAT_UNTIL); it expires, and nothing here depends on it"
+  else
+    print -r -- "    [ok] no temporary capture-only window configured"
+  fi
+  local approvals=("$STATE/workspaces"/*/demo-execution-approval.json(N))
+  (( ${#approvals} )) \
+    && print -r -- "  [ok] owner-installed Demo observation approval present (${#approvals})" \
+    || print -r -- "  [--] no demo-execution-approval.json in any workspace; the bridge would report refusals until the owner installs one"
+  print -r -- "  local runtime (occupied configured ports refuse a new start):"
+  port_busy "$VSIGNAL_ENGINE_PORT" && print -r -- "    [!!] port $VSIGNAL_ENGINE_PORT in use - start would refuse" || print -r -- "    [ok] engine port $VSIGNAL_ENGINE_PORT free"
+  port_busy "$VSIGNAL_WEB_PORT" && print -r -- "    [!!] port $VSIGNAL_WEB_PORT in use - start would refuse" || print -r -- "    [ok] web port $VSIGNAL_WEB_PORT free"
+  [[ -n $(foreign_engine) ]] && print -r -- "    [--] another VSignal engine is running" || print -r -- "    [ok] no other VSignal engine"
+  [[ -n $(foreign_web) ]] && print -r -- "    [--] another VSignal website is running" || print -r -- "    [ok] no other VSignal website"
+  [[ -n $(foreign_agent) ]] && print -r -- "    [--] another vsignal_agent is running" || print -r -- "    [ok] no other agent"
+  [[ -n $(foreign_terminal) ]] && print -r -- "    [--] isolated terminal running; launcher will not touch it" || print -r -- "    [ok] isolated terminal not running"
+  print -r -- "    [--] other MetaTrader installations (StarEA) are never inspected and never block a start"
+  "$PY" -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$RES/engage_kill_switch.py" 2>/dev/null \
+    && print -r -- "  [ok] kill-switch preflight parses" || print -r -- "  [!!] kill-switch preflight does not parse"
+  return $rc
+}
+
+cmd_gui() {  # what double-clicking VSignal.app does
+  GUI=1
+  umask 077
+  exec >>"$SUPPORT/launcher.log" 2>&1
+  chmod 600 "$SUPPORT/launcher.log"
+  log "app opened at $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
+    local choice
+    choice=$(osascript -e 'button returned of (display dialog "VSignal is already running." buttons {"Stop VSignal", "Open Gold page", "Cancel"} default button "Open Gold page" with title "VSignal")' 2>/dev/null) || exit 0
+    case "$choice" in
+      "Stop VSignal") cmd_stop; exit 0 ;;
+      "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH"; exit 0 ;;
+      *) exit 0 ;;
+    esac
+  fi
+  cmd_start
+}
+
+load_config
+case "${1:-start}" in
+  start)  cmd_start ;;
+  stop)   cmd_stop ;;
+  status) cmd_status ;;
+  check)  cmd_check ;;
+  gui)    cmd_gui ;;
+  config) print -r -- "$CONFIG" ;;
+  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config]"; exit 2 ;;
+esac

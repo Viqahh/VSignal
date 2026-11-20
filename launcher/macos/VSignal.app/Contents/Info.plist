@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>VSignal</string>
+	<key>CFBundleDisplayName</key>
+	<string>VSignal</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.vsignal.launcher</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleExecutable</key>
+	<string>VSignal</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>VSignal needs access to its existing local web and engine in Documents.</string>
+	<key>NSFileProviderDomainUsageDescription</key>
+	<string>VSignal needs access to its existing local runtime files.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

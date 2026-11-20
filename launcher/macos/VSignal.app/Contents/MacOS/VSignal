@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Double-click entry point. All behaviour lives in Resources/vsignal-launcher.
+set -u
+exec "${0:A:h}/../Resources/vsignal-launcher" gui
