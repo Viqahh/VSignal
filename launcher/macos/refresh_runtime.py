@@ -117,12 +117,16 @@ def owned_ports() -> bool:
             if found:
                 raise RuntimeError(f"port {port} has an unowned listener")
             continue
-        expected = RUNTIME.resolve()
+        runtime_paths = {RUNTIME, RUNTIME.resolve()}
         if service == "engine":
-            valid = "uvicorn app.main:app" in command and f"--app-dir {expected}/services/engine" in command
+            valid = "uvicorn app.main:app" in command and any(
+                f"--app-dir {root}/services/engine" in command for root in runtime_paths
+            )
             valid = valid and found == {pid}
         else:
-            valid = "next dev" in command and f"n{expected}/apps/web" in cwd
+            valid = "next dev" in command and any(
+                f"n{root}/apps/web" in cwd for root in runtime_paths
+            )
             parents = {int(subprocess.run(["ps", "-p", str(child), "-o", "ppid="],
                                           capture_output=True, text=True).stdout.strip() or 0)
                        for child in found}
@@ -141,6 +145,42 @@ def health() -> None:
     with urllib.request.urlopen("http://127.0.0.1:3017/gold", timeout=10) as response:
         if response.status != 200:
             raise RuntimeError("website health failed")
+
+
+def activate(candidate: Path, sha: str) -> None:
+    safe_state()
+    was_running = owned_ports()
+    subprocess.run([LAUNCHER, "stop"], check=True)
+    if any(listeners(port) for port in PORTS.values()):
+        raise RuntimeError("a configured port remained occupied after owned shutdown")
+    releases = SUPPORT / "runtime-releases"
+    old_link = RUNTIME.is_symlink()
+    previous = RUNTIME.resolve() if old_link else releases / f"previous-{datetime.now(UTC):%Y%m%dT%H%M%S}"
+    switched = False
+    try:
+        if old_link:
+            RUNTIME.unlink()
+        else:
+            RUNTIME.rename(previous)
+        RUNTIME.symlink_to(candidate, target_is_directory=True)
+        switched = True
+        subprocess.run([LAUNCHER, "check"], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([LAUNCHER, "start"], check=True)
+        health()
+        if not was_running:
+            subprocess.run([LAUNCHER, "stop"], check=True)
+    except BaseException:
+        subprocess.run([LAUNCHER, "stop"], check=False, stdout=subprocess.DEVNULL)
+        if switched:
+            RUNTIME.unlink()
+        if old_link:
+            RUNTIME.symlink_to(previous, target_is_directory=True)
+        elif previous.exists():
+            previous.rename(RUNTIME)
+        if was_running:
+            subprocess.run([LAUNCHER, "start"], check=False, stdout=subprocess.DEVNULL)
+        raise
+    print(f"PASS: runtime now uses {sha}; previous runtime retained at {previous}")
 
 
 def main(sha: str) -> None:
@@ -193,38 +233,7 @@ def main(sha: str) -> None:
         if link.is_symlink() and not link.resolve().is_relative_to(candidate):
             raise RuntimeError("web dependency link leaves the candidate runtime")
 
-    safe_state()
-    was_running = owned_ports()
-    subprocess.run([LAUNCHER, "stop"], check=True)
-    if any(listeners(port) for port in PORTS.values()):
-        raise RuntimeError("a configured port remained occupied after owned shutdown")
-    old_link = RUNTIME.is_symlink()
-    previous = RUNTIME.resolve() if old_link else releases / f"previous-{datetime.now(UTC):%Y%m%dT%H%M%S}"
-    switched = False
-    try:
-        if old_link:
-            RUNTIME.unlink()
-        else:
-            RUNTIME.rename(previous)
-        RUNTIME.symlink_to(candidate, target_is_directory=True)
-        switched = True
-        subprocess.run([LAUNCHER, "check"], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([LAUNCHER, "start"], check=True)
-        health()
-        if not was_running:
-            subprocess.run([LAUNCHER, "stop"], check=True)
-    except BaseException:
-        subprocess.run([LAUNCHER, "stop"], check=False, stdout=subprocess.DEVNULL)
-        if switched:
-            RUNTIME.unlink()
-        if old_link:
-            RUNTIME.symlink_to(previous, target_is_directory=True)
-        elif previous.exists():
-            previous.rename(RUNTIME)
-        if was_running:
-            subprocess.run([LAUNCHER, "start"], check=False, stdout=subprocess.DEVNULL)
-        raise
-    print(f"PASS: runtime now uses {sha}; previous runtime retained at {previous}")
+    activate(candidate, sha)
 
 
 if __name__ == "__main__":
