@@ -12,6 +12,7 @@ import {
   Menu,
   ScanSearch,
   ShieldCheck,
+  UserRound,
   X,
 } from "lucide-react";
 import { cn } from "../../lib/utils";
@@ -40,7 +41,8 @@ const PERFORMANCE_NAV_ITEM = {
   label: "Performance",
   icon: BarChart3,
 };
-const GOLD_NAV_ITEM = { href: "/gold", label: "Gold Monitor", icon: ShieldCheck };
+const GOLD_NAV_ITEM = { href: "/gold", label: "Ruang Kerja Emas", icon: ShieldCheck };
+const ACCOUNT_NAV_ITEM = { href: "/account", label: "Akun", icon: UserRound };
 
 /**
  * Whether a nav destination owns the current route.
@@ -78,16 +80,21 @@ export function AppShell({
   children,
   performanceEnabled,
   goldEnabled,
+  platformEnabled,
 }: {
   children: React.ReactNode;
   performanceEnabled?: boolean;
   goldEnabled?: boolean;
+  platformEnabled?: boolean;
 }) {
   const pathname = usePathname();
+  useEffect(() => {
+    document.documentElement.lang = pathname === "/account" || pathname === "/gold" ? "id" : "en";
+  }, [pathname]);
   const navItems = useMemo(
     () =>
-      [...NAV_ITEMS, ...(goldEnabled ? [GOLD_NAV_ITEM] : []), ...(performanceEnabled ? [PERFORMANCE_NAV_ITEM] : [])],
-    [performanceEnabled, goldEnabled],
+      [...NAV_ITEMS, ...(goldEnabled ? [GOLD_NAV_ITEM] : []), ...(performanceEnabled ? [PERFORMANCE_NAV_ITEM] : []), ...(platformEnabled ? [ACCOUNT_NAV_ITEM] : [])],
+    [performanceEnabled, goldEnabled, platformEnabled],
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);

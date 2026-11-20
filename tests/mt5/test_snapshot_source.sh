@@ -63,7 +63,8 @@ done
 source_file=mt5/VSigGoldAutoSnapshot.mq5
 
 require 'ACCOUNT_TRADE_MODE_DEMO'
-require 'AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"'
+require 'AccountInfoString(ACCOUNT_SERVER) != EXPECTED_SERVER'
+require 'input string EXPECTED_SERVER = "Monex-Demo";'
 require '_Symbol != SYMBOL_NAME'
 require '_Period != SNAPSHOT_PERIOD'
 require 'TERMINAL_CONNECTED'
@@ -112,7 +113,7 @@ require 'CHALLENGE_FILE = "VSignal_MT5_2A_H1_challenge.txt"'
 require 'BAR_CLAIM_FILE = "VSignal_MT5_2A_H1_bar.claim"'
 require 'SNAPSHOT_PART_FILE = "VSignal_MT5_2A_H1_snapshot.part"'
 require 'observed_timeframe='
-count 'CopyRates(' 1
+count 'CopyRates(' 2
 # grep -Fc counts matching lines: the definition plus the one call line.
 count 'ReadBars(' 2
 require '!ReadBars(PERIOD_M15, m15, m15_running) || !ReadBars(PERIOD_H1, h1, h1_running)'
@@ -123,21 +124,28 @@ count 'FileOpen(CHALLENGE_FILE' 1
 # One snapshot write path, into the part file, and the final name is only ever
 # reached by the rename. The deletes are the two part-file rollbacks.
 count 'FileOpen(SNAPSHOT_PART_FILE' 1
-count 'FileMove(' 1
-count 'FileDelete(' 2
+count 'FileMove(' 2
+count 'FileDelete(' 4
+require 'CopyRates(SYMBOL_NAME, SNAPSHOT_PERIOD, 1, 200, bars)'
+require 'FileMove(HISTORY_PART_FILE, 0, HISTORY_FILE, FILE_REWRITE)'
+require '!PublishClosedBars((int)digits)'
 forbid 'FileOpen\(filename|FileDelete\(filename'
 forbid 'pair\[1\]\.(open|high|low|close)'
 # No trading, networking, account identity or tester entry point anywhere.
 forbid 'OrderSend|CTrade|WebRequest|Socket[A-Za-z]*|#import|FILE_COMMON|ACCOUNT_LOGIN|ACCOUNT_BALANCE|ACCOUNT_NAME|ACCOUNT_COMPANY|AccountInfoDouble|History[A-Za-z]*|Position[A-Za-z]*'
-forbid 'OnTick|OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent'
+# A fresh tick may wake the already guarded timer publication path.
+require 'void OnTick()'
+require 'if(ARMED_CHALLENGE == "") return;'
+require 'tick.time_msc > ARMED_TICK_MSC'
+forbid 'OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent'
 
 timer_line=$(grep -nF 'EventSetTimer(TIMER_SECONDS)' "$source_file" | cut -d: -f1)
 file_line=$(grep -nF 'FileOpen(SNAPSHOT_PART_FILE' "$source_file" | cut -d: -f1)
-for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'MQLInfoInteger(MQL_TESTER)'; do
+for guard in 'MQLInfoInteger(MQL_TESTER)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$timer_line" ]
 done
-for guard in 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)bar.time)' 'if(claimed > (long)bar.time)' 'if(FileIsExist(filename))' '!ClaimBar(bar.time)'; do
+for guard in 'ACCOUNT_TRADE_MODE_DEMO' 'SymbolInfoTick(SYMBOL_NAME, tick)' 'session_count == 0' '!ReadChallenge(challenge)' 'if(challenge == "")' '!ReadClaim(claimed)' 'if(claimed == (long)bar.time)' 'if(claimed > (long)bar.time)' 'if(FileIsExist(filename))' '!ClaimBar(bar.time)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)
   [ "$guard_line" -lt "$file_line" ]
 done

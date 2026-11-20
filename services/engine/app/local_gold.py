@@ -148,11 +148,16 @@ class BrokerEvidence(BaseModel):
 
     @model_validator(mode="after")
     def valid(self) -> BrokerEvidence:
-        if (self.source, self.account_mode, self.server, self.symbol) != (
-            "VSigMonexSnapshot",
-            "DEMO",
-            "Monex-Demo",
-            "XAUUSD.m",
+        # MT5-first and broker-agnostic: the engine checks that a capture
+        # names *a* terminal, server and symbol, and the approved policy says
+        # which ones are in scope (`compare` and `_reservable` bind the two).
+        # DEMO stays pinned here: that is a safety restriction on the account,
+        # not broker identity.
+        if self.account_mode != "DEMO":
+            raise ValueError("only a demo account may be monitored")
+        if not all(
+            value and value.strip() == value and len(value) <= 64
+            for value in (self.source, self.server, self.symbol)
         ):
             raise ValueError("wrong broker source identity")
         for value in (
@@ -242,8 +247,14 @@ class ApprovedPolicy(BaseModel):
     source_rights_id: str = Field(min_length=1, max_length=128)
     valid_from_utc: datetime
     valid_until_utc: datetime
-    server: str = "Monex-Demo"
-    symbol: str = "XAUUSD.m"
+    # The broker scope this approval covers. Monex-Demo / XAUUSD.m is the
+    # initial test fixture, not an engine constant: any MT5 server and symbol
+    # may be approved, and a capture that names another is refused.
+    server: str = Field(default="Monex-Demo", min_length=1, max_length=64)
+    symbol: str = Field(default="XAUUSD.m", min_length=1, max_length=64)
+    # The canonical cross-asset instrument the broker symbol maps to. The
+    # broker's own symbol carries a venue suffix; the canonical name does not.
+    instrument: str = Field(default="XAUUSD", min_length=1, max_length=32)
     # An approval authorizes exactly one timeframe. The M15 default keeps
     # existing approvals valid; it never reaches H1, because an H1 journal only
     # accepts a policy that names H1 (MVP2-E: no implicit policy reuse).
@@ -265,15 +276,26 @@ class ApprovedPolicy(BaseModel):
     alert_expiry_seconds: int = Field(gt=0)
     cooldown_seconds: int = Field(ge=0)
     max_monitor_gap_seconds: int = Field(gt=0)
+    # The broker states its own basis in every capture; the reference provider
+    # states nothing, so the basis of the reference series is an owner-attested
+    # fact, approved like the host-clock and quote policies, or it is unknown.
+    reference_price_basis: Literal["BID", "ASK", "MID", "LAST"] | None = None
+    reference_basis_proof_id: str | None = Field(default=None, min_length=1, max_length=128)
+    monitoring_session_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    max_session_provider_requests: int | None = Field(default=None, ge=1, le=32)
 
     @model_validator(mode="after")
     def fixed_scope(self) -> ApprovedPolicy:
-        if (self.server, self.symbol) != ("Monex-Demo", "XAUUSD.m"):
-            raise ValueError("policy has wrong broker scope")
         if utc(self.valid_from_utc) >= utc(self.valid_until_utc):
             raise ValueError("invalid approval window")
         if not self.max_price_delta.is_finite():
             raise ValueError("invalid comparison bound")
+        if (self.monitoring_session_id is None) != (self.max_session_provider_requests is None):
+            raise ValueError("bounded monitoring session needs an id and total request cap")
+        if self.monitoring_session_id and (
+            utc(self.valid_until_utc) - utc(self.valid_from_utc) > timedelta(hours=8)
+        ):
+            raise ValueError("monitoring session exceeds eight hours")
         host_fields = (self.host_clock_proof_id, self.max_host_observation_seconds,
                        self.max_host_clock_drift_seconds)
         if any(value is not None for value in host_fields) and (
@@ -283,6 +305,10 @@ class ApprovedPolicy(BaseModel):
             or not self.max_host_clock_drift_seconds.is_finite()
         ):
             raise ValueError("complete separately approved host clock policy required")
+        if (self.reference_price_basis is None) != (self.reference_basis_proof_id is None):
+            # A basis without an attestation is a guess, and an attestation
+            # without a basis attests to nothing.
+            raise ValueError("reference price basis needs its own attestation")
         quote_fields = (self.quote_policy_id, self.max_quote_entry_delta, self.max_spread)
         if any(value is not None for value in quote_fields) and (
             not self.quote_policy_id
@@ -352,6 +378,11 @@ def view_binding(view: dict | None) -> str | None:
     ).hexdigest()
 
 
+def _scope_of(evidence: BrokerEvidence) -> str:
+    """The broker scope a capture belongs to. Not a display string."""
+    return f"{evidence.server}\x1f{evidence.symbol}"
+
+
 def policy_fingerprint(policy: ApprovedPolicy) -> str:
     return hashlib.sha256(policy.model_dump_json().encode()).hexdigest()
 
@@ -371,6 +402,18 @@ def completed_bar(now: datetime, timeframe: str = "M15") -> datetime:
 
 UNBOUND_CAPTURE_REASON = "Capture provenance unbound: no server-issued challenge"
 TIMEFRAME_REASON = "Broker timeframe differs from approved policy"
+# Two reasons a comparison cannot be made at all, kept distinct from MISMATCH
+# so a basis problem can never be mistaken for prices that disagree, nor
+# silenced by widening `max_price_delta`.
+#: How many completed broker bars a journal keeps. Enough for the analysis
+#: minimum with room to spare, and bounded so a journal cannot grow without
+#: limit.
+BROKER_CANDLE_HISTORY = 200
+
+SCOPE_MISMATCH = "Capture names a broker, symbol or timeframe outside the approved scope"
+REFERENCE_BASIS_UNDECLARED = "Reference price basis undeclared in the approved policy"
+REFERENCE_BASIS_INCOMPATIBLE = "Reference price basis differs from the broker candle basis"
+
 UNAVAILABLE_BROKER_REASONS = (
     UNBOUND_CAPTURE_REASON,
     TIMEFRAME_REASON,
@@ -427,9 +470,7 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
         seconds=policy.max_quote_age_seconds
     ):
         return "Capture observation stale or future dated"
-    tick_utc = (
-        evidence.tick_time_server - timedelta(seconds=policy.broker_utc_offset_seconds)
-    ).replace(tzinfo=UTC)
+    tick_utc = tick_utc_of(evidence, policy)
     tick_upper = evidence.terminal_capture_utc or evidence.host_observed_after_utc
     if (tick_upper is None or tick_utc > tick_upper or tick_utc > now
             or (evidence.terminal_capture_utc is None and tick_utc < capture_lower)
@@ -446,6 +487,18 @@ def broker_freshness(evidence: BrokerEvidence, policy: ApprovedPolicy, now: date
     ):
         return "Broker candle stale or incomplete"
     return None
+
+
+def broker_evidence_status(
+    evidence: BrokerEvidence | None, policy: ApprovedPolicy | None, now: datetime
+) -> str:
+    if evidence is None or policy is None or broker_freshness(evidence, policy, now):
+        return "UNVERIFIED"
+    bar_utc = (
+        evidence.closed_open_server - timedelta(seconds=policy.broker_utc_offset_seconds)
+    ).replace(tzinfo=UTC)
+    return ("BROKER_EVIDENCE_VALID" if bar_utc == completed_bar(now, policy.timeframe)
+            else "UNVERIFIED")
 
 
 def reference_freshness(
@@ -465,9 +518,72 @@ def reference_freshness(
     return None
 
 
+def tick_utc_of(evidence: BrokerEvidence, policy: ApprovedPolicy) -> datetime:
+    """The quote's own UTC instant, at the finest precision the evidence allows.
+
+    One derivation, used by both freshness gates, so the two can never drift
+    apart about what "the quote's time" means.
+    """
+    tick_server = evidence.tick_time_server
+    try:
+        tick_seconds, tick_milliseconds = divmod(evidence.tick_time_msc_raw, 1000)
+        precise_tick = datetime.fromtimestamp(tick_seconds, UTC).replace(
+            tzinfo=None, microsecond=tick_milliseconds * 1000
+        )
+        if precise_tick.replace(microsecond=0) == tick_server:
+            tick_server = precise_tick
+    except (OverflowError, OSError, ValueError):
+        pass
+    return (tick_server - timedelta(seconds=policy.broker_utc_offset_seconds)).replace(tzinfo=UTC)
+
+
+def capture_observed_at(evidence: BrokerEvidence) -> datetime | None:
+    """The tightest lower bound on when this capture was taken, or `None`.
+
+    `None` means the capture is unbound, which is never treated as fresh.
+    """
+    if evidence.terminal_capture_utc is not None:
+        return evidence.terminal_capture_utc
+    if evidence.host_observed_before_utc and evidence.capture_after_utc:
+        return max(evidence.host_observed_before_utc, evidence.capture_after_utc)
+    return None
+
+
+def quote_age_stale(
+    evidence: BrokerEvidence, policy: ApprovedPolicy, now: datetime
+) -> str | None:
+    """Is the tradable quote too old to act on **now**? Execution-time only.
+
+    This is deliberately not the same question as whether the capture was valid
+    when it was taken. A completed candle stays a true record of its interval
+    however long the comparison afterwards takes, so verification is judged at
+    capture time; a bid/ask is only worth acting on while it is current, so it
+    is judged here, against the clock of whoever is about to act.
+
+    Fail-closed: an unbound capture is stale, and the same approved
+    `max_quote_age_seconds` governs both the capture and the tick.
+    """
+    utc(now)
+    observed = capture_observed_at(evidence)
+    if observed is None:
+        return UNBOUND_CAPTURE_REASON
+    limit = timedelta(seconds=policy.max_quote_age_seconds)
+    if now - observed > limit:
+        return "Capture observation stale or future dated"
+    if now - tick_utc_of(evidence, policy) > limit:
+        return "Broker tick stale or future dated"
+    return None
+
+
 def quote_eligibility(
-    evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy
+    evidence: BrokerEvidence, entry: Decimal | None, policy: ApprovedPolicy, *, now: datetime
 ) -> str:
+    """Whether this quote may back an alert or an entry, judged at `now`.
+
+    `now` is keyword-only and required on purpose: eligibility is meaningless
+    without the clock it is judged against, so a caller cannot omit it and
+    silently inherit the capture's own moment.
+    """
     if evidence.chart_price_basis != policy.chart_price_basis:
         return "UNAPPROVED"
     if evidence.terminal_capture_utc is None and not (
@@ -480,6 +596,10 @@ def quote_eligibility(
         or policy.max_spread is None
     ):
         return "UNAPPROVED"
+    if quote_age_stale(evidence, policy, now):
+        # The candle comparison may well be VERIFIED — that is about the
+        # completed interval. This quote is still too old to act on.
+        return "STALE"
     if entry is None or not entry.is_finite() or entry <= 0:
         return "MISMATCH"
     if (
@@ -491,50 +611,206 @@ def quote_eligibility(
     return "ELIGIBLE"
 
 
+BROKER_ONLY_SOURCE = "MT5_BROKER"
+BROKER_CANDLE_DISAGREES = "Decision candle differs from the captured completed candle"
+BROKER_ONLY_PASSED = "Approved broker-only candle validation passed"
+#: The verdicts that let **monitoring** run: start a session, record a cycle and
+#: count that cycle as observed rather than as a gap. This is deliberately not a
+#: synonym for execution eligibility. Every alert, quote, reservation and order
+#: gate keeps comparing against the literal `"VERIFIED"`, so a broker-only
+#: verdict can monitor and can never alert, reserve, trade or become
+#: `trade_eligible`. Widening this tuple at one of those gates would promote
+#: broker-only evidence to execution evidence, which no approval covers.
+MONITORING_VERIFIED = ("VERIFIED", "BROKER_VERIFIED")
+
+
+def verify_broker_only(
+    evidence: BrokerEvidence | None,
+    analysis: CrossAssetAnalysis | None,
+    candle: CrossAssetCandle | None,
+    policy: ApprovedPolicy | None,
+    now: datetime,
+    *,
+    capture_checked_at: datetime | None = None,
+) -> tuple[str, str, dict]:
+    """Validate one capture against the decision taken from the broker's own bars.
+
+    This is deliberately **not** `compare`, and its verdict is deliberately not
+    `VERIFIED`. `VERIFIED` means a second, independent source corroborated the
+    broker; nothing here corroborates anything, so the strongest honest verdict
+    is `BROKER_VERIFIED` -- the capture is valid, in scope, fresh, on its
+    boundary, and the decision was taken from that very candle.
+
+    Every broker-side gate `compare` applies is applied here, in the same order
+    and from the same helpers. What is dropped is only the reference half.
+    """
+    utc(now)
+    capture_checked_at = utc(capture_checked_at) if capture_checked_at else now
+    if evidence is None or analysis is None or candle is None:
+        return "UNAVAILABLE", "Missing broker candle or decision", {}
+    details: dict = {
+        "broker": broker_details(evidence),
+        "decision_source": {
+            "provider": analysis.provider,
+            "symbol": analysis.instrument,
+            "timeframe": candle.timeframe,
+            "price_basis": evidence.chart_price_basis,
+            "open_utc": candle.open_time.isoformat(),
+            "ohlc": {name: str(getattr(candle, name))
+                     for name in ("open", "high", "low", "close")},
+        },
+        "reference_status": "NOT_COMPARED",
+    }
+    if policy is None:
+        return (
+            "UNAVAILABLE",
+            "UTC/DST, source rights, freshness and price policy unapproved",
+            details,
+        )
+    if (evidence.server, evidence.symbol, evidence.timeframe) != (
+        policy.server, policy.symbol, policy.timeframe
+    ):
+        return "MISMATCH", SCOPE_MISMATCH, details
+    if evidence.chart_price_basis != policy.chart_price_basis:
+        return (
+            "UNAVAILABLE",
+            "Broker candle price basis missing or differs from approved policy",
+            details,
+        )
+    if evidence.terminal_capture_utc is None and not (
+        evidence.host_observed_before_utc and policy.host_clock_proof_id
+    ):
+        return "UNAVAILABLE", "Host clock or terminal observation unapproved", details
+    if not policy.valid_from_utc <= now <= policy.valid_until_utc:
+        return "UNAVAILABLE", "Broker approval window inactive", details
+    if (
+        analysis.instrument != policy.instrument
+        or analysis.timeframe != policy.timeframe
+        or analysis.provider != BROKER_ONLY_SOURCE
+    ):
+        # A decision taken from a vendor feed is never reported as a
+        # broker-only one, and vice versa.
+        return "MISMATCH", "Wrong final decision source", details
+    if (
+        candle.provider.value != BROKER_ONLY_SOURCE
+        or candle.instrument != policy.instrument
+        or candle.timeframe != policy.timeframe
+        or not candle.is_closed
+    ):
+        return "MISMATCH", "Wrong decision candle identity", details
+    offset = timedelta(seconds=policy.broker_utc_offset_seconds)
+    bar_utc = (evidence.closed_open_server - offset).replace(tzinfo=UTC)
+    details["broker"]["closed_open_utc"] = bar_utc.isoformat()
+    broker_stale = (
+        "Capture check is future dated" if capture_checked_at > now
+        else broker_freshness(evidence, policy, capture_checked_at)
+    )
+    if broker_stale:
+        state = "UNAVAILABLE" if broker_stale in UNAVAILABLE_BROKER_REASONS else "STALE"
+        return state, broker_stale, details
+    if (
+        candle.open_time != bar_utc
+        or analysis.latest_observation != candle.open_time.isoformat().replace("+00:00", "Z")
+    ):
+        return "MISMATCH", "Completed candle interval differs", details
+    if any(
+        getattr(evidence, name) != getattr(candle, name)
+        for name in ("open", "high", "low", "close")
+    ):
+        # Both sides come from the same terminal, so they agree exactly or
+        # the journal's history is not the candle this capture attests.
+        return "MISMATCH", BROKER_CANDLE_DISAGREES, details
+    details["broker_evidence_status"] = "BROKER_EVIDENCE_VALID"
+    return "BROKER_VERIFIED", BROKER_ONLY_PASSED, details
+
+
+def broker_details(evidence: BrokerEvidence) -> dict:
+    """Everything a verdict says about the capture itself. One copy."""
+    return {
+        "server": evidence.server,
+        "symbol": evidence.symbol,
+        "timeframe": evidence.timeframe,
+        "chart_price_basis": evidence.chart_price_basis,
+        "bid": str(evidence.bid),
+        "ask": str(evidence.ask),
+        "ohlc": {name: str(getattr(evidence, name))
+                 for name in ("open", "high", "low", "close")},
+        "closed_open_server": evidence.closed_open_server.isoformat(),
+        "running_open_server": evidence.running_open_server.isoformat(),
+        "session_gap": evidence.session_gap,
+        "capture_after_utc": evidence.capture_after_utc.isoformat()
+        if evidence.capture_after_utc else None,
+        "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
+        "file_modified_utc": evidence.file_modified_utc.isoformat(),
+        "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
+        if evidence.terminal_capture_utc else None,
+        "host_observed_before_utc": evidence.host_observed_before_utc.isoformat()
+        if evidence.host_observed_before_utc else None,
+        "host_observed_after_utc": evidence.host_observed_after_utc.isoformat()
+        if evidence.host_observed_after_utc else None,
+    }
+
+
 def compare(
     evidence: BrokerEvidence | None,
     analysis: CrossAssetAnalysis | None,
     reference: CrossAssetCandle | None,
     policy: ApprovedPolicy | None,
     now: datetime,
+    *,
+    capture_checked_at: datetime | None = None,
 ) -> tuple[str, str, dict]:
     """Pure fail-closed comparison. No policy is inferred from data."""
     utc(now)
+    capture_checked_at = utc(capture_checked_at) if capture_checked_at else now
     if evidence is None or analysis is None or reference is None:
         return "UNAVAILABLE", "Missing broker or canonical evidence", {}
     details = {
-        "broker": {
-            "server": evidence.server,
-            "symbol": evidence.symbol,
-            "chart_price_basis": evidence.chart_price_basis,
-            "bid": str(evidence.bid),
-            "ask": str(evidence.ask),
-            "closed_open_server": evidence.closed_open_server.isoformat(),
-            "running_open_server": evidence.running_open_server.isoformat(),
-            "session_gap": evidence.session_gap,
-            "capture_after_utc": evidence.capture_after_utc.isoformat()
-            if evidence.capture_after_utc else None,
-            "bridge_read_at_utc": evidence.bridge_read_after_utc.isoformat(),
-            "file_modified_utc": evidence.file_modified_utc.isoformat(),
-            "terminal_capture_utc": evidence.terminal_capture_utc.isoformat()
-            if evidence.terminal_capture_utc else None,
-            "host_observed_before_utc": evidence.host_observed_before_utc.isoformat()
-            if evidence.host_observed_before_utc else None,
-            "host_observed_after_utc": evidence.host_observed_after_utc.isoformat()
-            if evidence.host_observed_after_utc else None,
-        },
+        "broker": broker_details(evidence),
         "reference": {
             "provider": analysis.provider,
             "symbol": analysis.instrument,
-            "price_basis": "MID",
+            "timeframe": reference.timeframe,
+            "price_basis": (
+                policy.reference_price_basis
+                if policy is not None and policy.reference_price_basis
+                else "UNSPECIFIED"
+            ),
             "open_utc": reference.open_time.isoformat(),
             "close": str(reference.close),
+            "ohlc": {name: str(getattr(reference, name))
+                     for name in ("open", "high", "low", "close")},
         },
     }
     if policy is None:
         return (
             "UNAVAILABLE",
             "UTC/DST, source rights, freshness and price policy unapproved",
+            details,
+        )
+    if (evidence.server, evidence.symbol, evidence.timeframe) != (
+        policy.server, policy.symbol, policy.timeframe
+    ):
+        # Previously the engine pinned the Monex literals and never checked
+        # the capture against the approval at all. Binding the two is both
+        # broker-agnostic and strictly stricter.
+        return "MISMATCH", SCOPE_MISMATCH, details
+    if policy.reference_price_basis is None:
+        # Not a disagreement about price: there is no stated basis to compare
+        # against, so `max_price_delta` would be absorbing an unknown
+        # systematic offset as well as ordinary venue difference.
+        return (
+            "UNAVAILABLE",
+            REFERENCE_BASIS_UNDECLARED,
+            details,
+        )
+    if policy.reference_price_basis != evidence.chart_price_basis:
+        # Bid against mid differs by about half the spread at every point of
+        # the bar. That is a basis difference, not a price difference, and
+        # widening the tolerance would hide it rather than resolve it.
+        return (
+            "UNAVAILABLE",
+            REFERENCE_BASIS_INCOMPATIBLE,
             details,
         )
     if evidence.terminal_capture_utc is None and not (
@@ -547,14 +823,14 @@ def compare(
     if reference_stale:
         return "STALE", reference_stale, details
     if (
-        analysis.instrument != "XAUUSD"
+        analysis.instrument != policy.instrument
         or analysis.timeframe != policy.timeframe
         or analysis.provider != "TWELVE_DATA"
     ):
         return "MISMATCH", "Wrong final decision source", details
     if (
         reference.provider.value != "TWELVE_DATA"
-        or reference.instrument != "XAUUSD"
+        or reference.instrument != policy.instrument
         or reference.timeframe != policy.timeframe
         or not reference.is_closed
     ):
@@ -562,7 +838,10 @@ def compare(
     offset = timedelta(seconds=policy.broker_utc_offset_seconds)
     bar_utc = (evidence.closed_open_server - offset).replace(tzinfo=UTC)
     details["broker"]["closed_open_utc"] = bar_utc.isoformat()
-    broker_stale = broker_freshness(evidence, policy, now)
+    broker_stale = (
+        "Capture check is future dated" if capture_checked_at > now
+        else broker_freshness(evidence, policy, capture_checked_at)
+    )
     if broker_stale:
         state = "UNAVAILABLE" if broker_stale in UNAVAILABLE_BROKER_REASONS else "STALE"
         return state, broker_stale, details
@@ -571,6 +850,7 @@ def compare(
         or analysis.latest_observation != reference.open_time.isoformat().replace("+00:00", "Z")
     ):
         return "MISMATCH", "Completed candle interval differs", details
+    details["broker_evidence_status"] = "BROKER_EVIDENCE_VALID"
     signed_differences = {
         name: getattr(evidence, name) - getattr(reference, name)
         for name in ("open", "high", "low", "close")
@@ -581,7 +861,9 @@ def compare(
         key: str(value) for key, value in signed_differences.items()
     }
     if any(value > policy.max_price_delta for value in differences.values()):
+        details["reference_status"] = "REFERENCE_MISMATCH"
         return "MISMATCH", "Broker/reference price difference exceeds approved bound", details
+    details["reference_status"] = "REFERENCE_AGREEMENT"
     return "VERIFIED", f"Approved {policy.timeframe} broker comparison passed", details
 
 
@@ -619,11 +901,25 @@ class Journal:
                     policy_id TEXT NOT NULL, policy_fingerprint TEXT NOT NULL,
                     created TEXT NOT NULL, expires TEXT NOT NULL,
                     payload TEXT NOT NULL, broker_payload TEXT NOT NULL, delivery TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS candles (
+                    bar_open_server TEXT PRIMARY KEY, recorded TEXT NOT NULL,
+                    open TEXT NOT NULL, high TEXT NOT NULL,
+                    low TEXT NOT NULL, close TEXT NOT NULL,
+                    origin TEXT NOT NULL DEFAULT 'CAPTURE');
                 CREATE TABLE IF NOT EXISTS cycles (
                     id INTEGER PRIMARY KEY, bar_open TEXT NOT NULL, recorded TEXT NOT NULL,
                     verification TEXT NOT NULL, reason TEXT NOT NULL, direction TEXT NOT NULL,
                     alert TEXT NOT NULL, session TEXT NOT NULL);
             """)
+            # A journal written before candle provenance existed has the
+            # table without the column. Everything already in it came from a
+            # live capture, which is exactly the column's default.
+            if "origin" not in {
+                row[1] for row in db.execute("PRAGMA table_info(candles)").fetchall()
+            }:
+                db.execute(
+                    "ALTER TABLE candles ADD COLUMN origin TEXT NOT NULL DEFAULT 'CAPTURE'"
+                )
             db.execute("BEGIN IMMEDIATE")
             held = db.execute("SELECT value FROM state WHERE key='timeframe'").fetchone()
             if held is None:
@@ -854,8 +1150,31 @@ class Journal:
             row = db.execute("SELECT value FROM state WHERE key='last_view'").fetchone()
         return json.loads(row[0]) if row else None
 
+    def scope_conflict_for(self, server: str, symbol: str, timeframe: str) -> str | None:
+        """Why this (server, symbol, timeframe) does not belong to this journal."""
+        if timeframe != self.timeframe:
+            return "evidence timeframe differs from the journal"
+        with self.open() as db:
+            held = db.execute("SELECT value FROM state WHERE key='scope'").fetchone()
+        if held is not None and held[0] != f"{server}\x1f{symbol}":
+            return "evidence names a broker or symbol outside this journal"
+        return None
+
+    def scope_conflict(self, evidence: BrokerEvidence) -> str | None:
+        """Why this capture does not belong to this journal, if it does not.
+
+        The journal adopts the (server, symbol) of its first capture and
+        refuses every other one afterwards, the same way it already adopts its
+        timeframe. That keeps the ingest path closed to a foreign terminal
+        without naming any broker in the engine, and without needing a policy
+        -- capture-only runs deliberately have none.
+        """
+        return self.scope_conflict_for(
+            evidence.server, evidence.symbol, evidence.timeframe
+        )
+
     def ingest(self, evidence: BrokerEvidence) -> bool:
-        if evidence.timeframe != self.timeframe:
+        if self.scope_conflict(evidence):
             return False
         payload = evidence.model_dump_json()
         digest = hashlib.sha256(payload.encode()).hexdigest()
@@ -890,7 +1209,106 @@ class Journal:
                 "(SELECT id FROM evidence ORDER BY id DESC LIMIT 100)"
             )
             db.execute("INSERT OR REPLACE INTO state VALUES ('source_invalid', '0')")
+            db.execute(
+                "INSERT OR IGNORE INTO state VALUES ('scope', ?)", (_scope_of(evidence),)
+            )
+            # The completed bar this capture carries. `INSERT OR IGNORE` keeps
+            # the first reading of a bar: every later capture within the same
+            # bar reports the same closed candle, and a changed one would be
+            # the broker revising history, which is not adopted silently.
+            # A live capture always wins: it is challenge-bound and witnessed,
+            # where a bootstrapped bar is only attested. `INSERT OR REPLACE`
+            # would lose the first live reading of a bar, so the upgrade from
+            # BOOTSTRAP to CAPTURE is written explicitly and only that way.
+            row = (evidence.closed_open_server.isoformat(),
+                   evidence.bridge_read_after_utc.isoformat(),
+                   str(evidence.open), str(evidence.high),
+                   str(evidence.low), str(evidence.close))
+            db.execute(
+                "INSERT OR IGNORE INTO candles "
+                "(bar_open_server,recorded,open,high,low,close,origin) "
+                "VALUES (?,?,?,?,?,?,'CAPTURE')",
+                row,
+            )
+            db.execute(
+                "UPDATE candles SET recorded=?,open=?,high=?,low=?,close=?,origin='CAPTURE' "
+                "WHERE bar_open_server=? AND origin='BOOTSTRAP'",
+                (*row[1:], row[0]),
+            )
+            db.execute(
+                "DELETE FROM candles WHERE bar_open_server NOT IN "
+                "(SELECT bar_open_server FROM candles ORDER BY bar_open_server DESC LIMIT ?)",
+                (BROKER_CANDLE_HISTORY,),
+            )
         return True
+
+    def ingest_history(self, bars, *, now: datetime) -> int:
+        """Write bootstrapped bars, never over a bar captured live.
+
+        One transaction: either the whole import lands or none of it does. A
+        bar this journal already holds is left exactly as it is, whatever its
+        provenance -- re-importing an overlapping export changes nothing, so
+        the operation is safe to repeat.
+        """
+        stamp = utc(now).isoformat()
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            before = db.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
+            db.executemany(
+                "INSERT OR IGNORE INTO candles "
+                "(bar_open_server,recorded,open,high,low,close,origin) "
+                "VALUES (?,?,?,?,?,?,'BOOTSTRAP')",
+                [(bar.bar_open_server.isoformat(), stamp, str(bar.open),
+                  str(bar.high), str(bar.low), str(bar.close)) for bar in bars],
+            )
+            db.execute(
+                "DELETE FROM candles WHERE bar_open_server NOT IN "
+                "(SELECT bar_open_server FROM candles ORDER BY bar_open_server DESC LIMIT ?)",
+                (BROKER_CANDLE_HISTORY,),
+            )
+            after = db.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
+        return max(0, after - before)
+
+    def candle_provenance(self) -> dict[str, int]:
+        """How many held bars were captured live, and how many bootstrapped.
+
+        A broker-only decision reads a series, and part of that series may be
+        history the owner attested rather than this engine witnessed. The
+        owner is told so, every time, rather than having to go and look.
+        """
+        with self.open() as db:
+            rows = db.execute(
+                "SELECT origin,COUNT(*) FROM candles GROUP BY origin"
+            ).fetchall()
+        held = {"CAPTURE": 0, "BOOTSTRAP": 0}
+        for origin, count in rows:
+            held[origin] = count
+        return held
+
+    def closed_candles(self, limit: int = BROKER_CANDLE_HISTORY) -> list[dict]:
+        """The completed broker bars this journal has seen, oldest first.
+
+        Server time, exactly as the terminal reported it: converting to UTC
+        needs the approved offset, which the journal deliberately does not
+        hold.
+        """
+        with self.open() as db:
+            if db.execute("SELECT value FROM state WHERE key='source_invalid'").fetchone() == (
+                "1",
+            ):
+                return []
+            rows = db.execute(
+                "SELECT bar_open_server,open,high,low,close,origin FROM candles "
+                "ORDER BY bar_open_server DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            {"bar_open_server": datetime.fromisoformat(row[0]),
+             "open": Decimal(row[1]), "high": Decimal(row[2]),
+             "low": Decimal(row[3]), "close": Decimal(row[4]),
+             "origin": row[5]}
+            for row in reversed(rows)
+        ]
 
     def invalidate_source(self) -> None:
         with self.open() as db:
@@ -1242,7 +1660,7 @@ class Journal:
         """MVP 1's own approval, scope, freshness, identity and expiry gates."""
         if (
             analysis.direction.value not in ("BUY", "SELL")
-            or analysis.instrument != "XAUUSD"
+            or analysis.instrument != policy.instrument
             or analysis.timeframe != policy.timeframe
             or analysis.provider != "TWELVE_DATA"
             or (evidence.server, evidence.symbol, evidence.timeframe)
@@ -1260,7 +1678,7 @@ class Journal:
             or (evidence.closed_open_server - timedelta(
                 seconds=policy.broker_utc_offset_seconds
             )).replace(tzinfo=UTC) != bar_open
-            or quote_eligibility(evidence, analysis.entry, policy) != "ELIGIBLE"
+            or quote_eligibility(evidence, analysis.entry, policy, now=now) != "ELIGIBLE"
         ):
             return False
         return bool(
@@ -1398,7 +1816,7 @@ class Journal:
                 or (broker.closed_open_server - timedelta(
                     seconds=policy.broker_utc_offset_seconds
                 )).replace(tzinfo=UTC) != bar_open
-                or quote_eligibility(broker, decision.entry, policy) != "ELIGIBLE"
+                or quote_eligibility(broker, decision.entry, policy, now=now) != "ELIGIBLE"
             ):
                 return False
 
@@ -1408,7 +1826,7 @@ class Journal:
             message = (
                 f"VSignal decision support {decision.direction.value} XAU/USD {decision.timeframe} "
                 f"{decision.provider} bar={decision.latest_observation} "
-                f"gen={short_time(decision.generated_at)} broker=Monex-Demo/XAUUSD.m "
+                f"gen={short_time(decision.generated_at)} broker={policy.server}/{policy.symbol} "
                 f"VERIFIED bid={broker.bid} ask={broker.ask} "
                 f"obs={short_time(broker.terminal_capture_utc or broker.host_observed_before_utc)}"
             )

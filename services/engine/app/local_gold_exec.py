@@ -14,7 +14,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, InvalidOperation
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -57,11 +57,11 @@ class ExecSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    mode: Literal["DISABLED", "SIMULATED"] = "DISABLED"
+    mode: Literal["DISABLED", "SIMULATED", "MT5_DEMO"] = "DISABLED"
     direction: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] = "BOTH"
     lot_mode: Literal["AUTO_COMPOUND", "MANUAL"] = "AUTO_COMPOUND"
     manual_lot: Decimal = Field(default=Decimal("0.01"), gt=0, le=50)
-    equity_divisor: int = Field(default=100_000, ge=1_000, le=10_000_000)
+    equity_divisor: Literal[100_000] = 100_000
     exit_mode: Literal["MANUAL", "DYNAMIC"] = "MANUAL"
     tp_distance: Decimal = Field(default=Decimal("6"), gt=0, le=500)
     sl_distance: Decimal = Field(default=Decimal("4"), gt=0, le=500)
@@ -71,9 +71,10 @@ class ExecSettings(BaseModel):
     daily_profit_target_pct: Decimal = Field(default=Decimal("3"), gt=0, le=100)
     daily_loss_limit_pct: Decimal = Field(default=Decimal("2"), gt=0, le=100)
     max_trades_per_day: int = Field(default=2, ge=1, le=50)
-    max_concurrent: int = Field(default=1, ge=1, le=10)
-    cooldown_minutes_after_tp: int = Field(default=60, ge=0, le=1440)
+    max_concurrent: int = Field(default=2, ge=1, le=2)
+    cooldown_minutes_after_tp: Literal[60] = 60
     max_reentry_after_sl: int = Field(default=1, ge=0, le=10)
+    close_after_24h: bool = False
     # Broker-quote and exposure limits, enforced in the plan and again under
     # the reservation lock.
     max_spread: Decimal = Field(default=Decimal("0.50"), gt=0, le=50)
@@ -178,19 +179,19 @@ def round_down_to_step(volume: Decimal, step: Decimal) -> Decimal:
     return (volume // step) * step
 
 
-def auto_lot(equity: Decimal, divisor: int, spec: SymbolSpec) -> tuple[Decimal | None, str]:
-    """`equity / divisor`, rounded DOWN to the broker's volume step.
+def auto_lot(capital: Decimal, divisor: int, spec: SymbolSpec) -> tuple[Decimal | None, str]:
+    """`balance / 100000`, rounded DOWN to the broker's volume step.
 
     Risk is never raised to reach the broker minimum: a result below it is a
     refusal with the arithmetic shown, not a silent promotion to `volume_min`.
     """
     if divisor <= 0:
-        return None, "Equity divisor must be positive."
-    raw = equity / Decimal(divisor)
+        return None, "Balance divisor must be positive."
+    raw = capital / Decimal(divisor)
     stepped = round_down_to_step(raw, spec.volume_step)
     if stepped < spec.volume_min:
         return None, (
-            f"Equity {equity} / {divisor} = "
+            f"Balance {capital} / {divisor} = "
             f"{raw.quantize(Decimal('0.0001'), rounding=ROUND_DOWN)} lot, which rounds "
             f"down to {stepped} — below the broker minimum {spec.volume_min}. The order is "
             f"blocked. Raising the lot to the minimum would increase risk beyond the setting, "
@@ -200,7 +201,7 @@ def auto_lot(equity: Decimal, divisor: int, spec: SymbolSpec) -> tuple[Decimal |
         return spec.volume_max, (
             f"Capped at the broker maximum volume {spec.volume_max}."
         )
-    return stepped, f"Equity {equity} / {divisor} rounded down to {stepped} lot."
+    return stepped, f"Balance {capital} / {divisor} rounded down to {stepped} lot."
 
 
 def loss_per_lot(sl_distance: Decimal, spec: SymbolSpec) -> Decimal:
@@ -213,7 +214,12 @@ def risk_cap(remaining_budget: Decimal, sl_distance: Decimal, spec: SymbolSpec) 
     per_lot = loss_per_lot(sl_distance, spec)
     if per_lot <= 0 or remaining_budget <= 0:
         return Decimal("0")
-    return round_down_to_step(remaining_budget / per_lot, spec.volume_step)
+    cap = min(round_down_to_step(remaining_budget / per_lot, spec.volume_step),
+              spec.volume_max)
+    while cap > 0 and (sl_distance * cap * spec.contract_size
+                       + spec.settled_commission(cap)) > remaining_budget:
+        cap -= spec.volume_step
+    return cap
 
 
 UNRESOLVED = ("RESERVED", "OPEN", "UNCERTAIN")
@@ -232,7 +238,7 @@ def order_risk(
 ) -> Decimal:
     """Cash this order loses if its protective stop is reached, fees included."""
     return (abs(entry - stop) * lot * spec.contract_size
-            + spec.commission_per_lot * lot).quantize(Decimal("0.01"))
+            + spec.settled_commission(lot)).quantize(Decimal("0.01"), rounding=ROUND_UP)
 
 
 def _exposure(db, spec: SymbolSpec, day: str) -> dict:
@@ -370,7 +376,7 @@ class ExecStore:
                     intent_id TEXT PRIMARY KEY,
                     created TEXT NOT NULL, trade_day TEXT NOT NULL,
                     account_mode TEXT NOT NULL, direction TEXT NOT NULL,
-                    lot TEXT NOT NULL, entry TEXT, sl TEXT, tp TEXT,
+                    lot TEXT NOT NULL, entry TEXT, planned_entry TEXT, sl TEXT, tp TEXT,
                     status TEXT NOT NULL, retcode TEXT, ticket TEXT,
                     refusals TEXT NOT NULL DEFAULT '[]',
                     signal_bar TEXT, signal_nonce TEXT,
@@ -392,6 +398,8 @@ class ExecStore:
             if "origin" not in columns:
                 db.execute("ALTER TABLE exec_orders ADD COLUMN origin TEXT NOT NULL "
                            "DEFAULT 'MANUAL'")
+            if "planned_entry" not in columns:
+                db.execute("ALTER TABLE exec_orders ADD COLUMN planned_entry TEXT")
 
     def state(self, key: str, default: str = "") -> str:
         with self._connect() as db:
@@ -416,7 +424,7 @@ class ExecStore:
         self.set_state("settings", settings.model_dump_json())
 
     def killed(self) -> bool:
-        return self.state("kill_switch") == "1"
+        return self.state("kill_switch", "1") == "1"
 
     def set_killed(self, killed: bool) -> None:
         self.set_state("kill_switch", "1" if killed else "0")
@@ -440,11 +448,12 @@ class ExecStore:
         with self._connect() as db:
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
-                " origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?)",
+                " lot, entry, planned_entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
+                " origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot or Decimal("0")),
+                    str(plan.reference_price) if plan.reference_price else None,
                     str(plan.reference_price) if plan.reference_price else None,
                     str(plan.sl) if plan.sl else None, str(plan.tp) if plan.tp else None,
                     json.dumps(list(plan.refusals)),
@@ -561,6 +570,7 @@ class ExecStore:
         settings: ExecSettings,
         external: tuple[BrokerPosition, ...] = (),
         origin: str = "MANUAL",
+        entry_buffer: Decimal = Decimal("0"),
     ) -> tuple[str | None, str]:
         """Claim a durable, unique intent for one decision before anything is sent.
 
@@ -581,7 +591,9 @@ class ExecStore:
         bar = signal.bar_open_utc.isoformat() if signal.bar_open_utc else now.isoformat()
         intent_id = f"{account_mode}:{signal.timeframe}:{signal.direction}:{bar}"
         assert plan.lot is not None and plan.sl is not None and plan.reference_price is not None
-        risk = order_risk(plan.lot, plan.reference_price, plan.sl, spec)
+        worst_entry = plan.reference_price + (entry_buffer if signal.direction == "BUY"
+                                               else -entry_buffer)
+        risk = order_risk(plan.lot, worst_entry, plan.sl, spec)
         outside_risk, outside_lots, unbounded = external_risk(external, spec)
         day = trading_day(now).isoformat()
         with self._connect() as db:
@@ -601,7 +613,9 @@ class ExecStore:
                 # An unreadable policy row must not widen risk, so it reads as
                 # the default, which is DISABLED and refuses below.
                 live = ExecSettings()
-            if live.mode != "SIMULATED":
+            if (live.mode not in ("SIMULATED", "MT5_DEMO")
+                and not (origin == "DEMO_TRANSPORT_SMOKE" and live.mode == "DISABLED"
+                         and not live.auto_execute and account_mode == "MT5_DEMO")):
                 return None, (
                     f"The saved execution policy is {live.mode}. No order is placed."
                 )
@@ -664,11 +678,11 @@ class ExecStore:
                 )
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
+                " lot, entry, planned_entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
-                    signal.direction, str(plan.lot), str(plan.reference_price),
+                    signal.direction, str(plan.lot), str(worst_entry), str(plan.reference_price),
                     str(plan.sl), str(plan.tp),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
                     signal.nonce, signal.timeframe, origin,
@@ -701,6 +715,7 @@ class ExecStore:
     def orders(self, limit: int = 200) -> list[dict]:
         columns = (
             "intent_id", "created", "trade_day", "account_mode", "direction", "lot", "entry",
+            "planned_entry",
             "sl", "tp", "status", "retcode", "ticket", "refusals", "signal_bar", "signal_nonce",
             "closed", "exit_price", "exit_reason", "gross", "fees", "net", "timeframe", "origin",
         )
@@ -771,6 +786,10 @@ def plan_entry(
     signal: ExecSignal,
     now: datetime,
     positions: tuple[BrokerPosition, ...],
+    demo_uat: bool = False,
+    transport_smoke: bool = False,
+    broker_first_approval=None,
+    exit_candles: list[dict] | None = None,
 ) -> Plan:
     """Every pre-trade check, evaluated together so the owner sees all of them.
 
@@ -789,10 +808,12 @@ def plan_entry(
              if store.killed() else "Released.")
     )
     gates.append(
-        Gate("Execution mode", "PASS" if settings.mode == "SIMULATED" else "BLOCK",
-             f"Mode {settings.mode}. Simulated execution only; MT5 demo and live sending are "
-             "not authorized." if settings.mode == "SIMULATED"
-             else "Execution is DISABLED. No order may be placed.")
+        Gate("Execution mode", "PASS" if (
+            (settings.mode == "SIMULATED" and broker.provenance == "SIMULATED") or
+            (settings.mode == "MT5_DEMO" and broker.provenance == "MT5_DEMO") or
+            (transport_smoke and settings.mode == "DISABLED" and not settings.auto_execute
+             and broker.provenance == "MT5_DEMO")
+        ) else "BLOCK", f"Mode {settings.mode}; broker {broker.provenance}.")
     )
     gates.append(
         Gate("Demo account", "PASS" if account.is_demo else "BLOCK",
@@ -805,6 +826,13 @@ def plan_entry(
              f"max {spec.volume_max}" if spec.trade_allowed
              else f"Broker reports trading not permitted on {spec.symbol}.")
     )
+    if settings.close_after_24h:
+        gates.append(Gate(
+            "Timed close support", "PASS" if hasattr(broker, "close_owned") else "BLOCK",
+            "Broker supports identified VSignal-only closes after 24 hours."
+            if hasattr(broker, "close_owned") else
+            "The broker cannot close identified positions after 24 hours.",
+        ))
 
     spread = quote.ask - quote.bid
     quote_age = now - quote.at_utc
@@ -829,22 +857,45 @@ def plan_entry(
         or (settings.direction == "SELL_ONLY" and signal.direction == "SELL")
     )
     gates.append(
-        Gate("Canonical decision", "PASS" if direction_ok else "BLOCK",
+        Gate("Owner-selected smoke side" if transport_smoke else "Canonical decision",
+             "PASS" if direction_ok else "BLOCK",
              f"{signal.direction} accepted under filter {settings.direction}." if direction_ok
              else f"{signal.direction} is not actionable under filter {settings.direction}. "
                   "NO_TRADE is never converted into an order.")
     )
-    gates.append(
-        Gate("Evidence verified", "PASS" if signal.verification == "VERIFIED" else "BLOCK",
-             f"Broker/reference verification is {signal.verification}."
-             + ("" if signal.verification == "VERIFIED" else " Entry refused."))
-    )
+    if transport_smoke:
+        allowed = broker.provenance == "MT5_DEMO" and signal.verification == "TRANSPORT_SMOKE"
+        gates.append(Gate("Transport smoke isolation", "PASS" if allowed else "BLOCK",
+                          "Manual Demo transport check; no AI signal or reference verdict."
+                          if allowed else "Not an authorized Demo transport check."))
+    elif demo_uat:
+        allowed = broker.provenance == "MT5_DEMO" and signal.verification == "MISMATCH"
+        gates.append(Gate("Demo-only UAT evidence", "PASS" if allowed else "BLOCK",
+                          "Separate owner approval required; reference remains MISMATCH."
+                          if allowed else "No price-mismatch Demo UAT evidence."))
+    else:
+        separately_approved = bool(
+            broker_first_approval is not None
+            and broker_first_approval.current(now, mode=settings.mode, timeframe=signal.timeframe)
+            and signal.verification == "BROKER_VERIFIED"
+        )
+        evidence_ok = signal.verification == "VERIFIED" or separately_approved
+        gates.append(Gate(
+            "Execution eligibility", "PASS" if evidence_ok else "BLOCK",
+            f"Monitoring verification is {signal.verification}; "
+            + ("separate broker-first Demo execution approval is current."
+               if separately_approved else "no separate broker-first eligibility. Entry refused."
+               if signal.verification != "VERIFIED" else "reference verification is current."),
+        ))
 
     # Freshness is two-sided. A bar dated in the future is not "very fresh":
     # it is a clock disagreement or a fabricated timestamp, and either way it
     # cannot have been cut from a candle that has closed. The window is two
     # bars of the decision's own timeframe.
-    if signal.timeframe not in EXEC_TIMEFRAMES:
+    if transport_smoke and signal.timeframe == "SMOKE":
+        gates.append(Gate("Smoke identity", "PASS", "One owner preview, not a candle signal."))
+        window = timedelta(minutes=2)
+    elif signal.timeframe not in EXEC_TIMEFRAMES:
         gates.append(Gate("Decision timeframe", "BLOCK",
                           f"Timeframe {signal.timeframe} is not an execution timeframe."))
         window = MAX_SIGNAL_AGE
@@ -854,7 +905,7 @@ def plan_entry(
         window = signal_window(signal.timeframe)
     age = None if signal.bar_open_utc is None else now - signal.bar_open_utc
     if age is None:
-        age_state, age_detail = "BLOCK", "No decision bar. Nothing to act on."
+        age_state, age_detail = "BLOCK", "No preview or decision time. Nothing to act on."
     elif age < -SIGNAL_CLOCK_SKEW:
         age_state, age_detail = "BLOCK", (
             f"Decision bar {signal.bar_open_utc.isoformat()} is dated "
@@ -871,7 +922,8 @@ def plan_entry(
             f"Decision bar {signal.bar_open_utc.isoformat()} is inside the "
             f"{int(window.total_seconds() // 60)} minute window."
         )
-    gates.append(Gate("Signal freshness", age_state, age_detail))
+    gates.append(Gate("Smoke preview freshness" if transport_smoke else "Signal freshness",
+                      age_state, age_detail))
 
     # Freshness alone cannot tell a new decision from an old one re-presented
     # under a new timestamp. The evidence nonce can, so it is required and is
@@ -1002,22 +1054,34 @@ def plan_entry(
             reentry_detail += " Re-entry budget exhausted. Lot is never increased to recover."
     gates.append(Gate("Re-entry after stop", "PASS" if reentry_ok else "BLOCK", reentry_detail))
 
-    # Dynamic exits would need a volatility or structure model that this phase
-    # does not have. Rather than quietly serving the manual distances under a
-    # dynamic label, the mode fails closed and says so.
+    stop_distance, target_distance = settings.sl_distance, settings.tp_distance
     exit_available = settings.exit_mode == "MANUAL"
+    if settings.exit_mode == "DYNAMIC" and exit_candles is not None and len(exit_candles) >= 15:
+        recent = exit_candles[-15:]
+        bar_span = signal_window(signal.timeframe) / 2 if signal.timeframe in EXEC_TIMEFRAMES else None
+        if bar_span is not None and all(
+            recent[i]["bar_open_server"] - recent[i-1]["bar_open_server"] == bar_span
+            for i in range(1, 15)
+        ):
+            ranges = [max(
+                recent[i]["high"] - recent[i]["low"],
+                abs(recent[i]["high"] - recent[i-1]["close"]),
+                abs(recent[i]["low"] - recent[i-1]["close"]),
+            ) for i in range(1, 15)]
+            atr = sum(ranges, Decimal(0)) / Decimal(14)
+            stop_distance = max(atr * Decimal("1.5"), (quote.ask - quote.bid) * 2)
+            target_distance = stop_distance * 2
+            exit_available = stop_distance > 0 and target_distance > 0
     gates.append(
         Gate("Exit policy", "PASS" if exit_available else "BLOCK",
-             f"MANUAL distances: stop {settings.sl_distance}, target {settings.tp_distance} "
-             "in price units." if exit_available else
-             "DYNAMIC exits are UNAVAILABLE: no grounded dynamic stop/target policy is "
-             "implemented in this phase. The entry is refused rather than executed with "
-             "manual distances under a dynamic label. Switch to MANUAL to trade.")
+             (f"{settings.exit_mode} stop {stop_distance}, target {target_distance} "
+              "in price units." if exit_available else
+              "DYNAMIC exits require 15 consecutive closed broker candles; entry refused."))
     )
 
     # --- sizing -------------------------------------------------------------
     if settings.lot_mode == "AUTO_COMPOUND":
-        lot, sizing_detail = auto_lot(account.equity, settings.equity_divisor, spec)
+        lot, sizing_detail = auto_lot(account.balance, settings.equity_divisor, spec)
     else:
         lot = round_down_to_step(settings.manual_lot, spec.volume_step)
         if lot < spec.volume_min:
@@ -1032,13 +1096,18 @@ def plan_entry(
         else:
             sizing_detail = f"Manual lot {lot}."
     gates.append(Gate("Volume rules", "PASS" if lot is not None else "BLOCK", sizing_detail))
+    if broker_first_approval is not None and lot is not None:
+        gates.append(Gate(
+            "Demo approval lot", "PASS" if lot <= broker_first_approval.max_lot else "BLOCK",
+            f"Lot {lot} against separate approval cap {broker_first_approval.max_lot}.",
+        ))
 
     # The day's budget is spent by realized losses *and* by the stop-out cost
     # of every intent still live. Counting only realized losses would let two
     # concurrent positions each claim the whole remaining budget.
     committed = exposure["committed"] + outside_risk
     remaining_budget = loss_budget - committed + min(realized, Decimal("0"))
-    cap = risk_cap(remaining_budget, settings.sl_distance, spec)
+    cap = risk_cap(remaining_budget, stop_distance, spec)
     spent = (
         f"{committed} is committed to {exposure['live_intents']} live intent(s) and "
         f"{max(-realized, Decimal('0'))} is realized loss against the {loss_budget} "
@@ -1048,8 +1117,8 @@ def plan_entry(
         if cap < spec.volume_min:
             gates.append(Gate("Risk budget", "BLOCK",
                               f"{spent}, which cannot fund one {spec.volume_min} lot at a "
-                              f"{settings.sl_distance} stop "
-                              f"({loss_per_lot(settings.sl_distance, spec)} per lot)."))
+                              f"{stop_distance} stop "
+                              f"({(stop_distance * spec.volume_min * spec.contract_size + spec.settled_commission(spec.volume_min)).quantize(Decimal('0.01'))} at minimum lot)."))
             lot = None
         elif cap < lot:
             gates.append(Gate("Risk budget", "PASS",
@@ -1059,7 +1128,7 @@ def plan_entry(
         else:
             gates.append(Gate("Risk budget", "PASS",
                               f"{spent}; this stop-out costs about "
-                              f"{(loss_per_lot(settings.sl_distance, spec) * lot)
+                              f"{(stop_distance * lot * spec.contract_size + spec.settled_commission(lot))
                                  .quantize(Decimal('0.01'))}."))
     else:
         gates.append(Gate("Risk budget", "INFO", "Not evaluated: no valid volume."))
@@ -1071,11 +1140,11 @@ def plan_entry(
                           "Not evaluated: no exit policy is available for DYNAMIC mode."))
     else:
         if signal.direction == "BUY":
-            sl = reference - settings.sl_distance
-            tp = reference + settings.tp_distance
+            sl = reference - stop_distance
+            tp = reference + target_distance
         else:
-            sl = reference + settings.sl_distance
-            tp = reference - settings.tp_distance
+            sl = reference + stop_distance
+            tp = reference - target_distance
         placeable = sl > 0 and tp > 0
         gates.append(
             Gate("Protective stop", "PASS" if placeable else "BLOCK",
@@ -1133,16 +1202,34 @@ def submit(
     signal: ExecSignal,
     now: datetime,
     origin: str = "MANUAL",
+    demo_uat: bool = False,
+    transport_smoke: bool = False,
+    broker_first_approval=None,
+    exit_candles: list[dict] | None = None,
 ) -> dict:
     """Validate, reserve, send once, then reconcile against the broker's book.
 
     An order is never assumed to have succeeded because it was submitted: the
     row only becomes `OPEN` after the broker's book is read back.
     """
+    if demo_uat:
+        from app.platform.demo_bridge import Mt5DemoBroker
+
+        if (not isinstance(broker, Mt5DemoBroker) or broker.uat_approval is None
+            or not broker.uat_approval.current(now)):
+            raise ExecutionNotAuthorized("one-order Demo UAT approval required")
+    if transport_smoke:
+        from app.platform.demo_bridge import Mt5DemoBroker
+
+        if (origin != "DEMO_TRANSPORT_SMOKE" or not isinstance(broker, Mt5DemoBroker)
+            or broker.smoke_approval is None or not broker.smoke_approval.current(now)):
+            raise ExecutionNotAuthorized("one-order Demo transport approval required")
     positions = broker.positions()
     plan = plan_entry(
         store=store, broker=broker, settings=settings, signal=signal, now=now,
-        positions=positions,
+        positions=positions, demo_uat=demo_uat, transport_smoke=transport_smoke,
+        broker_first_approval=broker_first_approval,
+        exit_candles=exit_candles,
     )
     account_mode = broker.provenance
     if not plan.allowed or plan.lot is None or plan.sl is None or plan.tp is None:
@@ -1156,6 +1243,9 @@ def submit(
         signal=signal, plan=plan, now=now, account_mode=account_mode,
         spec=broker.spec(), risk_budget=plan.risk_budget, settings=settings,
         external=external_positions(store, positions), origin=origin,
+        entry_buffer=(2 * broker.approval.max_deviation_points *
+                      Decimal(str(broker._data["symbol_spec"]["point"])))
+                     if account_mode == "MT5_DEMO" else Decimal("0"),
     )
     if intent_id is None:
         return {
@@ -1172,11 +1262,20 @@ def submit(
         ))
         return {"status": "BLOCKED", "intent_id": intent_id, "plan": plan.as_dict(),
                 "reason": "The kill switch was engaged before the send."}
+    if signal.verification == "BROKER_VERIFIED" and (
+        broker_first_approval is None
+        or not broker_first_approval.current(now, mode=settings.mode, timeframe=signal.timeframe)
+    ):
+        store.mark(intent_id, status="BLOCKED", retcode="APPROVAL_EXPIRED")
+        return {"status": "BLOCKED", "intent_id": intent_id, "plan": plan.as_dict(),
+                "reason": "Separate broker-first execution approval expired before sending."}
 
     try:
-        ack = broker.order_send(
-            intent_id=intent_id, direction=signal.direction, lot=plan.lot, sl=plan.sl, tp=plan.tp,
-        )
+        kwargs = dict(intent_id=intent_id, direction=signal.direction,
+                      lot=plan.lot, sl=plan.sl, tp=plan.tp)
+        if account_mode == "MT5_DEMO":
+            kwargs["reference_price"] = plan.reference_price
+        ack = broker.order_send(**kwargs)
     except ExecutionNotAuthorized as exc:
         store.mark(intent_id, status="REFUSED_BY_ADAPTER", retcode="NOT_AUTHORIZED",
                    refusals=json.dumps([str(exc)]))
@@ -1205,7 +1304,8 @@ def submit(
     if evidence.state == "OPEN" and evidence.position is not None:
         confirmed = evidence.position
         store.mark(intent_id, status="OPEN", ticket=confirmed.ticket,
-                   entry=str(confirmed.entry), lot=str(confirmed.lot))
+                   entry=str(confirmed.entry), lot=str(confirmed.lot),
+                   **({"retcode": evidence.retcode} if evidence.retcode else {}))
         return {"status": "OPEN", "intent_id": intent_id, "ticket": confirmed.ticket,
                 "plan": plan.as_dict()}
     store.mark(intent_id, status="UNCERTAIN")
@@ -1238,7 +1338,8 @@ def reconcile(
     notes: list[str] = []
     now = now or datetime.now(UTC)
     for row in store.orders(500):
-        if row["status"] not in ("RESERVED", "UNCERTAIN"):
+        closed_pending = row["status"] == "CLOSED" and row["retcode"] == "QUEUED_UNCONFIRMED"
+        if row["status"] not in ("RESERVED", "UNCERTAIN", "OPEN") and not closed_pending:
             continue
         intent = row["intent_id"]
         if row["status"] == "RESERVED":
@@ -1252,14 +1353,22 @@ def reconcile(
         try:
             evidence = broker.order_evidence(intent)
         except Exception as exc:  # noqa: BLE001 - an unreadable broker is reported, not fatal
+            if closed_pending:
+                notes.append(f"{intent} receipt remains unconfirmed: broker evidence unreadable")
+                continue
             store.mark(intent, status="UNCERTAIN",
                        refusals=json.dumps([f"Broker evidence unreadable: {exc}"]))
             notes.append(f"{intent} still unresolved: broker evidence unreadable")
             continue
+        if closed_pending:
+            if evidence.state == "CLOSED" and evidence.retcode:
+                store.mark(intent, retcode=evidence.retcode)
+            continue
         if evidence.state == "OPEN" and evidence.position is not None:
             found = evidence.position
             store.mark(intent, status="OPEN", ticket=found.ticket,
-                       entry=str(found.entry), lot=str(found.lot))
+                       entry=str(found.entry), lot=str(found.lot),
+                       **({"retcode": evidence.retcode} if evidence.retcode else {}))
             notes.append(f"{intent} confirmed open as {found.ticket}")
         elif evidence.state == "CLOSED" and evidence.deal is not None:
             deal = evidence.deal
@@ -1267,7 +1376,8 @@ def reconcile(
             store.mark(intent, status="CLOSED", ticket=deal.ticket,
                        closed=deal.closed_utc.isoformat(), exit_price=str(deal.exit_price),
                        exit_reason=deal.exit_reason, gross=str(deal.gross),
-                       fees=str(deal.fees), net=str(net))
+                       fees=str(deal.fees), net=str(net),
+                       **({"retcode": evidence.retcode} if evidence.retcode else {}))
             notes.append(f"{intent} was filled and has already closed {deal.exit_reason}")
         elif evidence.state == "ABSENT":
             store.mark(intent, status="NOT_PLACED",
@@ -1304,6 +1414,37 @@ def settle_closures(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
     return closed
 
 
+def close_expired_positions(
+    *, store: ExecStore, broker: BrokerAdapter, now: datetime, settings: ExecSettings,
+) -> list[str]:
+    """Enforce the optional 24-hour hold limit for VSignal-owned positions."""
+    if not settings.close_after_24h:
+        return []
+    close_owned = getattr(broker, "close_owned", None)
+    if close_owned is None:
+        return ["24-hour close is unavailable on this broker; new entries must stay blocked"]
+    owned = {row["intent_id"] for row in store.orders(500) if row["status"] == "OPEN"}
+    notes = []
+    for position in broker.positions():
+        if (position.intent_id not in owned
+            or now - position.opened_utc < timedelta(hours=24)):
+            continue
+        try:
+            deal = close_owned(position.intent_id, now)
+        except (BrokerUnavailable, ExecutionNotAuthorized) as exc:
+            notes.append(f"{position.intent_id} timed close remains unresolved: {exc}")
+            continue
+        if deal is None:
+            notes.append(f"{position.intent_id} timed close remains unresolved")
+            continue
+        net = (deal.gross - deal.fees).quantize(Decimal("0.01"))
+        store.mark(position.intent_id, status="CLOSED", closed=deal.closed_utc.isoformat(),
+                   exit_price=str(deal.exit_price), exit_reason="TIME_LIMIT",
+                   gross=str(deal.gross), fees=str(deal.fees), net=str(net))
+        notes.append(f"{position.ticket} closed after 24 hours net {net}")
+    return notes
+
+
 def performance(store: ExecStore) -> dict:
     """Simulated-only statistics, with the sample size stated beside them.
 
@@ -1312,7 +1453,8 @@ def performance(store: ExecStore) -> dict:
     """
     buckets: dict[str, list[dict]] = {}
     for row in store.orders(500):
-        if row["status"] == "CLOSED" and row["net"]:
+        if (row["origin"] != "DEMO_TRANSPORT_SMOKE"
+            and row["status"] == "CLOSED" and row["net"]):
             buckets.setdefault(row["account_mode"], []).append(row)
     result = {}
     for mode, rows in buckets.items():

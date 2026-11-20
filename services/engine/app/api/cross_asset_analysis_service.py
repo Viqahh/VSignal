@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
 from app.cross_asset.alpha_vantage import AlphaVantageCrossAssetProvider
-from app.cross_asset.capability import DataKind, verified_capabilities_for
+from app.cross_asset.capability import (
+    KNOWN_PROVIDER_IDS,
+    NEVER_IMPLICIT_PROVIDERS,
+    DataKind,
+    verified_capabilities_for,
+)
 from app.cross_asset.ctrader import CtraderCrossAssetProvider
 from app.cross_asset.domain import validate_instrument
 from app.cross_asset.errors import CrossAssetError
@@ -37,6 +43,7 @@ class CrossAssetAnalysisBuildResult:
     analysis: CrossAssetAnalysis
     capability: RuntimeCapability
     observations: tuple[CrossAssetCandle | DailyOhlcBar | ReferenceSeriesPoint, ...]
+    market_data_elapsed_ns: int
 
 
 def default_clock() -> datetime:
@@ -120,9 +127,25 @@ class LiveCrossAssetMarketDataGateway:
         raise CapabilityUnavailable(f"no accepted runtime adapter exists for '{instrument}'")
 
 
-def resolve_runtime_capability(*, instrument: str, timeframe: str | None) -> RuntimeCapability:
+def resolve_runtime_capability(
+    *, instrument: str, timeframe: str | None, provider: str | None = None
+) -> RuntimeCapability:
+    """The verified capability to analyse this instrument at this timeframe.
+
+    `provider` narrows the search to one source. It exists because the same
+    instrument can be verified for more than one -- Gold is now verified both
+    for the vendor feed and for the owner's own MT5 terminal -- and a caller
+    that has already chosen its source must be matched against that source's
+    capability, not whichever happens to be found first. Omitted, the search
+    is exactly what it was.
+    """
     canonical = validate_instrument(instrument)
     for evidence in reversed(verified_capabilities_for(canonical)):
+        if provider is not None:
+            if evidence.provider != provider:
+                continue
+        elif evidence.provider in NEVER_IMPLICIT_PROVIDERS:
+            continue
         if (
             evidence.data_kind is DataKind.INTRADAY_CANDLES
             and evidence.timeframe == timeframe
@@ -191,7 +214,14 @@ class CrossAssetAnalysisService:
         strategy: StrategyFamily,
     ) -> CrossAssetAnalysisBuildResult:
         canonical = validate_instrument(instrument)
-        capability = resolve_runtime_capability(instrument=canonical, timeframe=timeframe)
+        # A gateway narrows resolution to its own source only when it names a
+        # provider this boundary knows. Every other `provenance` -- the
+        # synthetic label, an unset one -- resolves exactly as it did before.
+        declared = getattr(self._gateway, "provenance", None)
+        capability = resolve_runtime_capability(
+            instrument=canonical, timeframe=timeframe,
+            provider=declared if declared in KNOWN_PROVIDER_IDS else None,
+        )
         # Compatibility is evaluated inside ``analyze_cross_asset``.  It is
         # also intentionally evaluated before acquisition by a zero-data call
         # through its public helper so invalid requests spend no provider call.
@@ -199,6 +229,7 @@ class CrossAssetAnalysisService:
 
         validate_compatibility(capability=capability, style=style, strategy=strategy)
         reference_time = self._clock()
+        market_data_started = time.monotonic_ns()
         observations = tuple(
             self._gateway.fetch(
                 capability,
@@ -207,6 +238,7 @@ class CrossAssetAnalysisService:
                 reference_time=reference_time,
             )
         )
+        market_data_elapsed_ns = time.monotonic_ns() - market_data_started
         analysis = analyze_cross_asset(
             instrument=canonical,
             capability=capability,
@@ -219,6 +251,7 @@ class CrossAssetAnalysisService:
             analysis=analysis,
             capability=capability,
             observations=observations,
+            market_data_elapsed_ns=market_data_elapsed_ns,
         )
 
 

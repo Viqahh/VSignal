@@ -31,23 +31,31 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.local_gold import ApprovedPolicy, Journal, completed_bar
+from decimal import Decimal
+
+from app.local_gold import (
+    ApprovedPolicy, Journal, broker_evidence_status, broker_freshness,
+    completed_bar, policy_fingerprint, quote_eligibility,
+)
 from app.local_gold_broker import BrokerAdapter, BrokerUnavailable
 from app.local_gold_cycle import offline_verdict
 from app.local_gold_exec import (
     EXEC_TIMEFRAMES,
     ExecSignal,
     ExecStore,
+    close_expired_positions,
     reconcile,
     settle_closures,
     submit,
 )
+from app.platform.demo_bridge import BrokerFirstExecutionApproval
 
 AUTO_PROVENANCE = "SIMULATED"
 
 
 def candidate(
-    journal: Journal | None, timeframe: str, now: datetime, policy: ApprovedPolicy | None
+    journal: Journal | None, timeframe: str, now: datetime, policy: ApprovedPolicy | None,
+    *, broker_first: bool = False,
 ) -> tuple[ExecSignal | None, str, str]:
     """The decision a timeframe offers for automatic execution now, if any.
 
@@ -71,7 +79,8 @@ def candidate(
             f"The latest {timeframe} cycle is for {cycle_bar.isoformat()}, not the current "
             f"completed bar {bar.isoformat()}. Only the current completed bar is executable."
         )
-    if cycle["verification"] != "VERIFIED":
+    required_verification = "BROKER_VERIFIED" if broker_first else "VERIFIED"
+    if cycle["verification"] != required_verification:
         return None, "NOT_VERIFIED", (
             f"The {timeframe} cycle for {bar.isoformat()} is {cycle['verification']}: "
             f"{cycle['reason']}"
@@ -87,7 +96,8 @@ def candidate(
     nonce = view.get("evidence_nonce")
     if (
         observed.replace("Z", "+00:00") != bar.isoformat()
-        or view.get("verification") != "VERIFIED"
+        or view.get("verification") != required_verification
+        or (broker_first and view.get("market_data_provenance") != "MT5_BROKER")
         or decision.get("direction") != cycle["direction"]
         or not nonce
     ):
@@ -105,23 +115,71 @@ def candidate(
         verdict, reason, direction = offline_verdict(journal, policy, bar, now)
     except Exception:  # noqa: BLE001 - a revalidation that cannot run fails closed
         verdict, reason, direction = "UNAVAILABLE", "Revalidation unavailable", "NONE"
-    if verdict != "VERIFIED" or direction != cycle["direction"]:
+    if verdict != required_verification or direction != cycle["direction"]:
         return None, "NOT_REVALIDATED", (
             f"The {timeframe} decision for {bar.isoformat()} no longer verifies against the "
             f"current approval and broker evidence ({verdict}: {reason})."
         )
+    evidence = journal.latest()
+    if evidence is None or broker_freshness(evidence, policy, now):
+        return None, "QUOTE_STALE", "The captured broker quote is no longer fresh for entry."
     return (
         ExecSignal(
             direction=cycle["direction"],
             bar_open_utc=bar,
             entry=None,
-            verification="VERIFIED",
+            verification=required_verification,
             nonce=str(nonce),
             timeframe=timeframe,
         ),
         "ELIGIBLE",
         f"{timeframe} {cycle['direction']} on the completed bar {bar.isoformat()}.",
     )
+
+
+def demo_uat_candidate(
+    journal: Journal, timeframe: str, policy: ApprovedPolicy, broker: BrokerAdapter,
+    now: datetime,
+) -> tuple[ExecSignal | None, str]:
+    """Price-divergent Demo evidence may reach only the separate one-order UAT gate."""
+    if broker.provenance != "MT5_DEMO" or journal.timeframe != timeframe:
+        return None, "Demo broker or timeframe mismatch"
+    bar = completed_bar(now, timeframe)
+    view = journal.last_view() or {}
+    decision = journal.last_analysis()
+    cycle = journal.cycle_history(1)
+    evidence = journal.latest()
+    if (not cycle or evidence is None or decision is None
+        or cycle[0]["bar_open_utc"] != bar.isoformat()
+        or cycle[0]["verification"] != "MISMATCH"
+        or cycle[0]["reason"] != "Broker/reference price difference exceeds approved bound"
+        or view.get("verification") != "MISMATCH"
+        or view.get("reason") != cycle[0]["reason"]
+        or view.get("reference_status") != "REFERENCE_MISMATCH"
+        or view.get("market_data_provenance") != "LIVE"
+        or view.get("evidence_nonce") != evidence.nonce
+        or view.get("policy_fingerprint") != policy_fingerprint(policy)
+        or (view.get("reference") or {}).get("open_utc") != bar.isoformat()
+        or broker_evidence_status(evidence, policy, now) != "BROKER_EVIDENCE_VALID"
+        or decision.latest_observation.replace("Z", "+00:00") != bar.isoformat()
+        or decision.direction.value not in ("BUY", "SELL")
+        or cycle[0]["direction"] != decision.direction.value
+        or decision.entry is None
+        or quote_eligibility(evidence, decision.entry, policy, now=now) != "ELIGIBLE"
+        or abs(evidence.bid - decision.entry) > Decimal("0.50")
+        or abs(evidence.ask - decision.entry) > Decimal("0.50")):
+        return None, "Current bound price-mismatch decision is not UAT eligible"
+    quote = broker.quote()
+    if (not 0 <= (now - quote.at_utc).total_seconds() <= 5
+        or abs(quote.bid - decision.entry) > Decimal("0.50")
+        or abs(quote.ask - decision.entry) > Decimal("0.50")
+        or policy.max_spread is None
+        or not 0 <= quote.ask - quote.bid <= policy.max_spread):
+        return None, "Current executable Demo quote is stale or outside approved bounds"
+    return ExecSignal(
+        direction=decision.direction.value, bar_open_utc=bar, entry=decision.entry,
+        verification="MISMATCH", nonce=evidence.nonce, timeframe=timeframe,
+    ), "DEMO_ONLY_UAT"
 
 
 def preview(
@@ -145,12 +203,13 @@ def auto_tick(
     journals: dict[str, Journal | None],
     policies: dict[str, ApprovedPolicy | None],
     now: datetime,
+    broker_first_approval: BrokerFirstExecutionApproval | None = None,
 ) -> dict:
     """One automatic pass. Safe to call any number of times, from any process."""
     settings = store.settings()
     result: dict = {"state": "DISABLED", "events": [], "timeframes": {}}
-    if not settings.auto_execute or settings.mode != "SIMULATED":
-        result["detail"] = "Automatic execution is off, or execution mode is not SIMULATED."
+    if settings.mode not in ("SIMULATED", "MT5_DEMO"):
+        result["detail"] = "Automatic execution is off."
         return result
     if store.killed():
         result["state"], result["detail"] = "KILLED", "The kill switch is engaged."
@@ -158,26 +217,45 @@ def auto_tick(
     if broker is None:
         result["state"], result["detail"] = "NO_BROKER", "No account is connected."
         return result
-    if broker.provenance != AUTO_PROVENANCE:
+    if broker.provenance != settings.mode:
         result["state"], result["detail"] = "REFUSED", (
-            f"Automatic execution runs on the SIMULATED account only, not {broker.provenance}."
+            f"Execution mode {settings.mode} does not match broker {broker.provenance}."
         )
         return result
     try:
         result["events"] = settle_closures(store=store, broker=broker)
         result["events"] += reconcile(store=store, broker=broker, now=now)
+        result["events"] += close_expired_positions(
+            store=store, broker=broker, now=now, settings=settings,
+        )
     except BrokerUnavailable as exc:
         # Position management could not read the book, so nothing new is
         # considered against an exposure that is not known.
         result["state"], result["detail"] = "BROKER_UNAVAILABLE", str(exc)[:300]
+        return result
+    if any("timed close remains unresolved" in note for note in result["events"]):
+        result["state"], result["detail"] = "TIME_CLOSE_PENDING", "Timed close awaits broker confirmation."
+        return result
+    if not settings.auto_execute:
+        result["state"], result["detail"] = "PAUSED", "Existing positions reconciled; no new entry."
         return result
     result["state"] = "RAN"
     for timeframe in EXEC_TIMEFRAMES:
         if timeframe not in settings.auto_timeframes:
             result["timeframes"][timeframe] = {"state": "NOT_ENABLED"}
             continue
+        broker_first = broker_first_approval is not None
+        if broker_first and not broker_first_approval.current(
+            now, mode=settings.mode, timeframe=timeframe
+        ):
+            result["timeframes"][timeframe] = {
+                "state": "NO_EXECUTION_APPROVAL",
+                "detail": "No current separate broker-first execution approval for this timeframe.",
+            }
+            continue
         signal, state, detail = candidate(
-            journals.get(timeframe), timeframe, now, policies.get(timeframe)
+            journals.get(timeframe), timeframe, now, policies.get(timeframe),
+            broker_first=broker_first,
         )
         entry: dict = {"state": state, "detail": detail}
         result["timeframes"][timeframe] = entry
@@ -197,7 +275,9 @@ def auto_tick(
         try:
             outcome = submit(
                 store=store, broker=broker, settings=settings, signal=signal, now=now,
-                origin="AUTO",
+                origin="AUTO", broker_first_approval=broker_first_approval,
+                exit_candles=(journals[timeframe].closed_candles(15)
+                              if journals.get(timeframe) is not None else None),
             )
         except BrokerUnavailable as exc:
             outcome = {"status": "BROKER_UNAVAILABLE", "intent_id": None, "reason": str(exc)}

@@ -33,8 +33,6 @@ SIZE_LIMIT = 8192
 
 FIXED = {
     "account_mode": "DEMO",
-    "server": "Monex-Demo",
-    "symbol": "XAUUSD.m",
     "credentials": "NONE",
     "trading_capability": "NONE; read-only observation",
     "timestamp_basis": "broker/server chart time; UTC offset and DST UNVERIFIED",
@@ -49,7 +47,7 @@ COUNTS = ("leverage", "positions_total", "positions_symbol_count", "digits",
 SPEC = ("point", "tick_size", "tick_value", "contract_size", "volume_min", "volume_step",
         "volume_max")
 PRICES = ("bid", "ask")
-TEXT = ("masked_login", "account_currency", "spread_mode", "chart_price_basis",
+TEXT = ("server", "symbol", "masked_login", "account_currency", "spread_mode", "chart_price_basis",
         "profit_currency", "tick_time_server")
 SPEC_REPORTED = (*SPEC, "digits", "spread_mode", "spread_points", "stops_level_points",
                  "freeze_level_points", "chart_price_basis", "profit_currency")
@@ -119,6 +117,9 @@ def parse_export(text: str) -> dict:
         raise InvalidInput("missing export field")
     if any(fields[key] != value for key, value in FIXED.items()):
         raise InvalidInput("wrong broker identity or capability claim")
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,63}", fields["server"])
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,31}", fields["symbol"])):
+        raise InvalidInput("invalid broker or symbol")
 
     if not MASKED_LOGIN.fullmatch(fields["masked_login"]):
         raise InvalidInput("unmasked or malformed login")
@@ -199,8 +200,8 @@ def observe(path: Path, *, now: datetime, max_age_seconds: int = MAX_AGE_SECONDS
     return {
         "status": "ACCOUNT_OBSERVED",
         "account_mode": "DEMO",
-        "server": "Monex-Demo",
-        "symbol": "XAUUSD.m",
+        "server": fields["server"],
+        "symbol": fields["symbol"],
         "masked_login": fields["masked_login"],
         "credentials": "NONE",
         "account_currency": fields["account_currency"],
@@ -244,7 +245,7 @@ def observe(path: Path, *, now: datetime, max_age_seconds: int = MAX_AGE_SECONDS
 NO_POSITION_DETAIL = (
     "This MT5 export reads open positions as aggregates only (counts and summed "
     "volume), so individual positions cannot be enumerated. {count} open position(s) "
-    "are reported on the account, {symbol_count} on XAUUSD.m. Exposure is unknown, "
+    "are reported on the account, {symbol_count} on {symbol}. Exposure is unknown, "
     "not zero."
 )
 
@@ -309,7 +310,8 @@ def broker_snapshot(observation: dict) -> dict:
         snapshot["positions"] = []
     else:
         snapshot["positions_unavailable"] = NO_POSITION_DETAIL.format(
-            count=positions["total"], symbol_count=positions["symbol_count"])
+            count=positions["total"], symbol_count=positions["symbol_count"],
+            symbol=observation["symbol"])
     return snapshot
 
 

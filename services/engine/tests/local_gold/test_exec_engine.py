@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -30,6 +31,7 @@ from app.local_gold_exec import (
     in_session,
     performance,
     plan_entry,
+    order_risk,
     reconcile,
     risk_cap,
     round_down_to_step,
@@ -53,7 +55,9 @@ def connect(tmp_path: Path):
 
 @pytest.fixture
 def store(connect) -> ExecStore:
-    return ExecStore(connect)
+    ledger = ExecStore(connect)
+    ledger.set_killed(False)
+    return ledger
 
 
 @pytest.fixture
@@ -81,6 +85,13 @@ def signal(
 
 def enabled(**overrides) -> ExecSettings:
     return ExecSettings(mode="SIMULATED", **overrides)
+
+
+def test_new_ledger_starts_killed_and_execution_off(connect):
+    fresh = ExecStore(connect)
+    assert fresh.killed() is True
+    assert fresh.settings().mode == "DISABLED"
+    assert fresh.settings().auto_execute is False
 
 
 def submit(*, store: ExecStore, broker, settings: ExecSettings, signal, now):
@@ -129,6 +140,16 @@ def test_round_down_never_exceeds_the_request():
     assert round_down_to_step(Decimal("0.079"), Decimal("0.01")) == Decimal("0.07")
 
 
+def test_demo_side_rounded_fee_is_reserved_and_capped(broker: SimulatedBroker):
+    spec = replace(broker.spec(), commission_per_lot=Decimal("1.00"),
+                   commission_round_per_side=True)
+    assert spec.settled_commission(Decimal("0.01")) == Decimal("0.02")
+    assert spec.settled_commission(Decimal("0.05")) == Decimal("0.06")
+    assert order_risk(Decimal("0.01"), Decimal("2700"), Decimal("2696"), spec) == Decimal("4.02")
+    assert risk_cap(Decimal("4.01"), Decimal("4"), spec) == Decimal("0.00")
+    assert risk_cap(Decimal("4.02"), Decimal("4"), spec) == Decimal("0.01")
+
+
 def test_risk_cap_is_the_budget_divided_by_the_stop_cost(broker: SimulatedBroker):
     # 4.00 price units * 100 contract size + 7.00 commission = 407 per lot.
     assert risk_cap(Decimal("814"), Decimal("4"), broker.spec()) == Decimal("2.00")
@@ -155,6 +176,30 @@ def test_no_trade_is_never_converted_into_an_order(store, broker):
     assert gate(plan, "Canonical decision").state == "BLOCK"
 
 
+@pytest.mark.parametrize("direction", ["BUY", "SELL"])
+def test_manual_stop_target_and_risk_anchor_are_distinct(store, broker, direction):
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"),
+                     sl_distance=Decimal("4"), tp_distance=Decimal("6"))
+    sig = signal(direction)
+    plan = plan_entry(store=store, broker=broker, settings=policy,
+                      signal=sig, now=NOW, positions=())
+    assert plan.allowed
+    reference = plan.reference_price
+    assert reference is not None
+    assert plan.sl == reference + (Decimal("4") if direction == "SELL" else Decimal("-4"))
+    assert plan.tp == reference + (Decimal("-6") if direction == "SELL" else Decimal("6"))
+    store.save_settings(policy)
+    intent, detail = store.reserve_intent(
+        signal=sig, plan=plan, now=NOW, account_mode="SIMULATED",
+        spec=broker.spec(), risk_budget=plan.risk_budget, settings=policy,
+        entry_buffer=Decimal("2"),
+    )
+    assert intent, detail
+    row = store.orders()[0]
+    assert Decimal(row["planned_entry"]) == reference
+    assert Decimal(row["entry"]) == reference + (Decimal("2") if direction == "BUY" else Decimal("-2"))
+
+
 def test_direction_filter_refuses_the_opposite_side(store, broker):
     plan = plan_entry(store=store, broker=broker, settings=enabled(direction="SELL_ONLY"),
                       signal=signal("BUY"), now=NOW, positions=())
@@ -167,7 +212,7 @@ def test_direction_filter_refuses_the_opposite_side(store, broker):
 def test_unverified_evidence_blocks(store, broker):
     plan = plan_entry(store=store, broker=broker, settings=enabled(),
                       signal=signal(verified=False), now=NOW, positions=())
-    assert gate(plan, "Evidence verified").state == "BLOCK"
+    assert gate(plan, "Execution eligibility").state == "BLOCK"
 
 
 def test_stale_decision_bar_blocks(store, broker):
@@ -342,14 +387,15 @@ def test_daily_profit_target_stops_new_entries(store, broker):
             " '60.00', '0.07', '59.93')",
             (NOW.isoformat(), NOW.date().isoformat(), NOW.isoformat()),
         )
-    plan = plan_entry(store=store, broker=broker, settings=enabled(cooldown_minutes_after_tp=0),
+    plan = plan_entry(store=store, broker=broker, settings=enabled(),
                       signal=signal(), now=NOW, positions=())
     assert gate(plan, "Daily profit target").state == "BLOCK"
 
 
 def test_max_concurrent_positions_blocks(store, broker):
-    submit(store=store, broker=broker, settings=enabled(), signal=signal(), now=NOW)
-    plan = plan_entry(store=store, broker=broker, settings=enabled(),
+    policy = enabled(max_concurrent=1)
+    submit(store=store, broker=broker, settings=policy, signal=signal(), now=NOW)
+    plan = plan_entry(store=store, broker=broker, settings=policy,
                       signal=signal(bar=NOW), now=NOW, positions=broker.positions())
     assert gate(plan, "Concurrent positions").state == "BLOCK"
 
@@ -477,7 +523,7 @@ def test_the_same_nonce_is_refused_however_far_its_bar_is_shifted(store, broker,
     assert submit(
         store=store, broker=broker, settings=enabled(), signal=signal(), now=NOW
     )["status"] == "OPEN"
-    policy = enabled(max_concurrent=5, max_trades_per_day=10)
+    policy = enabled(max_concurrent=2, max_trades_per_day=10)
     for step in (1, 2, 3):
         SimulatedBook(connect).step(1)
         later = SimulatedBroker(SimulatedBook(connect), now=NOW)
@@ -506,7 +552,7 @@ def test_a_new_nonce_on_the_same_bar_is_a_new_decision(store, broker):
     )["status"] == "OPEN"
     outcome = submit(
         store=store, broker=broker,
-        settings=enabled(max_concurrent=5, max_trades_per_day=5, lot_mode="MANUAL",
+        settings=enabled(max_concurrent=2, max_trades_per_day=5, lot_mode="MANUAL",
                          manual_lot=Decimal("0.01")),
         signal=signal(nonce="nonce-2"), now=NOW,
     )
@@ -543,7 +589,7 @@ def _risk_gate(plan):
 
 def test_open_stop_loss_exposure_is_charged_against_the_daily_budget(store, broker):
     """The second entry sees the first one's stop-out, not only realized losses."""
-    policy = enabled(max_concurrent=4, max_trades_per_day=4, lot_mode="MANUAL",
+    policy = enabled(max_concurrent=2, max_trades_per_day=4, lot_mode="MANUAL",
                      manual_lot=Decimal("0.01"))
     before = _risk_gate(
         plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
@@ -566,7 +612,7 @@ def test_committed_open_risk_blocks_the_next_entry_when_the_budget_is_spent(stor
     # and no more, so the second entry must be refused outright.
     policy = enabled(
         lot_mode="MANUAL", manual_lot=Decimal("0.01"), daily_loss_limit_pct=Decimal("0.5"),
-        max_concurrent=4, max_trades_per_day=4,
+            max_concurrent=2, max_trades_per_day=4,
     )
     assert submit(store=store, broker=broker, settings=policy, signal=signal(),
                   now=NOW)["status"] == "OPEN"
@@ -578,11 +624,12 @@ def test_committed_open_risk_blocks_the_next_entry_when_the_budget_is_spent(stor
 
 def test_an_unresolved_intent_counts_against_the_concurrency_limit(store, broker, connect):
     """An order of unknown outcome is not free capacity."""
-    plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
+    policy = enabled(max_concurrent=1)
+    plan = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
                       now=NOW, positions=())
-    intent, _ = reserve(store, broker, plan, signal())
+    intent, _ = reserve(store, broker, plan, signal(), settings=policy)
     store.mark(intent, status="UNCERTAIN")
-    later = plan_entry(store=store, broker=broker, settings=enabled(),
+    later = plan_entry(store=store, broker=broker, settings=policy,
                        signal=signal(nonce="nonce-2"), now=NOW, positions=())
     concurrency = next(gate for gate in later.gates if gate.name == "Concurrent positions")
     assert concurrency.state == "BLOCK"
@@ -597,7 +644,7 @@ def test_two_concurrent_reservations_cannot_both_claim_the_budget(store, broker)
     """
     policy = enabled(
         lot_mode="MANUAL", manual_lot=Decimal("0.01"), daily_loss_limit_pct=Decimal("0.5"),
-        max_concurrent=4, max_trades_per_day=4,
+            max_concurrent=2, max_trades_per_day=4,
     )
     first = plan_entry(store=store, broker=broker, settings=policy, signal=signal(),
                        now=NOW, positions=())
@@ -686,7 +733,7 @@ def test_dynamic_exits_fail_closed_instead_of_using_manual_distances(store, brok
                       signal=signal(), now=NOW, positions=())
     assert not plan.allowed
     assert plan.sl is None and plan.tp is None
-    assert any("UNAVAILABLE" in reason for reason in plan.refusals)
+    assert any("DYNAMIC exits require" in reason for reason in plan.refusals)
 
 
 def test_a_dynamic_submit_is_blocked_and_sends_nothing(store, broker):
@@ -737,7 +784,7 @@ def test_two_decisions_cannot_both_take_the_one_position_slot(store, broker):
 
 
 def test_the_daily_entry_cap_is_decided_under_the_reservation_lock(store, broker):
-    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=5,
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=2,
                      max_trades_per_day=1)
     first, second = _two_plans(store, broker, policy)
     one, _ = reserve(store, broker, first, signal(), settings=policy)
@@ -749,7 +796,7 @@ def test_the_daily_entry_cap_is_decided_under_the_reservation_lock(store, broker
 
 
 def test_a_claimed_entry_counts_against_the_day_before_it_is_confirmed(store, broker):
-    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=5,
+    policy = enabled(lot_mode="MANUAL", manual_lot=Decimal("0.01"), max_concurrent=2,
                      max_trades_per_day=1)
     first, second = _two_plans(store, broker, policy)
     intent, _ = reserve(store, broker, first, signal(), settings=policy)

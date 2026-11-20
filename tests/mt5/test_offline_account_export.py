@@ -69,9 +69,14 @@ class ParseTest(unittest.TestCase):
     def test_flat_account_with_no_positions_is_valid(self):
         self.assertTrue(parse_export(export(**FLAT)))
 
+    def test_another_demo_broker_uses_the_same_read_only_contract(self):
+        parsed = parse_export(export(server="Broker-Other-Demo", symbol="GOLDx"))
+        self.assertEqual(parsed["fields"]["server"], "Broker-Other-Demo")
+        self.assertEqual(parsed["fields"]["symbol"], "GOLDx")
+
     def test_rejects_wrong_identity_or_capability_claim(self):
         for key, value in (("account_mode", "REAL"), ("account_mode", "CONTEST"),
-                           ("server", "Monex-Live"), ("symbol", "XAUUSD"),
+                           ("server", "bad/server"), ("symbol", "bad/symbol"),
                            ("credentials", "STORED"),
                            ("trading_capability", "ORDER_SEND"),
                            ("quote_freshness", "VERIFIED"),
@@ -220,7 +225,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(payload["status"], "ACCOUNT_OBSERVED")
             self.assertEqual(payload["broker_time_utc_rule"], "UNVERIFIED")
 
-            path.write_bytes(export(server="Monex-Live").encode())
+            path.write_bytes(export(server="bad/server").encode())
             code, output = self._run(path)
             self.assertEqual(code, 2)
             self.assertEqual(json.loads(output)["status"], "INVALID_EXPORT")
@@ -305,7 +310,7 @@ class BridgeTest(unittest.TestCase):
     def test_a_refused_export_writes_no_broker_json(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "VSignal_MT5_ACCT_1794826229990.txt"
-            source.write_bytes(export(server="Monex-Live").encode())
+            source.write_bytes(export(server="bad/server").encode())
             target = Path(directory) / "mt5_account.json"
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(main([str(source), "--broker-json", str(target)]), 2)

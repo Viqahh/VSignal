@@ -172,7 +172,7 @@ cd apps/web && pnpm install && pnpm dev
 
 # engine
 cd services/engine && python3.12 -m venv .venv && ./.venv/bin/pip install -e ".[dev]"
-./.venv/bin/uvicorn app.main:app --reload
+./.venv/bin/uvicorn app.main:app --reload --port 8018
 # GET /health -> {"status":"ok","service":"vsignal-engine"}
 # GET "/api/v1/market-data/BTCUSDT/candles?timeframe=H1&start=2024-01-01T00:00:00Z&end=2024-01-01T06:00:00Z"
 ```

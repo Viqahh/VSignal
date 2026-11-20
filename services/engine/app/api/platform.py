@@ -1,0 +1,1753 @@
+"""The multi-user platform boundary: authenticated, per-user, disabled by default.
+
+Two credentials reach this router and they are not interchangeable. A browser
+presents a **session** token and may read and configure its own account. An
+authorized host presents an **agent** token together with the device
+fingerprint it enrolled with, and may submit captures and drive the automatic
+pipeline — nothing else.
+
+No route takes a user identifier. Every path, journal, ledger, approval and
+alert is resolved from the principal the identity layer returned, so a request
+has no field in which to name another account.
+
+Disabled by default: without `VSIGNAL_PLATFORM_ENABLED=true` every route here
+answers 404, exactly as the owner-local Gold boundary does. Unless the
+deployment explicitly says otherwise it also refuses anything but loopback, so
+turning it on does not by itself expose it.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import secrets
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app.local_gold_broker import (
+    BrokerUnavailable, ExecutionNotAuthorized, Mt5LocalReadOnlyBroker,
+)
+from app.local_gold import policy_fingerprint
+from app.local_gold_auto import demo_uat_candidate
+from app.api.local_gold import check as check_gold
+from app.local_gold_exec import (
+    BROKER_HOURS_NOTICE,
+    ExecSettings,
+    ExecSignal,
+    day_summary,
+    plan_entry,
+    performance,
+    submit,
+)
+from app.platform import alerts as alerting
+from app.platform import config, pipeline
+from app.platform import synthetic as synthetic_env
+from app.platform.identity import (
+    AGENT_HEARTBEAT_TTL,
+    Conflict,
+    IdentityError,
+    Principal,
+    Store,
+)
+from app.platform.workspace import (
+    MONITORING_KEY,
+    TIMEFRAMES,
+    Workspace,
+    WorkspaceError,
+    monitoring_enabled,
+)
+
+router = APIRouter(prefix="/api/platform", tags=["platform"])
+
+Timeframe = Literal["M15", "H1"]
+REGISTRATION_ENV = "VSIGNAL_PLATFORM_REGISTRATION"
+LOOPBACK_ENV = "VSIGNAL_PLATFORM_LOOPBACK_ONLY"
+DEVICE_HEADER = "x-vsignal-device"
+MAX_EVIDENCE_BYTES = 32768
+MAX_OBSERVATION_BYTES = 98304
+# What a deployment says about itself to an agent. An agent compares this with
+# its own capture source and refuses a mismatch, so a synthetic capture can
+# never be submitted to a real deployment and a real one never to a synthetic.
+SYNTHETIC_DEPLOYMENT = "SYNTHETIC_DEMO"
+REAL_DEPLOYMENT = "REAL"
+def _candle_uat() -> bool:
+    return (not config.synthetic()
+            and os.environ.get(LOOPBACK_ENV, "true") == "true"
+            and os.environ.get(pipeline.READ_ONLY_CANDLE_UAT) == "LOCAL_READ_ONLY")
+
+
+def _uat_until() -> datetime:
+    try:
+        until = datetime.fromisoformat(os.environ["VSIGNAL_PLATFORM_CANDLE_UAT_UNTIL"])
+        if until.utcoffset() == timedelta(0):
+            return until
+    except (KeyError, ValueError):
+        pass
+    return datetime(1970, 1, 1, tzinfo=UTC)
+
+
+# Per-account request budgets, per hour. They bound what one account can cost
+# the deployment, in provider requests and in work.
+LOGIN_BUDGET = 20
+# Every sign-in attempt for one address, right or wrong. Without this a wrong
+# password costs nothing and password guessing is bounded only by hashing cost.
+ATTEMPT_BUDGET = 20
+AGENT_BUDGET = 600
+HOUR = timedelta(hours=1)
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _available(request: Request) -> None:
+    if not config.enabled():
+        raise HTTPException(404, "platform disabled")
+    if os.environ.get(LOOPBACK_ENV, "true") == "true" and (
+        request.client is None or request.client.host not in ("127.0.0.1", "::1")
+    ):
+        raise HTTPException(403, "loopback access required")
+
+
+def _store() -> Store:
+    try:
+        return Store(config.database())
+    except (config.Unavailable, IdentityError) as exc:
+        raise HTTPException(503, "platform storage unavailable") from exc
+
+
+def _bearer(request: Request) -> str:
+    presented = request.headers.get("authorization", "")
+    return presented[7:] if presented.startswith("Bearer ") else ""
+
+
+def _session(request: Request) -> tuple[Store, Principal]:
+    """A browser principal, or 401. Never an agent token."""
+    _available(request)
+    store = _store()
+    principal = store.session_principal(_bearer(request), _now())
+    if principal is None:
+        raise HTTPException(401, "sign in required")
+    return store, principal
+
+
+def _agent(request: Request) -> tuple[Store, Principal]:
+    """An agent principal: the token and the device it enrolled with, together."""
+    _available(request)
+    store = _store()
+    now = _now()
+    principal = store.agent_principal(
+        _bearer(request), request.headers.get(DEVICE_HEADER, ""), now
+    )
+    if principal is None:
+        raise HTTPException(401, "agent authorization required")
+    if not store.spend(principal.user_id, "agent", AGENT_BUDGET, HOUR, now):
+        raise HTTPException(429, "agent request budget exhausted for this account")
+    assert principal.agent_id is not None
+    # An authenticated request is evidence the agent is alive, so liveness does
+    # not depend on a separate heartbeat arriving as well.
+    previous = store.seen(principal.agent_id, now)
+    _silence_alert(store, principal, previous, now)
+    return store, principal
+
+
+def _silence_alert(
+    store: Store, principal: Principal, previous: datetime | None, now: datetime
+) -> None:
+    """Record that this host had stopped reporting, once it reports again.
+
+    The gap is a fact the account holder cannot see afterwards: the page only
+    ever shows the agent's state right now. Nothing here claims the host is
+    down at this moment -- it has just spoken -- and no poller exists on the
+    backend, so a host that is still silent shows as NOT_REPORTING on the page
+    rather than as an alert.
+    """
+    if previous is None or now - previous <= AGENT_HEARTBEAT_TTL:
+        return
+    settings = store.settings(principal.user_id)
+    if not any(monitoring_enabled(settings, frame) for frame in TIMEFRAMES):
+        return
+    minutes = int((now - previous).total_seconds() // 60)
+    pipeline.record(
+        alerting.Outbox(store.open),
+        user_id=principal.user_id,
+        settings=settings,
+        kind="AGENT_NOT_REPORTING",
+        dedupe_key=f"silence:{principal.agent_id}:{previous.isoformat()}",
+        subject="A host stopped reporting and has come back",
+        detail=(
+            f"This account's host sent nothing for about {minutes} minute(s). No candle "
+            "was observed in that window, so nothing was verified and nothing was entered."
+        ),
+        now=now,
+    )
+
+
+def _workspace(principal: Principal) -> Workspace:
+    try:
+        return Workspace.of(principal)
+    except (WorkspaceError, config.Unavailable) as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+
+
+# --- authentication ----------------------------------------------------------
+
+
+class Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/auth/register")
+def register(request: Request, body: Credentials) -> dict:
+    """Create an account, when this deployment is open to registration.
+
+    A private beta is the default: registration is refused unless the
+    deployment's own environment opens it.
+    """
+    _available(request)
+    if os.environ.get(REGISTRATION_ENV) != "open":
+        raise HTTPException(403, "registration is closed on this deployment")
+    store = _store()
+    now = _now()
+    try:
+        user_id = store.create_user(body.email, body.password, now)
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except IdentityError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    token = store.issue_session(user_id, now)
+    # The workspace exists from the first moment the account does, so nothing
+    # later has to decide whether to create one.
+    _workspace(Principal(user_id=user_id, kind="SESSION", email=body.email.strip().lower()))
+    return {"session_token": token, "email": body.email.strip().lower()}
+
+
+@router.post("/auth/login")
+def login(request: Request, body: Credentials) -> dict:
+    _available(request)
+    store = _store()
+    now = _now()
+    if not store.attempt_budget(body.email, ATTEMPT_BUDGET, HOUR, now):
+        raise HTTPException(429, "too many sign-in attempts; try again later")
+    try:
+        token = store.login(body.email, body.password, now)
+    except IdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    principal = store.session_principal(token, now)
+    assert principal is not None
+    if not store.spend(principal.user_id, "login", LOGIN_BUDGET, HOUR, now):
+        store.revoke_session(token)
+        raise HTTPException(429, "too many sign-ins for this account")
+    return {"session_token": token, "email": principal.email}
+
+
+@router.post("/auth/logout")
+def logout(request: Request) -> dict:
+    _available(request)
+    store = _store()
+    # Revoking an unknown token is a no-op, and says nothing about whether it
+    # was ever valid.
+    store.revoke_session(_bearer(request))
+    return {"state": "SIGNED_OUT"}
+
+
+@router.post("/auth/revoke-all")
+def revoke_all(request: Request) -> dict:
+    """End every session of the caller's own account, including this one."""
+    store, principal = _session(request)
+    return {"revoked": store.revoke_all_sessions(principal.user_id)}
+
+
+# --- user configuration ------------------------------------------------------
+
+
+class MonitoringRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timeframe: Timeframe
+    enabled: bool
+
+
+@router.post("/monitoring")
+def set_monitoring(request: Request, body: MonitoringRequest) -> dict:
+    """Start or stop automatic monitoring for one timeframe.
+
+    This switch is the authorization the automatic pipeline requires. Turning
+    it on starts nothing by itself: the account's own agent is what observes,
+    and it is refused while this is off.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    store.set_setting(
+        principal.user_id, f"{MONITORING_KEY}:{body.timeframe}", "ON" if body.enabled else "OFF"
+    )
+    if not body.enabled:
+        # An account that is no longer observing must not keep a session open
+        # behind which an alert could still be reserved.
+        try:
+            workspace.journal(body.timeframe).set_running(False)
+        except WorkspaceError:
+            pass
+        now = _now()
+        pipeline.record(
+            alerting.Outbox(store.open),
+            user_id=principal.user_id,
+            settings=store.settings(principal.user_id),
+            kind="MONITORING_STOPPED",
+            dedupe_key=f"stopped:{body.timeframe}:{now.isoformat()}",
+            subject=f"{body.timeframe} monitoring stopped",
+            detail=(
+                f"Automatic {body.timeframe} monitoring was switched off for this account. "
+                "No candle will be observed and no entry will be considered until it is "
+                "switched on again."
+            ),
+            now=now,
+        )
+    return _dashboard(store, principal, workspace)
+
+
+@router.post("/check-now")
+def check_now(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """Recheck this account's latest broker capture; never request a provider or order."""
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    if (os.environ.get(pipeline.MARKET_DATA_ENV) != pipeline.BROKER
+        or workspace.store().connection().get("kind") != "MT5_LOCAL"):
+        raise HTTPException(409, "connected broker-only monitoring required")
+    policy = workspace.policy(timeframe)
+    if policy is None or not policy.valid_from_utc <= _now() <= policy.valid_until_utc:
+        raise HTTPException(409, "current broker approval required")
+    journal = workspace.journal(timeframe)
+    if journal.latest() is None:
+        raise HTTPException(409, "no current broker capture")
+    check_gold(journal, policy_source=lambda: policy, broker_first=True)
+    return _dashboard(store, principal, workspace)
+
+
+class AlertOptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(min_length=1, max_length=64)
+    enabled: bool
+
+
+class MobileOptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    metaquotes_id: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/alerts/mobile")
+def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
+    """Prepare this user's own MT5 Mobile identity; delivery remains disabled."""
+    store, principal = _session(request)
+    if body.enabled:
+        if body.metaquotes_id is None:
+            raise HTTPException(422, "MetaQuotes ID required")
+        try:
+            fingerprint, suffix = alerting.mobile_id_record(body.metaquotes_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        store.set_setting(principal.user_id, "mobile:id_hash", fingerprint)
+        store.set_setting(principal.user_id, "mobile:id_suffix", suffix)
+    else:
+        store.set_setting(principal.user_id, "mobile:id_hash", "")
+        store.set_setting(principal.user_id, "mobile:id_suffix", "")
+    store.set_setting(principal.user_id, "mobile:opted_in", "ON" if body.enabled else "OFF")
+    return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF"}
+
+
+@router.post("/alerts/opt")
+def opt_alert(request: Request, body: AlertOptRequest) -> dict:
+    """Opt one kind of alert in or out. Absent is out; nothing is on by default."""
+    store, principal = _session(request)
+    if body.kind not in alerting.KINDS:
+        raise HTTPException(422, "unknown alert kind")
+    store.set_setting(
+        principal.user_id, f"alert:{body.kind}", "ON" if body.enabled else "OFF"
+    )
+    return {"kind": body.kind, "enabled": body.enabled, "channel": alerting.OUTBOX,
+            "delivery_note": (
+                "Alerts are recorded in this account's outbox. No push, email or webhook "
+                "delivery is enabled on this deployment."
+            )}
+
+
+@router.get("/alerts")
+def list_alerts(request: Request, limit: int = 50) -> dict:
+    store, principal = _session(request)
+    outbox = alerting.Outbox(store.open)
+    return {
+        "alerts": outbox.list(principal.user_id, limit),
+        "summary": outbox.summary(principal.user_id),
+        "kinds": sorted(alerting.KINDS),
+        "opted_in": sorted(
+            kind for kind in alerting.KINDS
+            if alerting.opted_in(store.settings(principal.user_id), kind)
+        ),
+    }
+
+
+@router.post("/exec/settings")
+def save_exec_settings(request: Request, body: ExecSettings) -> dict:
+    """Store this account's execution policy. Rejected outright if inconsistent.
+
+    `mode` may reach `SIMULATED` here. It may never reach a live-money mode:
+    `ExecSettings` has no such value, and the only adapters wired in are the
+    simulator and a read-only MT5 reader that refuses to send.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    if body.auto_execute and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
+        approval = pipeline.broker_first_execution_approval(workspace, store, _now())
+        if (approval is None or body.mode not in ("SIMULATED", "MT5_DEMO")
+            or body.max_concurrent > approval.max_concurrent
+            or any(not approval.current(_now(), mode=body.mode, timeframe=frame)
+                   for frame in body.auto_timeframes)):
+            raise HTTPException(403, "separate bound broker-first Demo execution approval required")
+    if body.mode == "MT5_DEMO":
+        from app.platform import demo_bridge
+
+        approval = workspace.demo_approval()
+        if (config.synthetic() or not demo_bridge.DEMO_SEND_AUTHORIZED or approval is None
+            or not approval.current(_now())
+            or not store.agent_bound(principal.user_id, approval.device_id, _now())
+            or ledger.connection().get("kind") != "MT5_LOCAL"):
+            raise HTTPException(403, "Demo execution needs current operator and device approval")
+        try:
+            demo_bridge.Mt5DemoBroker(
+                workspace.demo_state_path(),
+                demo_bridge.DemoCommands(store.open, principal.user_id),
+                approval, approval.device_id, _now(),
+            )
+        except (BrokerUnavailable, ValueError, OSError) as exc:
+            raise HTTPException(409, "fresh full Demo terminal book required") from exc
+    if ledger.killed() and body.mode != "DISABLED":
+        raise HTTPException(
+            409,
+            "the kill switch is engaged; release it before enabling execution",
+        )
+    ledger.save_settings(body)
+    return _dashboard(store, principal, workspace)
+
+
+class ExecutionControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["START", "PAUSE", "STOP"]
+
+
+@router.post("/exec/control")
+def execution_control(request: Request, body: ExecutionControl) -> dict:
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    settings = ledger.settings()
+    if body.action == "START":
+        return save_exec_settings(
+            request, settings.model_copy(update={"auto_execute": True})
+        )
+    ledger.save_settings(settings.model_copy(update={
+        "auto_execute": False,
+        "mode": "DISABLED" if body.action == "STOP" else settings.mode,
+    }))
+    return _dashboard(store, principal, workspace)
+
+
+class ConnectRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["SIMULATED", "MT5_LOCAL"]
+
+
+@router.post("/exec/connect")
+def connect(request: Request, body: ConnectRequest) -> dict:
+    """Connect this account's own trading account.
+
+    `SIMULATED` is the offline simulator. `MT5_LOCAL` is this account's own
+    read-only MT5 export, written into its own workspace by its own agent: it
+    is never shared with another account and it cannot send an order.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    workspace.store().set_connection({"kind": body.kind, "connected_utc": _now().isoformat()})
+    return _dashboard(store, principal, workspace)
+
+
+@router.post("/exec/disconnect")
+def disconnect(request: Request) -> dict:
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    ledger.set_connection(None)
+    # Disconnecting a broker must not leave automatic execution armed against
+    # an account that is no longer there.
+    ledger.save_settings(ledger.settings().model_copy(update={"auto_execute": False}))
+    return _dashboard(store, principal, workspace)
+
+
+class KillRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    engaged: bool
+
+
+@router.post("/exec/kill")
+def kill(request: Request, body: KillRequest) -> dict:
+    """Engage or release this account's kill switch.
+
+    Engaging it stops new entries and disables execution. It never closes an
+    open position: a close can slip or fail, and no hidden close is allowed.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    ledger.set_killed(body.engaged)
+    if body.engaged:
+        ledger.save_settings(
+            ledger.settings().model_copy(update={"mode": "DISABLED", "auto_execute": False})
+        )
+    return _dashboard(store, principal, workspace)
+
+
+def _demo_uat_preview(store: Store, principal: Principal, workspace: Workspace, now: datetime):
+    """No provider call and no order: all values come from this user's bound journals/book."""
+    from app.platform.demo_bridge import DemoCommands, DemoSpec, Mt5DemoBroker, uat_planned_max_loss
+
+    if config.synthetic() or os.environ.get(pipeline.MARKET_DATA_ENV) != pipeline.LIVE:
+        raise HTTPException(403, "real Demo and live canonical source required")
+    ledger = workspace.store()
+    base = workspace.demo_approval()
+    if (base is None or not base.current(now)
+        or not store.agent_bound(principal.user_id, base.device_id, now)
+        or ledger.connection().get("kind") != "MT5_LOCAL" or ledger.killed()):
+        raise HTTPException(409, "bound Demo account, host and released kill switch required")
+    try:
+        broker = Mt5DemoBroker(workspace.demo_state_path(),
+                               DemoCommands(store.open, principal.user_id),
+                               base, base.device_id, now)
+        if broker._data.get("pending_orders_total") != 0 or broker.positions():
+            raise BrokerUnavailable("one-order Demo UAT requires no position or pending order")
+        if any(row["status"] in ("RESERVED", "OPEN", "UNCERTAIN") for row in ledger.orders(500)):
+            raise BrokerUnavailable("unresolved account exposure blocks one-order UAT")
+        for timeframe in TIMEFRAMES:
+            policy = workspace.policy(timeframe)
+            if policy is None:
+                continue
+            signal, _ = demo_uat_candidate(workspace.journal(timeframe), timeframe,
+                                            policy, broker, now)
+            if signal is None:
+                continue
+            prospective = ledger.settings().model_copy(update={
+                "mode": "MT5_DEMO", "auto_execute": False,
+            })
+            plan = plan_entry(store=ledger, broker=broker, settings=prospective,
+                              signal=signal, now=now, positions=(), demo_uat=True)
+            if plan.allowed and plan.lot is not None and plan.sl is not None and plan.tp is not None:
+                quote = broker.quote()
+                entry = quote.ask if signal.direction == "BUY" else quote.bid
+                worst_loss = uat_planned_max_loss(
+                    signal.direction, plan.lot, entry, plan.sl,
+                    DemoSpec.model_validate(broker._data["symbol_spec"]),
+                )
+                remaining = plan.risk_budget - ledger.exposure(broker.spec(), now)["used"]
+                if worst_loss > remaining:
+                    continue
+                return ledger, broker, signal, plan, {
+                    "account_masked": broker.account().login_masked,
+                    "server": "Monex-Demo",
+                    "account_binding": base.account_binding,
+                    "device_id": base.device_id,
+                    "user_id": principal.user_id,
+                    "symbol": "XAUUSD.m", "timeframe": timeframe,
+                    "bar_open_utc": signal.bar_open_utc.isoformat(),
+                    "evidence_nonce": signal.nonce, "side": signal.direction,
+                    "policy_fingerprint": policy_fingerprint(policy),
+                    "canonical_entry": str(signal.entry), "entry_quote": str(entry),
+                    "lot": str(plan.lot), "sl": str(plan.sl), "tp": str(plan.tp),
+                    "max_cash_loss": str(worst_loss),
+                    "cash_loss_basis": "planned stop-out including allowed entry deviation; market gaps can exceed it",
+                    "max_exposure_lots": str(plan.lot),
+                    "max_spread": str(policy.max_spread),
+                    "issued_at_utc": now.isoformat(),
+                    "valid_until_utc": (now + timedelta(minutes=5)).isoformat(),
+                    "reference_status": "REFERENCE_MISMATCH",
+                    "trade_eligible": False,
+                }
+    except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)[:200]) from exc
+    raise HTTPException(409, "no fresh canonical BUY/SELL passes Demo UAT price and risk gates")
+
+
+@router.get("/exec/demo-uat/preview")
+def demo_uat_preview(request: Request) -> dict:
+    store, principal = _session(request)
+    _, _, _, _, payload = _demo_uat_preview(store, principal, _workspace(principal), _now())
+    return payload
+
+
+@router.post("/exec/demo-uat/submit")
+def demo_uat_submit(request: Request) -> dict:
+    """Separate owner-authorized one-order path; disabled by default in code."""
+    from app.platform import demo_bridge
+
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    now = _now()
+    if not demo_bridge.DEMO_SEND_AUTHORIZED:
+        raise HTTPException(403, "Demo sending disabled in code")
+    ledger, _, signal, plan, payload = _demo_uat_preview(store, principal, workspace, now)
+    approved = workspace.demo_uat_approval()
+    if approved is None or not approved.current(now) or not approved.review_id:
+        raise HTTPException(403, "current one-order owner approval required")
+    fields = ("user_id", "device_id", "account_binding", "account_masked", "server",
+              "symbol", "timeframe", "bar_open_utc",
+              "evidence_nonce", "policy_fingerprint", "side", "canonical_entry", "entry_quote", "lot",
+              "sl", "tp", "max_cash_loss", "max_exposure_lots", "max_spread")
+    approved_values = approved.model_dump(mode="python")
+    if any((approved_values[key].isoformat() if isinstance(approved_values[key], datetime)
+            else str(approved_values[key])) != str(payload[key]) for key in fields):
+        raise HTTPException(403, "one-order approval differs from current broker plan")
+    settings = ledger.settings()
+    if settings.mode != "MT5_DEMO" or settings.auto_execute:
+        raise HTTPException(409, "Demo UAT requires MT5_DEMO with ordinary auto-entry off")
+    broker = demo_bridge.Mt5DemoBroker(
+        workspace.demo_state_path(), demo_bridge.DemoCommands(store.open, principal.user_id),
+        workspace.demo_approval(), approved.device_id, now, approved,
+    )
+    outcome = submit(store=ledger, broker=broker, settings=settings,
+                     signal=signal, now=now, origin="DEMO_ONLY_UAT", demo_uat=True)
+    return {"uat": "ONE_ORDER", "reference_status": "REFERENCE_MISMATCH",
+            "outcome": outcome, "trade_eligible": False}
+
+
+class SmokeSide(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    side: Literal["BUY", "SELL"]
+
+
+def _demo_smoke_preview(store: Store, principal: Principal, workspace: Workspace,
+                        side: str, now: datetime, issued: datetime, nonce: str):
+    """Owner-selected Demo transport check; never a canonical market decision."""
+    from app.platform.demo_bridge import (
+        DemoCommands, DemoSpec, Mt5DemoBroker, demo_order_rules, uat_planned_max_loss,
+    )
+    from app.local_gold_mt5_exec import build_order_request
+
+    if config.synthetic():
+        raise HTTPException(403, "real Demo terminal required")
+    ledger = workspace.store()
+    base = workspace.demo_approval()
+    settings = ledger.settings()
+    if (base is None or not base.current(now)
+        or not store.agent_bound(principal.user_id, base.device_id, now)
+        or ledger.connection().get("kind") != "MT5_LOCAL"
+        or settings.mode != "DISABLED" or settings.auto_execute):
+        raise HTTPException(409, "bound Demo host and disabled ordinary execution required")
+    try:
+        broker = Mt5DemoBroker(workspace.demo_state_path(),
+                               DemoCommands(store.open, principal.user_id),
+                               base, base.device_id, now)
+        spec = DemoSpec.model_validate(broker._data["symbol_spec"])
+        if (spec.commission_per_lot != Decimal("1.00")
+            or broker._data.get("positions_total") != 0
+            or broker._data.get("pending_orders_total") != 0
+            or any(row["status"] in ("RESERVED", "OPEN", "UNCERTAIN")
+                   for row in ledger.orders(500))):
+            raise BrokerUnavailable("reviewed fee and flat, resolved Demo book required")
+        signal = ExecSignal(side, issued, None, "TRANSPORT_SMOKE", nonce, "SMOKE")
+        plan = plan_entry(store=ledger, broker=broker, settings=settings,
+                          signal=signal, now=now, positions=(), transport_smoke=True)
+        quote = broker.quote()
+        entry = quote.ask if side == "BUY" else quote.bid
+        if plan.lot is None or plan.lot != Decimal("0.01") or plan.sl is None or plan.tp is None:
+            raise BrokerUnavailable("smoke lot or protective exits cannot be planned")
+        filling, minimum_stop = demo_order_rules(broker._data["symbol_spec"])
+        build_order_request(
+            intent_id=f"MT5_DEMO:SMOKE:{side}:{issued.isoformat()}",
+            direction=side, lot=plan.lot, sl=plan.sl, tp=plan.tp,
+            quote=quote, spec=broker.spec(), min_stop_distance=minimum_stop,
+            filling=filling, deviation=base.max_deviation_points,
+            tick_size=spec.tick_size,
+        )
+        loss = uat_planned_max_loss(side, plan.lot, entry, plan.sl, spec,
+                                    2 * base.max_deviation_points)
+        if loss > Decimal("10") or loss > plan.risk_budget - ledger.exposure(broker.spec(), now)["used"]:
+            raise BrokerUnavailable("smoke planned loss exceeds the cash or daily risk cap")
+        payload = {
+            "origin": "DEMO_TRANSPORT_SMOKE", "ai_generated": False,
+            "account_masked": broker.account().login_masked, "server": "Monex-Demo",
+            "user_id": principal.user_id, "device_id": base.device_id,
+            "account_binding": base.account_binding,
+            "symbol": "XAUUSD.m", "side": side, "lot": str(plan.lot),
+            "entry_quote": str(entry), "sl": str(plan.sl), "tp": str(plan.tp),
+            "commission": str(broker.spec().settled_commission(plan.lot)),
+            "max_cash_loss": str(loss), "max_exposure_lots": "0.01",
+            "notional_exposure_usd": str((entry * plan.lot * spec.contract_size).quantize(
+                Decimal("0.01"))),
+            "risk_budget_usd": str(plan.risk_budget),
+            "max_spread": str(min(settings.max_spread, base.max_spread)),
+            "max_deviation_points": base.max_deviation_points,
+            "point": str(spec.point), "tick_size": str(spec.tick_size),
+            "execution_mode": spec.execution_mode,
+            "cash_loss_basis": "stop-out including allowed entry deviation; gaps may exceed it",
+            "preview_nonce": nonce, "preview_issued_at_utc": issued.isoformat(),
+            "approval_expires_no_later_than_utc": (issued + timedelta(minutes=2)).isoformat(),
+            "positions_total": 0, "pending_orders_total": 0,
+            "reference_status": "NOT_APPLICABLE_TRANSPORT_SMOKE",
+            "trade_eligible": False, "ready": plan.allowed,
+            "risk_gates": [gate.as_dict() for gate in plan.gates],
+        }
+        return ledger, broker, signal, plan, payload
+    except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)[:200]) from exc
+
+
+@router.post("/exec/demo-smoke/preview")
+def demo_smoke_preview(request: Request, body: SmokeSide) -> dict:
+    store, principal = _session(request)
+    now = _now()
+    return _demo_smoke_preview(store, principal, _workspace(principal), body.side, now,
+                               now, secrets.token_hex(16))[4]
+
+
+@router.post("/exec/demo-smoke/submit")
+def demo_smoke_submit(request: Request) -> dict:
+    """One owner-approved Demo transport intent; no canonical signal or automatic entry."""
+    from app.platform import demo_bridge
+
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    now = _now()
+    approved = workspace.demo_smoke_approval()
+    if (approved is None or not approved.current(now)
+        or demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID != approved.review_id):
+        raise HTTPException(403, "one-order Demo transport authorization is off")
+    ledger, _, signal, plan, payload = _demo_smoke_preview(
+        store, principal, workspace, approved.side, now,
+        approved.preview_issued_at_utc, approved.preview_nonce,
+    )
+    base = workspace.demo_approval()
+    if (not plan.allowed or approved.user_id != principal.user_id
+        or approved.device_id != base.device_id
+        or approved.account_binding != base.account_binding
+        or approved.account_masked != payload["account_masked"]
+        or any(str(getattr(approved, key)) != payload[key] for key in (
+            "side", "lot", "commission", "max_cash_loss",
+        )) or approved.max_deviation_points != base.max_deviation_points
+        or abs(Decimal(payload["entry_quote"]) - approved.entry_quote)
+           > base.max_deviation_points * Decimal(payload["point"])
+        or Decimal(payload["sl"]) - approved.sl
+           != Decimal(payload["entry_quote"]) - approved.entry_quote
+        or Decimal(payload["tp"]) - approved.tp
+           != Decimal(payload["entry_quote"]) - approved.entry_quote
+        or approved.max_spread > min(ledger.settings().max_spread, base.max_spread)):
+        raise HTTPException(409, "smoke approval differs from fresh broker plan or risk gates")
+    broker = demo_bridge.Mt5DemoBroker(
+        workspace.demo_state_path(), demo_bridge.DemoCommands(store.open, principal.user_id),
+        base, base.device_id, now, smoke_approval=approved,
+    )
+    outcome = submit(store=ledger, broker=broker, settings=ledger.settings(),
+                     signal=signal, now=now, origin="DEMO_TRANSPORT_SMOKE",
+                     transport_smoke=True)
+    return {"origin": "DEMO_TRANSPORT_SMOKE", "ai_generated": False,
+            "outcome": outcome, "trade_eligible": False}
+
+
+class SyntheticApprovalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timeframe: Timeframe
+
+
+@router.post("/approval/synthetic")
+def install_synthetic_approval(request: Request, body: SyntheticApprovalRequest) -> dict:
+    """Install a labelled synthetic approval for one timeframe.
+
+    Refused unless the deployment declares itself synthetic. A real approval is
+    an owner and broker gate: it is placed in the workspace by the operator and
+    never requested by a user.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    now = _now()
+    try:
+        workspace.install_policy(synthetic_env.approval(now, body.timeframe))
+    except (synthetic_env.NotSynthetic, WorkspaceError) as exc:
+        raise HTTPException(403, str(exc)[:200]) from exc
+    return _dashboard(store, principal, workspace)
+
+
+# --- agents ------------------------------------------------------------------
+
+
+class EnrollRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(default="agent", max_length=48)
+
+
+@router.post("/agents/enroll")
+def enroll(request: Request, body: EnrollRequest) -> dict:
+    """Issue a short-lived, single-use enrollment code for one host.
+
+    The agent's long-lived token is never shown here: the agent redeems the
+    code on the host itself, binding the token to that host's fingerprint.
+    """
+    store, principal = _session(request)
+    try:
+        code = store.create_enrollment(principal.user_id, body.label, _now())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {
+        "enrollment_code": code,
+        "expires_in_seconds": 900,
+        "note": (
+            "Run the agent on your own host with this code. It is single use and the token "
+            "it returns is bound to that host."
+        ),
+    }
+
+
+@router.get("/agents")
+def list_agents(request: Request) -> dict:
+    store, principal = _session(request)
+    return {"agents": store.agents(principal.user_id, _now())}
+
+
+class RevokeAgentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/agents/revoke")
+def revoke_agent(request: Request, body: RevokeAgentRequest) -> dict:
+    """Revoke one of the caller's own agents. Immediate, and not reversible."""
+    store, principal = _session(request)
+    if not store.revoke_agent(principal.user_id, body.agent_id):
+        raise HTTPException(404, "no such live agent on this account")
+    return {"agents": store.agents(principal.user_id, _now())}
+
+
+class RedeemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enrollment_code: str = Field(min_length=8, max_length=200)
+    device_id: str = Field(min_length=16, max_length=128)
+    label: str | None = Field(default=None, max_length=48)
+
+
+@router.post("/agent/enroll")
+def redeem(request: Request, body: RedeemRequest) -> dict:
+    """Exchange an enrollment code for one device-bound agent token."""
+    _available(request)
+    store = _store()
+    try:
+        issued = store.redeem_enrollment(body.enrollment_code, body.device_id, _now())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except IdentityError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    return issued
+
+
+class HeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: str = Field(min_length=1, max_length=64)
+    scheduler: dict | None = None
+
+
+@router.post("/agent/account-readonly")
+async def agent_account_readonly(request: Request) -> dict:
+    """Accept only this device-bound agent's non-trading MT5 account export."""
+    _, principal = _agent(request)
+    if config.synthetic():
+        raise HTTPException(403, "real account export refused on synthetic deployment")
+    raw = await request.body()
+    if len(raw) > 8192:
+        raise HTTPException(413, "oversized account export")
+    try:
+        import json
+
+        from app.local_gold_evidence import _unique
+
+        document = json.loads(raw, object_pairs_hook=_unique)
+        expected = {
+            "is_demo", "login_masked", "server", "currency", "balance", "equity",
+            "free_margin", "leverage", "read_at_utc", "bid", "ask", "symbol_spec",
+            "mt5_export_unverified",
+        }
+        if not isinstance(document, dict) or document.get("is_demo") is not True or (
+            not isinstance(document.get("server"), str)
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,63}", document["server"]) is None
+        ) or not isinstance(document.get("symbol_spec"), dict) or (
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{1,31}",
+                         str(document["symbol_spec"].get("symbol", ""))) is None
+        ) or (
+            document["symbol_spec"].get("trade_allowed") is not False
+        ) or set(document) not in (
+            expected | {"positions"}, expected | {"positions_unavailable"}
+        ) or (
+            "positions" in document and document["positions"] != []
+        ) or ("positions_unavailable" in document and not isinstance(
+            document["positions_unavailable"], str
+        )) or set(document["symbol_spec"]) != {
+            "symbol", "volume_min", "volume_step", "volume_max", "contract_size",
+            "digits", "trade_allowed",
+        } or set(document["mt5_export_unverified"]) != {
+            "broker_time_utc_rule", "quote_freshness", "tick_time_server",
+            "host_observed_age_seconds", "used_margin", "margin_level_percent",
+            "floating_profit", "positions_symbol_long_volume",
+            "positions_symbol_short_volume", "commission_per_lot", "candles",
+            "order_history", "trade_readiness", "execution_authorization",
+        } or any(document["mt5_export_unverified"].get(key) != value for key, value in {
+            "broker_time_utc_rule": "UNVERIFIED",
+            "quote_freshness": "UNVERIFIED",
+            "commission_per_lot": "NOT_EXPORTED",
+            "candles": "NOT_EXPORTED",
+            "order_history": "NOT_EXPORTED",
+            "trade_readiness": "NOT_ASSESSED",
+            "execution_authorization": "NONE",
+        }.items()):
+            raise ValueError("invalid read-only account export")
+        spec = document["symbol_spec"]
+        if (
+            not re.fullmatch(r"\*+[0-9]{3}", document["login_masked"])
+            or document["currency"] != "USD"
+            or type(document["leverage"]) is not int
+            or document["leverage"] <= 0
+            or any(not Decimal(str(document[key])).is_finite()
+                   for key in ("balance", "equity", "free_margin", "bid", "ask"))
+            or any(Decimal(str(document[key])) <= 0 for key in ("bid", "ask"))
+            or any(not Decimal(str(spec[key])).is_finite() or Decimal(str(spec[key])) <= 0
+                   for key in ("volume_min", "volume_step", "volume_max", "contract_size"))
+            or Decimal(str(document["bid"])) > Decimal(str(document["ask"]))
+            or type(spec["digits"]) is not int
+            or not 1 <= spec["digits"] <= 8
+        ):
+            raise ValueError("invalid account values")
+        from datetime import datetime
+
+        read_at = datetime.fromisoformat(document["read_at_utc"])
+        age = (_now() - read_at).total_seconds()
+        if read_at.tzinfo is None or not -1 <= age <= 120:
+            raise ValueError("account export is not fresh")
+    except (KeyError, TypeError, ValueError, AttributeError, ArithmeticError) as exc:
+        raise HTTPException(422, "invalid or stale read-only account export") from exc
+    workspace = _workspace(principal)
+    workspace.write_mt5_account_snapshot(document)
+    return {"state": "READ_ONLY_OBSERVED", "read_at_utc": document["read_at_utc"]}
+
+
+def _demo_agent(request: Request, *, sending: bool = False):
+    """A real, bound device may relay broker facts; only the operator can arm sends."""
+    from app.platform import demo_bridge
+
+    store, principal = _agent(request)
+    if config.synthetic() or (sending and not (
+        demo_bridge.DEMO_SEND_AUTHORIZED or bool(demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID)
+    )):
+        raise HTTPException(403, "Demo terminal bridge disabled")
+    workspace = _workspace(principal)
+    approval = workspace.demo_approval()
+    if approval is None or approval.device_id != principal.device_id:
+        raise HTTPException(403, "Demo device is not approved")
+    return store, principal, workspace, approval
+
+
+@router.get("/agent/demo/commands")
+def agent_demo_commands(request: Request) -> dict:
+    from app.platform import demo_bridge
+    from app.platform.demo_bridge import (
+        DemoCommands, DemoSpec, Mt5DemoBroker, demo_order_rules, uat_planned_max_loss,
+    )
+    from app.local_gold_mt5_exec import intent_comment
+
+    store, principal, workspace, approval = _demo_agent(request, sending=True)
+    ledger = workspace.store()
+    now = _now()
+    settings = ledger.settings()
+    if not approval.current(now) or ledger.killed():
+        return {"commands": [], "state": "NOT_AUTHORIZED"}
+    smoke = workspace.demo_smoke_approval()
+    smoke_current = bool(
+        smoke and smoke.current(now)
+        and demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID == smoke.review_id
+        and smoke.user_id == principal.user_id and smoke.device_id == approval.device_id
+        and smoke.account_binding == approval.account_binding
+        and settings.mode == "DISABLED" and not settings.auto_execute
+    )
+    ordinary_current = demo_bridge.DEMO_SEND_AUTHORIZED and settings.mode == "MT5_DEMO"
+    broker_first = None
+    if ordinary_current and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
+        broker_first = pipeline.broker_first_execution_approval(workspace, store, now)
+        ordinary_current = bool(
+            broker_first
+            and all(broker_first.current(now, mode="MT5_DEMO", timeframe=frame)
+                    for frame in settings.auto_timeframes)
+        )
+    if not smoke_current and not ordinary_current:
+        return {"commands": [], "state": "NOT_AUTHORIZED"}
+    uat = workspace.demo_uat_approval()
+    uat_policy = workspace.policy(uat.timeframe) if uat else None
+    uat_current = bool(uat and uat.current(now) and uat.device_id == approval.device_id
+                       and uat.account_binding == approval.account_binding
+                       and uat_policy and uat_policy.valid_from_utc <= now <= uat_policy.valid_until_utc
+                       and uat.policy_fingerprint == policy_fingerprint(uat_policy))
+    if (not settings.auto_execute and not settings.close_after_24h
+        and not uat_current and not smoke_current):
+        return {"commands": [], "state": "NOT_AUTHORIZED"}
+    try:
+        terminal = Mt5DemoBroker(
+            workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
+            approval, approval.device_id, now,
+            smoke_approval=smoke if smoke_current else None,
+        )
+    except (BrokerUnavailable, ValueError, OSError):
+        return {"commands": [], "state": "BROKER_UNAVAILABLE"}
+    commands = DemoCommands(store.open, principal.user_id).pending(now)
+    def permitted(row: dict) -> bool:
+        request = row["request"]
+        if request.get("close_only") != "1":
+            try:
+                spec = DemoSpec.model_validate(terminal._data["symbol_spec"])
+                filling, _ = demo_order_rules(terminal._data["symbol_spec"])
+                quote = terminal.quote()
+                side = "BUY" if request["type"] == "ORDER_TYPE_BUY" else "SELL"
+                entry = quote.ask if side == "BUY" else quote.bid
+                if (request["type_filling"] != filling
+                    or int(request["deviation"]) != approval.max_deviation_points
+                    or int(request["execution_mode"]) != spec.execution_mode
+                    or Decimal(request["tick_size"]) != spec.tick_size
+                    or Decimal(request["max_spread"]) > approval.max_spread
+                    or quote.ask - quote.bid > Decimal(request["max_spread"])
+                    or not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
+                    or abs(entry - Decimal(request["price"]))
+                       > approval.max_deviation_points * spec.point
+                    or uat_planned_max_loss(side, Decimal(request["volume"]), entry,
+                         Decimal(request["sl"]), spec, approval.max_deviation_points)
+                       > Decimal(request["max_cash_loss"])):
+                    return False
+            except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
+                return False
+        if request.get("smoke_only") == "1":
+            if (not smoke_current or terminal._data.get("positions_total") != 0
+                or terminal._data.get("pending_orders_total") != 0
+                or row["intent_id"] != (
+                    f"MT5_DEMO:SMOKE:{smoke.side}:{smoke.preview_issued_at_utc.isoformat()}"
+                ) or request.get("uat_only") != "1"
+                or request.get("uat_review_id") != smoke.review_id
+                or request.get("type") != f"ORDER_TYPE_{smoke.side}"):
+                return False
+            quote = terminal.quote()
+            entry = quote.ask if smoke.side == "BUY" else quote.bid
+            try:
+                spec = DemoSpec.model_validate(terminal._data["symbol_spec"])
+                filling, _ = demo_order_rules(terminal._data["symbol_spec"])
+                deviation = int(request["deviation"])
+                return (timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
+                        and spec.commission_per_lot == Decimal("1.00")
+                        and request["type_filling"] == filling
+                        and deviation == smoke.max_deviation_points
+                        and deviation == approval.max_deviation_points
+                        and abs(entry - Decimal(request["price"])) <= deviation * spec.point
+                        and abs(Decimal(request["price"]) - smoke.entry_quote)
+                            <= deviation * spec.point
+                        and Decimal(request["max_cash_loss"]) <= smoke.max_cash_loss
+                        and Decimal(request["max_spread"]) <= smoke.max_spread
+                        and Decimal(request["tick_size"]) == spec.tick_size
+                        and int(request["execution_mode"]) == spec.execution_mode
+                        and quote.ask - quote.bid <= smoke.max_spread
+                        and Decimal(request["volume"]) == smoke.lot
+                        and Decimal(request["sl"]) - smoke.sl
+                            == Decimal(request["price"]) - smoke.entry_quote
+                        and Decimal(request["tp"]) - smoke.tp
+                            == Decimal(request["price"]) - smoke.entry_quote)
+            except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
+                return False
+        if not ordinary_current:
+            return False
+        if request.get("close_only") == "1":
+            if not settings.close_after_24h or request.get("uat_only") == "1":
+                return False
+            intent = row["intent_id"].removeprefix("close:")
+            if row["intent_id"] != f"close:{intent}":
+                return False
+            owned = next((item for item in ledger.orders(500)
+                          if item["intent_id"] == intent and item["status"] == "OPEN"), None)
+            position = next((item for item in terminal.positions()
+                             if item.intent_id == intent), None)
+            quote = terminal.quote()
+            try:
+                return bool(
+                    owned and position and position.ticket == request["position"]
+                    and now - position.opened_utc >= timedelta(hours=24)
+                    and timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
+                    and request["comment"] == intent_comment(intent)
+                    and request["type"] == (
+                        "ORDER_TYPE_SELL" if position.direction == "BUY" else "ORDER_TYPE_BUY"
+                    )
+                    and Decimal(request["volume"]) == position.lot
+                    and int(request["deviation"]) == approval.max_deviation_points
+                    and Decimal(request["max_spread"]) <= approval.max_spread
+                    and quote.ask - quote.bid <= Decimal(request["max_spread"])
+                    and Decimal(request["tick_size"]) == DemoSpec.model_validate(
+                        terminal._data["symbol_spec"]).tick_size
+                    and int(request["execution_mode"]) == DemoSpec.model_validate(
+                        terminal._data["symbol_spec"]).execution_mode
+                    and abs(Decimal(request["price"]) - (
+                        quote.bid if position.direction == "BUY" else quote.ask
+                    )) <= approval.max_deviation_points * Decimal(
+                        terminal._data["symbol_spec"]["point"])
+                )
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                return False
+        if request.get("uat_only") != "1":
+            owned = next((item for item in ledger.orders(500)
+                          if item["intent_id"] == row["intent_id"]), None)
+            if not settings.auto_execute or owned is None or owned["status"] not in (
+                "RESERVED", "UNCERTAIN",
+            ) or owned["origin"] != "AUTO":
+                return False
+            try:
+                lot = Decimal(request["volume"])
+                return bool(
+                    lot > 0 and lot <= approval.max_lot
+                    and (broker_first is None or (
+                        owned["timeframe"] in broker_first.timeframes
+                        and lot <= broker_first.max_lot
+                    ))
+                    and request["sl"] and request["tp"]
+                )
+            except (KeyError, InvalidOperation, TypeError, ValueError):
+                return False
+        if (not uat_current or terminal._data.get("positions_total") != 0
+            or terminal._data.get("pending_orders_total") != 0 or row["intent_id"] != (
+            f"MT5_DEMO:{uat.timeframe}:{uat.side}:{uat.bar_open_utc.isoformat()}"
+        ) or request.get("uat_review_id") != uat.review_id):
+            return False
+        try:
+            return all(Decimal(str(request.get(key))) == value for key, value in (
+                ("volume", uat.lot), ("price", uat.entry_quote),
+                ("sl", uat.sl), ("tp", uat.tp),
+            ))
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+
+    commands = [row for row in commands if permitted(row)]
+    return {"commands": commands,
+            "state": "READY"}
+
+
+@router.post("/agent/demo/receipt")
+async def agent_demo_receipt(request: Request) -> dict:
+    from app.platform.demo_bridge import DemoCommands
+
+    store, principal, _, _ = _demo_agent(request)
+    raw = await request.body()
+    if len(raw) > 2048:
+        raise HTTPException(413, "oversized terminal receipt")
+    try:
+        import json
+
+        from app.local_gold_evidence import _unique
+
+        receipt = json.loads(raw, object_pairs_hook=_unique)
+        if not isinstance(receipt, dict):
+            raise ValueError("invalid receipt")
+        DemoCommands(store.open, principal.user_id).receipt(receipt["command_id"], receipt)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(422, "invalid terminal receipt") from exc
+    return {"state": "RECORDED_UNRECONCILED", "command_id": receipt["command_id"]}
+
+
+@router.post("/agent/demo/state")
+async def agent_demo_state(request: Request) -> dict:
+    from app.platform.demo_bridge import DemoState
+
+    store, _, workspace, approval = _demo_agent(request)
+    if not approval.current(_now()):
+        raise HTTPException(403, "Demo terminal observation approval expired")
+    raw = await request.body()
+    if len(raw) > 65536:
+        raise HTTPException(413, "oversized terminal book")
+    try:
+        state = DemoState.model_validate_json(raw)
+        if (state.account_binding != approval.account_binding
+            or state.broker_utc_offset_seconds != approval.broker_utc_offset_seconds
+            or not timedelta(0) <= _now() - state.read_at_utc <= timedelta(seconds=30)
+            or not timedelta(0) <= _now() - state.tick_at_utc <= timedelta(seconds=30)):
+            raise ValueError("stale or wrong Demo terminal book")
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise HTTPException(422, "invalid terminal book") from exc
+    workspace.write_demo_state(state.model_dump(mode="json"))
+    if not state.symbol_spec.trade_allowed:
+        return {"state": "READ_ONLY_OBSERVED", "notes": []}
+    from app.local_gold_exec import close_expired_positions, reconcile, settle_closures
+    from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+    # A broker book is evidence, not an instruction; reconciliation never sends.
+    try:
+        broker = Mt5DemoBroker(
+            workspace.demo_state_path(), DemoCommands(store.open, workspace.user_id),
+            approval, approval.device_id, _now(),
+        )
+    except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
+        raise HTTPException(422, "unusable terminal book; execution remains blocked") from exc
+    ledger = workspace.store()
+    notes = settle_closures(store=ledger, broker=broker)
+    notes += reconcile(store=ledger, broker=broker)
+    if not ledger.killed() and ledger.settings().mode == "MT5_DEMO":
+        notes += close_expired_positions(
+            store=ledger, broker=broker, now=_now(), settings=ledger.settings(),
+        )
+    return {"state": "RECONCILED", "notes": notes[:20]}
+
+
+@router.get("/agent/mobile/pending")
+def agent_mobile_pending(request: Request) -> dict:
+    store, principal = _agent(request)
+    settings = store.settings(principal.user_id)
+    if (not alerting.MOBILE_SEND_AUTHORIZED or settings.get("mobile:opted_in") != "ON"
+        or not settings.get("mobile:id_hash")):
+        return {"state": "DISABLED", "alerts": []}
+    return {"state": "READY", "id_hash": settings["mobile:id_hash"],
+            "alerts": alerting.MobileOutbox(store.open).pending(principal.user_id)}
+
+
+class MobileReceiptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alert_id: int = Field(gt=0)
+    accepted: bool
+
+
+@router.post("/agent/mobile/receipt")
+def agent_mobile_receipt(request: Request, body: MobileReceiptRequest) -> dict:
+    store, principal = _agent(request)
+    try:
+        state = alerting.MobileOutbox(store.open).receipt(
+            principal.user_id, body.alert_id, body.accepted,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, "invalid mobile receipt") from exc
+    return {"state": state, "handset_confirmed": False}
+
+
+@router.post("/agent/heartbeat")
+def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
+    """The agent says it is alive, and what its scheduler state is.
+
+    A heartbeat is a report, never an authorization: it cannot start
+    monitoring, change a setting or make a decision. The dashboard reports an
+    agent as `NOT_REPORTING` once its heartbeat has expired, whatever the last
+    status said.
+    """
+    store, principal = _agent(request)
+    assert principal.agent_id is not None
+    store.heartbeat(principal.agent_id, body.status, _now())
+    workspace = _workspace(principal)
+    if body.scheduler is not None:
+        try:
+            workspace.write_scheduler_state(body.scheduler)
+        except (OSError, ValueError, TypeError) as exc:
+            raise HTTPException(422, "unreadable scheduler state") from exc
+    ledger = workspace.store()
+    if (not ledger.killed() and ledger.settings().mode == "SIMULATED"
+        and ledger.settings().close_after_24h):
+        from app.local_gold_exec import close_expired_positions, reconcile, settle_closures
+
+        try:
+            broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+            if broker is not None:
+                settle_closures(store=ledger, broker=broker)
+                reconcile(store=ledger, broker=broker)
+                close_expired_positions(
+                    store=ledger, broker=broker, now=_now(), settings=ledger.settings(),
+                )
+        except BrokerUnavailable:
+            pass  # Unknown exposure stays unresolved in the ledger.
+    settings = store.settings(principal.user_id)
+    return {
+        "state": "ACKNOWLEDGED",
+        # The deployment saying, server-side, what it is. An agent whose
+        # capture source is synthetic refuses to run against anything else,
+        # and an agent with a real capture source refuses to run against this.
+        "deployment": SYNTHETIC_DEPLOYMENT if config.synthetic() else REAL_DEPLOYMENT,
+        "market_data": os.environ.get(pipeline.MARKET_DATA_ENV, ""),
+        "monitoring": {
+            timeframe: monitoring_enabled(settings, timeframe) for timeframe in TIMEFRAMES
+        },
+        # The approval *window* only -- the identifier and the two timestamps.
+        # It is what the agent's loop needs to refuse to run outside an
+        # approval, and it carries none of the policy's bounds, proofs or
+        # rights: the comparison that uses those stays server-side. An absent
+        # approval is reported as absent, so the agent blocks rather than
+        # keeping a window it was once told about.
+        "approvals": {
+            timeframe: _approval_window(workspace, timeframe) if monitoring_enabled(settings, timeframe) else None
+            for timeframe in TIMEFRAMES
+        },
+        "heartbeat_ttl_seconds": int(AGENT_HEARTBEAT_TTL.total_seconds()),
+    }
+
+
+def _approval_window(workspace: Workspace, timeframe: str) -> dict | None:
+    policy = workspace.policy(timeframe)
+    if policy is None:
+        if _candle_uat() and _now() < _uat_until():
+            return {
+                # This permits a local capture only; it is not an evidence policy.
+                "approval_id": "LOCAL_READ_ONLY_UAT",
+                "timeframe": timeframe,
+                "valid_from_utc": (_uat_until() - timedelta(hours=2)).isoformat(),
+                "valid_until_utc": _uat_until().isoformat(),
+            }
+        return None
+    return {
+        "approval_id": policy.approval_id,
+        "timeframe": policy.timeframe,
+        "valid_from_utc": policy.valid_from_utc.isoformat(),
+        "valid_until_utc": policy.valid_until_utc.isoformat(),
+        "utc_dst_proof_id": policy.utc_dst_proof_id,
+        "source_rights_id": policy.source_rights_id,
+        "host_clock_proof_id": policy.host_clock_proof_id,
+        "max_host_clock_drift_seconds": str(policy.max_host_clock_drift_seconds),
+    }
+
+
+@router.post("/agent/challenge")
+def agent_challenge(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """A single-use nonce for this account's next capture of one timeframe."""
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    settings = store.settings(principal.user_id)
+    if not monitoring_enabled(settings, timeframe):
+        raise HTTPException(409, f"automatic {timeframe} monitoring is switched off")
+    if _candle_uat() and _now() >= _uat_until():
+        raise HTTPException(409, "local read-only UAT window expired")
+    now = _now()
+    try:
+        journal = workspace.journal(timeframe)
+    except WorkspaceError as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+    return {"challenge": journal.issue_challenge(now), "issued_at_utc": now.isoformat()}
+
+
+@router.post("/agent/observation")
+async def agent_observation(request: Request, timeframe: Timeframe = "M15") -> dict:
+    """Submit one capture and get back what the backend decided about it.
+
+    This is the whole automatic pass: the capture is accepted through the
+    accepted evidence contract, the canonical comparison runs, the cycle is
+    recorded once for that completed candle, and the automatic execution pass
+    re-decides every risk gate. The agent carries no verdict and is told one.
+    """
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    raw = await request.body()
+    if len(raw) > MAX_OBSERVATION_BYTES:
+        raise HTTPException(413, "oversized broker evidence")
+    if _candle_uat():
+        if _now() >= _uat_until():
+            raise HTTPException(409, "local read-only UAT window expired")
+        if not monitoring_enabled(store.settings(principal.user_id), timeframe):
+            raise HTTPException(409, "monitoring is switched off")
+        try:
+            return pipeline.capture_only(
+                workspace=workspace, timeframe=timeframe, raw_evidence=raw,
+            )
+        except WorkspaceError as exc:
+            raise HTTPException(503, "workspace unavailable") from exc
+    try:
+        source = pipeline.market_data()
+    except pipeline.MarketDataUnavailable as exc:
+        raise HTTPException(503, str(exc)[:200]) from exc
+    history = None
+    if source.provenance == "MT5_BROKER":
+        try:
+            import json
+            from app.local_gold_evidence import _unique
+
+            document = json.loads(raw, object_pairs_hook=_unique)
+            if isinstance(document, dict) and "history" in document:
+                history = document["history"]
+                evidence = document["evidence"]
+                if (not isinstance(history, str) or len(history.encode()) > 32768
+                    or not isinstance(evidence, dict)):
+                    raise ValueError("invalid history envelope")
+                raw = json.dumps(evidence).encode()
+        except (ValueError, KeyError, TypeError, UnicodeError) as exc:
+            raise HTTPException(422, "invalid broker observation") from exc
+    if len(raw) > MAX_EVIDENCE_BYTES:
+        raise HTTPException(413, "oversized broker evidence")
+    try:
+        return pipeline.observe(
+            platform=store,
+            workspace=workspace,
+            timeframe=timeframe,
+            raw_evidence=raw,
+            source=source,
+            history=history,
+            attestation_id=principal.agent_id,
+            now=_now(),
+        )
+    except WorkspaceError as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+
+
+class AgentFailureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Literal["INVALID_SNAPSHOT", "SOURCE_UNAVAILABLE"]
+    timeframe: Timeframe = "M15"
+
+
+@router.post("/agent/failure")
+def agent_failure(request: Request, body: AgentFailureRequest) -> dict:
+    """The agent reports that its source could not be read. Fails closed."""
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    try:
+        workspace.journal(body.timeframe).invalidate_source()
+    except WorkspaceError as exc:
+        raise HTTPException(503, "workspace unavailable") from exc
+    now = _now()
+    pipeline.record(
+        alerting.Outbox(store.open),
+        user_id=principal.user_id,
+        settings=store.settings(principal.user_id),
+        kind="MONITORING_DEGRADED",
+        dedupe_key=f"source:{body.timeframe}:{body.reason}:{now.date().isoformat()}",
+        subject=f"{body.timeframe} source unavailable",
+        detail=(
+            f"The agent reported {body.reason}. No candle can be verified until it reads "
+            "its source again."
+        ),
+        now=now,
+    )
+    return {"state": "RECORDED", "reason": body.reason, "timeframe": body.timeframe}
+
+
+# --- reading the account -----------------------------------------------------
+
+
+@router.get("/me")
+def me(request: Request) -> dict:
+    store, principal = _session(request)
+    return {
+        "email": principal.email,
+        "agents": store.agents(principal.user_id, _now()),
+        "synthetic_deployment": config.synthetic(),
+    }
+
+
+@router.get("")
+def dashboard(request: Request) -> dict:
+    store, principal = _session(request)
+    return _dashboard(store, principal, _workspace(principal))
+
+
+def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict:
+    """Everything the website needs, for this account only.
+
+    Read-only: it decides nothing, acquires nothing and reserves nothing. Every
+    unavailable feature carries the reason it is unavailable, so the page never
+    has to guess or stay silent.
+    """
+    now = _now()
+    settings = store.settings(principal.user_id)
+    ledger = workspace.store()
+    exec_settings = ledger.settings()
+    connection = ledger.connection()
+    agents = store.agents(principal.user_id, now)
+    monitoring: dict[str, dict] = {}
+    for timeframe in TIMEFRAMES:
+        policy = workspace.policy(timeframe)
+        enabled = monitoring_enabled(settings, timeframe)
+        try:
+            journal = workspace.journal(timeframe)
+        except WorkspaceError:
+            monitoring[timeframe] = {
+                "enabled": enabled, "state": "UNAVAILABLE",
+                "detail": "This account's journal could not be opened.",
+            }
+            continue
+        view = journal.last_view() or {}
+        history = journal.cycle_history()
+        capture = (journal.latest() if _candle_uat()
+                   else None)
+        approved = policy is not None and policy.valid_from_utc <= now <= policy.valid_until_utc
+        if not enabled:
+            state, detail = "STOPPED", "Automatic monitoring is switched off."
+        elif not approved and capture is not None and now >= _uat_until():
+            state, detail = "BLOCKED", (
+                "Jendela uji baca lokal berakhir. Candle terakhir tetap belum terverifikasi; "
+                "tidak ada keputusan atau order."
+            )
+        elif not approved and capture is not None:
+            state, detail = "DEGRADED", (
+                "Candle broker diterima secara lokal; UTC/DST dan data pembanding belum "
+                "terverifikasi. Tidak ada keputusan atau order yang diizinkan."
+            )
+        elif not approved:
+            state, detail = "BLOCKED", (
+                "No current approval for this timeframe. UTC/DST, source rights, freshness "
+                "and price policy are unapproved."
+            )
+        elif not any(agent["state"] == "LIVE" for agent in agents):
+            state, detail = "DEGRADED", (
+                "No agent is reporting for this account, so nothing is observing."
+            )
+        elif history and history[0]["verification"] not in ("VERIFIED", "BROKER_VERIFIED"):
+            state, detail = "DEGRADED", (
+                f"The last {timeframe} cycle was {history[0]['verification']}: "
+                f"{history[0]['reason']}"
+            )
+        elif not history:
+            state, detail = "RUNNING", "No candle has been cycled yet."
+        else:
+            state, detail = "RUNNING", "The last cycle verified."
+        monitoring[timeframe] = {
+            "enabled": enabled,
+            "state": state,
+            "detail": detail,
+            "approval": {
+                "approval_id": policy.approval_id if policy else None,
+                "valid_until_utc": policy.valid_until_utc.isoformat() if policy else None,
+                "active": approved,
+            },
+            "decision": {
+                "verification": view.get("verification"),
+                "reason": view.get("reason"),
+                "direction": (view.get("decision") or {}).get("direction"),
+                "entry": (view.get("decision") or {}).get("entry"),
+                "bar_open_utc": (view.get("decision") or {}).get("latest_observation"),
+                "quote_eligibility": view.get("quote_eligibility"),
+                "checked_at_utc": view.get("checked_at_utc"),
+            },
+            "capture": ({
+                "closed_open_server": capture.closed_open_server.isoformat(),
+                "tick_time_server": capture.tick_time_server.isoformat(),
+                "chart_price_basis": capture.chart_price_basis,
+                "spread": str(capture.ask - capture.bid),
+                "host_observed_after_utc": capture.host_observed_after_utc.isoformat()
+                if capture.host_observed_after_utc else None,
+                "verification": "UNVERIFIED",
+            } if capture is not None else None),
+            "cycles": history,
+            "counts": {
+                "recorded": sum(
+                    1 for row in history
+                    if row["verification"] not in ("CLAIMED", "MISSED")
+                ),
+                "missed": sum(1 for row in history if row["verification"] == "MISSED"),
+                "verified": sum(1 for row in history if row["verification"] in ("VERIFIED", "BROKER_VERIFIED")),
+            },
+        }
+    try:
+        broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+        broker_detail = None
+    except Exception as exc:  # noqa: BLE001 - reported, never fatal to a read
+        broker, broker_detail = None, str(exc)[:300]
+    account = None
+    positions: list[dict] = []
+    if broker is not None:
+        try:
+            account = broker.account().as_dict()
+            # A broker position is a frozen dataclass of Decimals and a
+            # datetime; it is rendered the same way the owner route renders it,
+            # as strings, so the page never has to parse a Python repr.
+            positions = [
+                {
+                    "ticket": item.ticket,
+                    "intent_id": item.intent_id,
+                    "direction": item.direction,
+                    "lot": str(item.lot),
+                    "entry": str(item.entry),
+                    "sl": str(item.sl),
+                    "tp": str(item.tp),
+                    "opened_utc": item.opened_utc.isoformat(),
+                }
+                for item in broker.positions()
+            ]
+        except Exception as exc:  # noqa: BLE001 - reported as unavailable
+            broker_detail = str(exc)[:300]
+    connected_account = None
+    connected_positions: list[dict] = []
+    if connection.get("kind") == "MT5_LOCAL":
+        try:
+            from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+
+            approval = workspace.demo_approval()
+            observed = (
+                Mt5DemoBroker(
+                    workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
+                    approval, approval.device_id, now,
+                ) if approval and store.agent_bound(principal.user_id, approval.device_id, now)
+                and workspace.demo_state_path().exists()
+                else Mt5LocalReadOnlyBroker(workspace.mt5_account_path())
+            )
+            connected_account = observed.account().as_dict()
+            connected_positions = [
+                {"ticket": item.ticket, "direction": item.direction,
+                 "lot": str(item.lot), "entry": str(item.entry)}
+                for item in observed.positions()
+            ]
+        except (BrokerUnavailable, ExecutionNotAuthorized, OSError, ValueError):
+            pass
+    outbox = alerting.Outbox(store.open)
+    from app.platform import demo_bridge
+
+    approval = workspace.demo_approval()
+    demo_ready = (
+        not config.synthetic() and demo_bridge.DEMO_SEND_AUTHORIZED
+        and approval is not None and approval.current(now)
+        and store.agent_bound(principal.user_id, approval.device_id, now)
+        and connection.get("kind") == "MT5_LOCAL"
+    )
+    if demo_ready and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
+        demo_ready = pipeline.broker_first_execution_approval(workspace, store, now) is not None
+    if demo_ready:
+        try:
+            demo_bridge.Mt5DemoBroker(
+                workspace.demo_state_path(),
+                demo_bridge.DemoCommands(store.open, principal.user_id),
+                approval, approval.device_id, now,
+            )
+        except (BrokerUnavailable, ValueError, OSError):
+            demo_ready = False
+    return {
+        "email": principal.email,
+        "synthetic_deployment": config.synthetic(),
+        "market_data": _market_data_state(),
+        "monitoring": monitoring,
+        "agents": agents,
+        "execution": {
+            "settings": exec_settings.as_dict(),
+            "connection": connection,
+            "kill_switch": ledger.killed(),
+            "account": account,
+            "unrealized_pl": str(Decimal(account["equity"]) - Decimal(account["balance"]))
+            if account else None,
+            "connected_account": connected_account,
+            "connected_unrealized_pl": str(
+                Decimal(connected_account["equity"]) - Decimal(connected_account["balance"])
+            ) if connected_account else None,
+            "connected_positions": connected_positions,
+            "positions": positions,
+            "unavailable_detail": broker_detail,
+            "orders": ledger.orders(50),
+            "day": day_summary(ledger, now),
+            "session_notice": (
+                BROKER_HOURS_NOTICE if exec_settings.session_mode == "BROKER_HOURS" else None
+            ),
+            "live_send": {
+                "state": "READY" if demo_ready else "DISABLED",
+                "detail": (
+                    "Demo execution has current operator and device approval. Each entry "
+                    "still requires the risk gates and terminal validation."
+                    if demo_ready else
+                    "Demo order sending remains disabled until operator approval, a bound "
+                    "host and a verified terminal book are present."
+                ),
+            },
+        },
+        "performance": _performance(workspace),
+        "alerts": {
+            "recent": outbox.list(principal.user_id, 20),
+            "summary": outbox.summary(principal.user_id),
+            "opted_in": sorted(
+                kind for kind in alerting.KINDS if alerting.opted_in(settings, kind)
+            ),
+            "mobile": {
+                "enabled": settings.get("mobile:opted_in") == "ON",
+                "id_suffix": settings.get("mobile:id_suffix") or None,
+                "state": "PREPARED_DISABLED" if settings.get("mobile:opted_in") == "ON" else "OFF",
+            },
+            "delivery": {
+                "channel": alerting.OUTBOX,
+                "state": "RECORD_ONLY",
+                "detail": (
+                    "Alerts are recorded in this account's outbox. No push, email or webhook "
+                    "delivery is enabled on this deployment."
+                ),
+            },
+        },
+    }
+
+
+def _market_data_state() -> dict:
+    try:
+        source = pipeline.market_data()
+    except pipeline.MarketDataUnavailable as exc:
+        return {"state": "UNAVAILABLE", "detail": str(exc)[:200], "provenance": None}
+    return {"state": "AVAILABLE", "detail": None, "provenance": source.provenance}
+
+
+@router.get("/performance")
+def account_performance(request: Request) -> dict:
+    _, principal = _session(request)
+    return _performance(_workspace(principal))
+
+
+def _performance(workspace: Workspace) -> dict:
+    """Forward, per-timeframe results from this account's own recorded outcomes.
+
+    Derived from closed orders and recorded cycles, never from a backtest and
+    never from an estimate. Where there is nothing recorded, the answer is that
+    there is nothing recorded.
+    """
+    ledger = workspace.store()
+    orders = ledger.orders(500)
+    per_timeframe: dict[str, dict] = {}
+    for timeframe in TIMEFRAMES:
+        rows = [row for row in orders if row["timeframe"] == timeframe
+                and row["origin"] != "DEMO_TRANSPORT_SMOKE"]
+        closed = [row for row in rows if row["status"] == "CLOSED" and row["net"]]
+        wins = sum(1 for row in closed if Decimal(row["net"]) > 0)
+        net = sum((Decimal(row["net"]) for row in closed), Decimal("0"))
+        try:
+            journal = workspace.journal(timeframe)
+            history = journal.cycle_history()
+        except WorkspaceError:
+            history = []
+        per_timeframe[timeframe] = {
+            "intents": len(rows),
+            "blocked": sum(1 for row in rows if row["status"] == "BLOCKED"),
+            "closed_trades": len(closed),
+            "wins": wins,
+            "losses": len(closed) - wins,
+            "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
+            "stops": sum(
+                1 for row in closed
+                if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+            ),
+            "net": str(net.quantize(Decimal("0.01"))),
+            "win_rate": (
+                str((Decimal(wins) / Decimal(len(closed)) * 100).quantize(Decimal("0.1")))
+                if closed else None
+            ),
+            "coverage": {
+                "cycles_recorded": sum(
+                    1 for row in history
+                    if row["verification"] not in ("CLAIMED", "MISSED")
+                ),
+                "verified": sum(1 for row in history if row["verification"] in ("VERIFIED", "BROKER_VERIFIED")),
+                "missed": sum(1 for row in history if row["verification"] == "MISSED"),
+                "window": "the most recent recorded cycles only",
+            },
+            "limitations": (
+                f"{len(closed)} closed trade(s) on {timeframe}. Too small a sample to "
+                "describe as performance." if len(closed) < 30 else
+                f"{len(closed)} closed {timeframe} trades."
+            ),
+        }
+    return {
+        "by_timeframe": per_timeframe,
+        "by_account_mode": performance(ledger),
+        "boundary": (
+            "Forward and simulated outcomes only, recorded by this account's own execution "
+            "ledger. Historical backtest results are reported separately and are never "
+            "mixed in here."
+        ),
+    }
+
+

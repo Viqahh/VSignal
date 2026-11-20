@@ -253,6 +253,8 @@ def test_d161_13_evidence_rejects_a_non_canonical_instrument_or_provider():
         "ALPHA_VANTAGE",
         "FMP",
         "MASSIVE",
+        # The monitored MT5 terminal: a candle source like any other here.
+        "MT5_BROKER",
     }
 
 
@@ -383,12 +385,17 @@ def test_d161_22_catalog_asserts_evidence_belongs_to_its_entry():
 
     xau = by_instrument["XAUUSD"].verified_capabilities
     assert {record.verified_in for record in xau} == {
-            "D162", "D163A", "D163A1", "D163F", "D163F.1"
+            "D162", "D163A", "D163A1", "D163F", "D163F.1", "AM1E"
     }
     spot = [record for record in xau if record.data_kind is DataKind.SPOT_QUOTE]
     candles = [
-        record for record in xau if record.data_kind is DataKind.INTRADAY_CANDLES
+        record for record in xau
+        if record.data_kind is DataKind.INTRADAY_CANDLES
+        and record.provider != "MT5_BROKER"
     ]
+    broker = [record for record in xau if record.provider == "MT5_BROKER"]
+    assert {record.timeframe for record in broker} == {"M15", "H1"}
+    assert all(record.verified_in == "AM1E" for record in broker)
     assert {record.verified_in for record in spot} == {"D162", "D163A"}
     assert all(record.timeframe is None for record in spot)
     assert all(record.provider == "ALPHA_VANTAGE" for record in spot)

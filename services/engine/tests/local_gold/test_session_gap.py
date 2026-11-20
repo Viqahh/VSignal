@@ -96,6 +96,8 @@ def policy(**updates) -> ApprovedPolicy:
         max_monitor_gap_seconds=1200,
     )
     values.update(updates)
+    values.setdefault("reference_price_basis", values["chart_price_basis"])
+    values.setdefault("reference_basis_proof_id", "synthetic-reference-basis-proof")
     return ApprovedPolicy(**values)
 
 

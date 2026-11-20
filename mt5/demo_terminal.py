@@ -1,0 +1,263 @@
+"""Host side of the VSignal-owned MQL5 Demo file bridge; no broker API here."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import tempfile
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from app.local_gold_mt5_exec import classify_retcode
+from app.platform.alerts import mobile_id_matches
+
+COMMAND_FILE = "VSignalDemoCommand.txt"
+STATE_FILE = "VSignalDemoState.json"
+RECEIPT_PREFIX = "VSignalDemoReceipt_"
+MOBILE_FILE = "VSignalDemoMobileAlert.txt"
+MOBILE_RECEIPT_PREFIX = "VSignalDemoMobileReceipt_"
+HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+HOST_DEMO_COMMAND_AUTHORIZED = False
+HOST_DEMO_SMOKE_REVIEW_ID = ""
+HOST_MOBILE_SEND_AUTHORIZED = False
+
+
+def _read(path: Path, limit: int) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError("unsafe terminal bridge file")
+        raw = os.read(fd, limit + 1)
+        if len(raw) > limit:
+            raise ValueError("oversized terminal bridge file")
+        return raw
+    finally:
+        os.close(fd)
+
+
+def write_command(directory: Path, command: dict, *, binding: str, login: str) -> Path:
+    """Publish one immutable command. A restart never overwrites its terminal claim."""
+    key = command.get("command_id")
+    request = command.get("request")
+    smoke = isinstance(request, dict) and request.get("smoke_only") == "1"
+    if smoke:
+        authorized = bool(HOST_DEMO_SMOKE_REVIEW_ID) and (
+            HOST_DEMO_SMOKE_REVIEW_ID == request.get("uat_review_id")
+        )
+    else:
+        authorized = HOST_DEMO_COMMAND_AUTHORIZED
+    if not authorized:
+        raise PermissionError("Demo terminal commands disabled in host code")
+    if (not isinstance(key, str) or not HEX64.fullmatch(key)
+        or not isinstance(request, dict) or not re.fullmatch(r"[0-9a-f]{32}", binding)
+        or not re.fullmatch(r"[0-9]{4,16}", login)):
+        raise ValueError("invalid Demo command identity")
+    expected = {"action", "symbol", "volume", "type", "price", "sl", "tp",
+                "deviation", "magic", "comment", "type_filling", "type_time",
+                "max_spread", "max_cash_loss", "execution_mode", "tick_size"}
+    close_only = request.get("close_only") == "1"
+    if close_only:
+        expected = (expected - {"sl", "tp", "max_cash_loss"}) | {"close_only", "position"}
+    uat = request.get("uat_only") == "1"
+    if (set(request) != expected | ({"uat_only", "uat_review_id"} if uat else set())
+        | ({"smoke_only"} if smoke else set())
+        or (smoke and not uat) or (close_only and uat)
+        or request["action"] != "TRADE_ACTION_DEAL"
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", str(request["symbol"]))
+        or (close_only and not re.fullmatch(r"[0-9]{1,20}", str(request["position"])))
+        or request["type"] not in ("ORDER_TYPE_BUY", "ORDER_TYPE_SELL")
+        or request["type_time"] != "ORDER_TIME_GTC"):
+        raise ValueError("invalid Demo order request")
+    expiry = datetime.fromisoformat(command["expires_utc"])
+    if expiry.tzinfo is None or expiry <= datetime.now(UTC):
+        raise ValueError("expired Demo command")
+    # No arbitrary strings reach the MQL parser: each value has an explicit alphabet.
+    values = dict(command_id=key, account_binding=binding, account_login=login,
+                  expires_epoch=str(int(expiry.timestamp())), **request)
+    for value in values.values():
+        if not re.fullmatch(r"[A-Za-z0-9:._+-]{1,96}", str(value)):
+            raise ValueError("unsafe Demo command value")
+    path = directory / COMMAND_FILE
+    fd, name = tempfile.mkstemp(prefix="VSignalDemoCommand_", suffix=".part", dir=directory)
+    temporary = Path(name)
+    payload = "".join(f"{field}={value}\r\n" for field, value in values.items()).encode()
+    try:
+        os.write(fd, payload)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        os.link(temporary, path, follow_symlinks=False)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def receipt_from_file(path: Path, now: datetime) -> dict:
+    lines = _read(path, 1024).decode("ascii").splitlines()
+    fields: dict[str, str] = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if not sep or key in fields:
+            raise ValueError("invalid or repeated receipt field")
+        fields[key] = value
+    if set(fields) != {"command_id", "retcode", "order_ticket", "deal_ticket", "position_id"}:
+        raise ValueError("invalid receipt fields")
+    if not HEX64.fullmatch(fields["command_id"]):
+        raise ValueError("invalid receipt identity")
+    for key in ("retcode", "order_ticket", "deal_ticket", "position_id"):
+        if fields[key] and not fields[key].isdigit():
+            raise ValueError("invalid broker identifier")
+    code = int(fields["retcode"])
+    name, state = classify_retcode(code)
+    # The file timestamp is stable across a host restart, so a lost HTTP answer
+    # replays the same receipt byte-for-byte and the backend can accept it once.
+    observed = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    if observed > now + timedelta(seconds=1):
+        raise ValueError("receipt is dated after the host clock")
+    return {"command_id": fields["command_id"], "state": state, "retcode": code,
+            "retcode_name": name, "order_ticket": fields["order_ticket"] or None,
+            "deal_ticket": fields["deal_ticket"] or None,
+            "position_id": fields["position_id"] or None,
+            "observed_utc": observed.isoformat()}
+
+
+class TerminalBridge:
+    """A bounded polling pass from the existing host loop; terminal I/O is local only."""
+
+    def __init__(self, backend, directory: Path, binding: str, login: str,
+                 *, mobile_id: str = "") -> None:
+        if (directory.is_symlink() or not directory.is_dir()
+            or not re.fullmatch(r"[0-9a-f]{32}", binding)
+            or not re.fullmatch(r"[0-9]{4,16}", login)):
+            raise ValueError("invalid terminal Files directory")
+        self.backend, self.directory = backend, directory
+        self.binding, self.login = binding, login
+        self.mobile_id = mobile_id
+        self._last = 0.0
+        self._state_mtime = 0
+
+    def tick(self) -> None:
+        if time.monotonic() - self._last < (1 if HOST_DEMO_SMOKE_REVIEW_ID else 15):
+            return
+        self._last = time.monotonic()
+        for path in self.directory.glob(f"{RECEIPT_PREFIX}*.txt"):
+            receipt = receipt_from_file(path, datetime.now(UTC))
+            if path.name != f"{RECEIPT_PREFIX}{receipt['command_id']}.txt":
+                raise ValueError("receipt filename identity mismatch")
+            command_path = self.directory / COMMAND_FILE
+            if command_path.exists() and (
+                f"command_id={receipt['command_id']}" in _read(command_path, 2048).decode("ascii")
+            ):
+                command_path.unlink()
+            self.backend.demo_receipt(receipt)
+            path.unlink()
+        for path in self.directory.glob(f"{MOBILE_RECEIPT_PREFIX}*.txt"):
+            raw = _read(path, 128).decode("ascii").strip().splitlines()
+            fields = dict(line.split("=", 1) for line in raw)
+            if set(fields) != {"alert_id", "accepted"} or (
+                path.name != f"{MOBILE_RECEIPT_PREFIX}{fields['alert_id']}.txt"
+            ) or not fields["alert_id"].isdigit() or fields["accepted"] not in ("0", "1"):
+                raise ValueError("invalid mobile receipt")
+            self.backend.mobile_receipt(int(fields["alert_id"]), fields["accepted"] == "1")
+            path.unlink()
+            alert_path = self.directory / MOBILE_FILE
+            if alert_path.exists() and _read(alert_path, 512).startswith(
+                f"alert_id={fields['alert_id']}\r\n".encode()
+            ):
+                alert_path.unlink()
+        self.refresh_state()
+        self._mobile()
+        if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):
+            return
+        answer = self.backend.demo_commands()
+        command_path = self.directory / COMMAND_FILE
+        if answer.get("state") != "READY":
+            if command_path.exists():
+                match = re.search(rb"(?:^|\n)command_id=([0-9a-f]{64})\r?\n",
+                                  _read(command_path, 2048))
+                if match and not (self.directory /
+                                  f"VSignalDemoClaim_{match.group(1).decode()}.txt").exists():
+                    command_path.unlink()
+            return
+        if command_path.exists():
+            return
+        for command in answer.get("commands", [])[:1]:
+            write_command(self.directory, command, binding=self.binding, login=self.login)
+
+    def refresh_state(self) -> None:
+        """Publish the latest broker book before a decision can reach execution."""
+        state = self.directory / STATE_FILE
+        mtime = state.stat().st_mtime_ns if state.is_file() else 0
+        if not mtime:
+            raise ValueError("terminal book missing")
+        raw = _read(state, 65536)
+        document = json.loads(raw)
+        if document.get("account_binding") != self.binding:
+            raise ValueError("terminal account binding mismatch")
+        now = datetime.now(UTC)
+        for field in ("read_at_utc", "tick_at_utc"):
+            observed = datetime.fromisoformat(document[field])
+            if observed.tzinfo is None or not timedelta(0) <= now - observed <= timedelta(seconds=30):
+                raise ValueError(f"terminal {field} stale or future dated")
+        if mtime > self._state_mtime:
+            self.backend.demo_state(raw)
+            self._state_mtime = mtime
+
+    def wait_for_fresh_quote(self, timeout_seconds: float = 120) -> dict:
+        """Relay a fresh EA book before a session can release its kill switch."""
+        if not 0 < timeout_seconds <= 120:
+            raise ValueError("startup quote wait exceeds the approved 120 seconds")
+        deadline = time.monotonic() + timeout_seconds
+        state = self.directory / STATE_FILE
+        while True:
+            if state.is_file():
+                raw = _read(state, 65536)
+                document = json.loads(raw)
+                if document.get("account_binding") != self.binding:
+                    raise ValueError("terminal account binding mismatch")
+                now = datetime.now(UTC)
+                tick = datetime.fromisoformat(document["tick_at_utc"])
+                exported = datetime.fromisoformat(document["read_at_utc"])
+                if (tick.tzinfo is not None and exported.tzinfo is not None
+                    and timedelta(0) <= now - tick <= timedelta(seconds=5)
+                    and timedelta(0) <= now - exported <= timedelta(seconds=5)):
+                    self.backend.demo_state(raw)
+                    return document
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("no fresh Demo quote within 120-second startup bound")
+            time.sleep(min(0.25, remaining))
+
+    def _mobile(self) -> None:
+        if not HOST_MOBILE_SEND_AUTHORIZED:
+            return
+        answer = self.backend.mobile_pending()
+        if answer.get("state") != "READY" or not self.mobile_id:
+            return
+        if not mobile_id_matches(str(answer.get("id_hash") or ""), self.mobile_id):
+            raise ValueError("MetaQuotes ID differs from this user's opt-in")
+        if (self.directory / MOBILE_FILE).exists():
+            return
+        for row in answer.get("alerts", [])[:1]:
+            alert_id, message = row.get("alert_id"), row.get("message")
+            if type(alert_id) is not int or alert_id <= 0 or not isinstance(message, str) or (
+                len(message) > 160 or "\n" in message or "\r" in message
+            ):
+                raise ValueError("invalid mobile alert")
+            fd, name = tempfile.mkstemp(prefix="VSignalDemoMobile_", suffix=".part",
+                                        dir=self.directory)
+            temporary = Path(name)
+            try:
+                os.write(fd, f"alert_id={alert_id}\r\nmessage={message}\r\n".encode())
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            try:
+                os.link(temporary, self.directory / MOBILE_FILE, follow_symlinks=False)
+            finally:
+                temporary.unlink(missing_ok=True)

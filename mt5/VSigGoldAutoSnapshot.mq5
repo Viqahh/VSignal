@@ -1,25 +1,22 @@
 #property strict
 
-// Reviewed source only. NOT COMPILED, NOT INSTALLED, NEVER ATTACHED TO A CHART.
-//
-// Automatic per-candle observation of XAUUSD.m M15 or H1 for the owner's own
-// local monitoring. One instance per timeframe, each on its own chart of that
+// Automatic per-candle observation of the configured Gold symbol on M15 or H1
+// for the account's device-bound agent. One instance per timeframe, each on its own chart of that
 // period (G3/G4): the H1 instance has its own challenge, claim and snapshot
 // file names, so neither instance can bind, claim or overwrite the other's. It is an Expert Advisor only because an MT5 *script* runs once
 // and exits; nothing here can trade. It contains no trading, order, position,
-// history, networking, socket, import or account-identity call of any kind —
-// the static gate proves their absence by name — so enabling it changes
-// nothing about order execution, and AutoTrading stays off.
+// networking, socket, import or account-identity call of any kind —
+// the static gate proves their absence by name. Live trading remains disabled
+// in the isolated terminal and the platform kill switch stays engaged.
 //
-// Building it is gate G1, installing and attaching it is G2, and both are NOT
-// GRANTED. It must have a chart of its own and must never be attached to the
-// SAS StarEA chart.
+// Attach only to the isolated read-only terminal, never to the StarEA chart.
 //
 // D2 as approved (PM, 2026-11-05): a 5 second timer as the design baseline —
 // not a proven latency — one file per completed bar, and never an overwrite.
-const string SYMBOL_NAME = "XAUUSD.m";
-// M15 or H1 only; OnInit refuses anything else. It must match the chart.
-input ENUM_TIMEFRAMES SNAPSHOT_PERIOD = PERIOD_M15;
+input string SYMBOL_NAME = "XAUUSD.m";
+input string EXPECTED_SERVER = "Monex-Demo";
+// M15 or H1 only; OnInit refuses anything else. Use the chart period for each instance.
+ENUM_TIMEFRAMES SNAPSHOT_PERIOD;
 const int TIMER_SECONDS = 5;
 // M15 keeps the accepted MT5-2A names; OnInit switches all four for H1.
 string TIMEFRAME_LABEL = "M15";
@@ -37,6 +34,10 @@ string BAR_CLAIM_FILE = "VSignal_MT5_2A_bar.claim";
 // The snapshot is built under a name the bridge does not watch and moved into
 // place once complete, so a partially written file is never visible to it.
 string SNAPSHOT_PART_FILE = "VSignal_MT5_2A_snapshot.part";
+string HISTORY_FILE = "VSignal_MT5_2A_history.csv";
+string HISTORY_PART_FILE = "VSignal_MT5_2A_history.part";
+string ARMED_CHALLENGE = "";
+long ARMED_TICK_MSC = 0;
 
 bool ReadClaim(long &claimed)
 {
@@ -133,6 +134,41 @@ bool ReadBars(ENUM_TIMEFRAMES period, MqlRates &closed, datetime &running_open)
           && closed.time + PeriodSeconds(period) <= running_open;
 }
 
+bool PublishClosedBars(const int digits)
+{
+   MqlRates bars[];
+   const int count = CopyRates(SYMBOL_NAME, SNAPSHOT_PERIOD, 1, 200, bars);
+   if(count < 1 || count > 200)
+      return false;
+   string text = "";
+   for(int i = 0; i < count; i++)
+   {
+      if(!ValidBar(bars[i]))
+         return false;
+      text += TimeToString(bars[i].time, TIME_DATE|TIME_SECONDS) + "\t"
+           + DoubleToString(bars[i].open, digits) + "\t"
+           + DoubleToString(bars[i].high, digits) + "\t"
+           + DoubleToString(bars[i].low, digits) + "\t"
+           + DoubleToString(bars[i].close, digits) + "\r\n";
+   }
+   const int file = FileOpen(HISTORY_PART_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(file == INVALID_HANDLE)
+      return false;
+   const uint written = FileWriteString(file, text);
+   FileClose(file);
+   if(written != StringLen(text))
+   {
+      FileDelete(HISTORY_PART_FILE);
+      return false;
+   }
+   if(!FileMove(HISTORY_PART_FILE, 0, HISTORY_FILE, FILE_REWRITE))
+   {
+      FileDelete(HISTORY_PART_FILE);
+      return false;
+   }
+   return true;
+}
+
 string BarLine(const string label, const MqlRates &bar, const datetime running_open, const int digits)
 {
    return label + ".closed_open_server=" + TimeToString(bar.time, TIME_DATE|TIME_SECONDS) + "\r\n"
@@ -145,6 +181,7 @@ string BarLine(const string label, const MqlRates &bar, const datetime running_o
 
 int OnInit()
 {
+   SNAPSHOT_PERIOD = _Period;
    if(SNAPSHOT_PERIOD != PERIOD_M15 && SNAPSHOT_PERIOD != PERIOD_H1)
    {
       Print("VSignal auto snapshot refused: only M15 or H1 is monitored");
@@ -157,15 +194,12 @@ int OnInit()
       CHALLENGE_FILE = "VSignal_MT5_2A_H1_challenge.txt";
       BAR_CLAIM_FILE = "VSignal_MT5_2A_H1_bar.claim";
       SNAPSHOT_PART_FILE = "VSignal_MT5_2A_H1_snapshot.part";
+      HISTORY_FILE = "VSignal_MT5_2A_H1_history.csv";
+      HISTORY_PART_FILE = "VSignal_MT5_2A_H1_history.part";
    }
-   ResetLastError();
-   const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
-   if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
-      || AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"
-      || _Symbol != SYMBOL_NAME || _Period != SNAPSHOT_PERIOD
-      || !TerminalInfoInteger(TERMINAL_CONNECTED))
+   if(_Symbol != SYMBOL_NAME)
    {
-      Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
+      Print("VSignal auto snapshot refused: wrong chart symbol");
       return INIT_FAILED;
    }
    if(MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_OPTIMIZATION)
@@ -179,7 +213,7 @@ int OnInit()
       Print("VSignal auto snapshot refused: timer could not be set");
       return INIT_FAILED;
    }
-   Print("VSignal auto snapshot observing XAUUSD.m ", TIMEFRAME_LABEL, " every ", TIMER_SECONDS, " seconds");
+   Print("VSignal auto snapshot observing ", SYMBOL_NAME, " ", TIMEFRAME_LABEL, " every ", TIMER_SECONDS, " seconds");
    return INIT_SUCCEEDED;
 }
 
@@ -193,12 +227,30 @@ void OnTimer()
    ResetLastError();
    const long mode = AccountInfoInteger(ACCOUNT_TRADE_MODE);
    if(GetLastError() != 0 || mode != ACCOUNT_TRADE_MODE_DEMO
-      || AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo"
+      || EXPECTED_SERVER == "" || AccountInfoString(ACCOUNT_SERVER) != EXPECTED_SERVER
       || _Symbol != SYMBOL_NAME || _Period != SNAPSHOT_PERIOD
       || !TerminalInfoInteger(TERMINAL_CONNECTED))
    {
       Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
       return;
+   }
+
+   // A single startup attachment keeps the M15 and H1 observers on this isolated terminal.
+   static bool h1_attached = false;
+   if(SNAPSHOT_PERIOD == PERIOD_M15 && !h1_attached)
+   {
+      long h1_chart = 0;
+      for(long chart = ChartFirst(); chart >= 0; chart = ChartNext(chart))
+         if(ChartSymbol(chart) == SYMBOL_NAME && ChartPeriod(chart) == PERIOD_H1)
+         {
+            h1_chart = chart;
+            break;
+         }
+      if(h1_chart == 0)
+         h1_chart = ChartOpen(SYMBOL_NAME, PERIOD_H1);
+      if(h1_chart != 0 && ChartSaveTemplate(0, "VSignalReadOnlyObserver.tpl")
+         && ChartApplyTemplate(h1_chart, "VSignalReadOnlyObserver.tpl"))
+         h1_attached = true;
    }
 
    long digits, spread_float, spread_points, stops, freeze, chart_mode;
@@ -257,7 +309,10 @@ void OnTimer()
       return;
    }
    if(claimed == (long)bar.time)
+   {
+      ARMED_CHALLENGE = "";
       return;  // One file per completed bar: this one is already claimed.
+   }
    if(claimed > (long)bar.time)
    {
       // The chart series moved backwards. Bars only ever move forward, so this
@@ -274,6 +329,7 @@ void OnTimer()
    }
    if(challenge == "")
    {
+      ARMED_CHALLENGE = "";
       // An automatic capture with no challenge could never be bound to a
       // request, so it is never written at all.
       Print("VSignal auto snapshot refused: no capture challenge to echo");
@@ -293,6 +349,15 @@ void OnTimer()
       Print("VSignal auto snapshot refused: tick outside the running candle");
       return;
    }
+   // A timer may read the last quote just before the nonce arrived; wait for a new broker tick.
+   if(ARMED_CHALLENGE != challenge)
+   {
+      ARMED_CHALLENGE = challenge;
+      ARMED_TICK_MSC = tick.time_msc;
+      return;
+   }
+   if(tick.time_msc <= ARMED_TICK_MSC)
+      return;
 
    string sessions = "";
    int session_count = 0;
@@ -321,7 +386,7 @@ void OnTimer()
    }
 
    string snapshot = "VSignal MT5-2A local broker snapshot\r\n"
-      + "account_mode=DEMO\r\nserver=Monex-Demo\r\nsymbol=XAUUSD.m\r\n"
+      + "account_mode=DEMO\r\nserver=" + EXPECTED_SERVER + "\r\nsymbol=" + SYMBOL_NAME + "\r\n"
       + "timestamp_basis=broker/server chart time; UTC offset and DST UNVERIFIED\r\n"
       + "quote_freshness=UNVERIFIED\r\n"
       + "observed_timeframe=" + TIMEFRAME_LABEL + "\r\n"
@@ -352,6 +417,11 @@ void OnTimer()
    {
       // Never overwrite a file the bridge may not have consumed yet.
       Print("VSignal auto snapshot refused: output file already exists");
+      return;
+   }
+   if(!PublishClosedBars((int)digits))
+   {
+      Print("VSignal auto snapshot refused: completed history unavailable");
       return;
    }
    // Claim the bar before writing it. A crash after this point costs one
@@ -385,4 +455,13 @@ void OnTimer()
       return;
    }
    Print("VSignal auto snapshot saved in terminal-local MQL5/Files: ", filename);
+   ARMED_CHALLENGE = "";
+}
+
+void OnTick()
+{
+   if(ARMED_CHALLENGE == "") return;
+   MqlTick tick;
+   if(SymbolInfoTick(SYMBOL_NAME, tick) && tick.time_msc > ARMED_TICK_MSC)
+      OnTimer();
 }

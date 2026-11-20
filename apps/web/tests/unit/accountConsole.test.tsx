@@ -1,0 +1,326 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AccountConsole } from "../../app/account/AccountConsole";
+import type { Dashboard, Monitoring, PerTimeframePerformance } from "../../app/account/types";
+
+const monitoring = (over: Partial<Monitoring> = {}): Monitoring => ({
+  enabled: false,
+  state: "STOPPED",
+  detail: "Pemantauan otomatis monitoring is off for this timeframe.",
+  approval: { approval_id: null, valid_until_utc: null, active: false },
+  decision: {
+    verification: null, reason: null, direction: null, entry: null,
+    bar_open_utc: null, quote_eligibility: null, checked_at_utc: null,
+  },
+  cycles: [],
+  counts: { recorded: 0, missed: 0, verified: 0 },
+  ...over,
+});
+
+const figures: PerTimeframePerformance = {
+  intents: 0, blocked: 0, closed_trades: 0, wins: 0, losses: 0, targets: 0, stops: 0,
+  net: "0.00", win_rate: null,
+  coverage: { cycles_recorded: 0, verified: 0, missed: 0, window: "no cycle recorded" },
+  limitations: "No closed trade has been recorded on this account.",
+};
+
+const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
+  email: "person@example.test",
+  synthetic_deployment: true,
+  market_data: { state: "SYNTHETIC", detail: "Labelled synthetic series.", provenance: "SYNTHETIC" },
+  monitoring: { M15: monitoring(), H1: monitoring() },
+  agents: [],
+  execution: {
+    settings: {
+      mode: "DISABLED", direction: "BOTH", lot_mode: "MANUAL", manual_lot: "0.01",
+      equity_divisor: 100000, exit_mode: "MANUAL", tp_distance: "5.0", sl_distance: "3.0",
+      session_mode: "BROKER_HOURS", session_start: "00:00", session_end: "23:59",
+      daily_profit_target_pct: "2.0", daily_loss_limit_pct: "2.0", max_trades_per_day: 4,
+      max_concurrent: 2, cooldown_minutes_after_tp: 60, max_reentry_after_sl: 1,
+      close_after_24h: false, max_spread: "1.0", max_exposure_lots: "0.10",
+      auto_execute: false, auto_timeframes: ["M15"],
+    },
+    connection: {},
+    kill_switch: true,
+    account: null,
+    unrealized_pl: null,
+    connected_account: null,
+    connected_unrealized_pl: null,
+    connected_positions: [],
+    positions: [],
+    unavailable_detail: "No trading account is connected on this account.",
+    orders: [],
+    day: { entries: 0, realized: "0.00" },
+    session_notice: null,
+    live_send: { state: "DISABLED", detail: "No order leaves this deployment for a broker." },
+  },
+  performance: {
+    by_timeframe: { M15: figures, H1: figures },
+    by_account_mode: {},
+    boundary: "Forward outcomes are kept apart from historical backtests.",
+  },
+  alerts: {
+    recent: [],
+    summary: {},
+    opted_in: ["SIGNAL_ELIGIBLE"],
+    delivery: { channel: "OUTBOX", state: "RECORD_ONLY", detail: "Nothing is sent." },
+  },
+  ...over,
+});
+
+const answer = (body: unknown, status = 200) =>
+  Promise.resolve(
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }),
+  );
+
+describe("account console", () => {
+  const fetchMock = vi.fn();
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const urls = () => fetchMock.mock.calls.map(([url]) => String(url));
+  const bodyOf = (url: string) => {
+    const call = fetchMock.mock.calls.find(([at]) => String(at) === url);
+    return JSON.parse(String((call?.[1] as { body?: string } | undefined)?.body ?? "{}"));
+  };
+
+  it("asks for a sign-in when the cookie session is gone, and never holds a token itself", async () => {
+    fetchMock.mockImplementation(() => answer({ error: "sign in required" }, 401));
+    render(<AccountConsole />);
+    expect(await screen.findByRole("button", { name: "Masuk" })).toBeTruthy();
+    // The page asked the server; it did not read a token from storage.
+    expect(urls()).toEqual(["/api/platform/dashboard"]);
+    expect(document.body.textContent).not.toContain("Bearer");
+  });
+
+  it("signs in through the proxy and then loads the account", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/login")
+        ? answer({ email: "person@example.test", signed_in: true })
+        : urls().filter((at) => at.endsWith("/dashboard")).length > 1
+          ? answer(dashboard())
+          : answer({ error: "sign in required" }, 401),
+    );
+    render(<AccountConsole />);
+    const email = await screen.findByLabelText("Email");
+    fireEvent.change(email, { target: { value: "person@example.test" } });
+    fireEvent.change(screen.getByLabelText("Kata sandi"), { target: { value: "a".repeat(12) } });
+    fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
+
+    expect(await screen.findByRole("heading", { name: "Ruang Kerja Emas" })).toBeTruthy();
+    expect(bodyOf("/api/platform/login")).toEqual({
+      email: "person@example.test",
+      password: "a".repeat(12),
+    });
+    expect(screen.getByText(/Pantau XAU\/USD M15 dan H1/)).toBeTruthy();
+  });
+
+  it("says plainly that the deployment is synthetic and that no order is sent", async () => {
+    fetchMock.mockImplementation(() => answer(dashboard()));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    expect(screen.getByText(/Lingkungan sintetis\./)).toBeTruthy();
+    expect(screen.getByText("DISABLED.")).toBeTruthy();
+    expect(screen.getByText("RECORD_ONLY.")).toBeTruthy();
+    expect(
+      screen.getByText(/Forward outcomes are kept apart from historical backtests/),
+    ).toBeTruthy();
+  });
+
+  it("starts monitoring for the timeframe on screen, and the host does the observing", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/monitoring")
+        ? answer(dashboard({ monitoring: { M15: monitoring(), H1: monitoring({ enabled: true, state: "RUNNING", detail: "on" }) } }))
+        : answer(dashboard()),
+    );
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    fireEvent.click(screen.getByRole("button", { name: "H1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mulai pemantauan otomatis" }));
+
+    await waitFor(() => expect(screen.getByText("RUNNING")).toBeTruthy());
+    expect(bodyOf("/api/platform/monitoring")).toEqual({ timeframe: "H1", enabled: true });
+    expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
+  });
+
+  it("shows the enrollment command without ever showing an agent token", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/agents-enroll")
+        ? answer({ enrollment_code: "CODE-123" })
+        : answer(dashboard()),
+    );
+    render(<AccountConsole accountOnly />);
+    await screen.findByText("Akun VSignal");
+    fireEvent.click(screen.getByRole("button", { name: "Daftarkan host" }));
+
+    expect(
+      await screen.findByText("python -m mt5.vsignal_agent enroll --code CODE-123"),
+    ).toBeTruthy();
+    expect(screen.getByText(/tidak melewati halaman ini/)).toBeTruthy();
+  });
+
+  it("keeps account management off the monitoring workspace", async () => {
+    fetchMock.mockImplementation(() => answer(dashboard()));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    expect(screen.queryByRole("button", { name: "Daftarkan host" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
+  });
+
+  it("distinguishes a silent host from a failed historical cycle", async () => {
+    fetchMock.mockImplementation(() => answer(dashboard({
+      monitoring: { M15: monitoring({ enabled: true, state: "DEGRADED", detail: "last cycle failed" }), H1: monitoring() },
+      agents: [{ agent_id: "a", label: "host", device: "device", created_utc: "2026-01-01", last_seen_utc: "2026-01-01", last_status: "RUNNING", state: "NOT_REPORTING" }],
+    })));
+    const view = render(<AccountConsole />);
+    expect(await screen.findByText(/Tidak ada host yang melapor dalam 5 menit terakhir/)).toBeTruthy();
+    view.unmount();
+    fetchMock.mockImplementation(() => answer(dashboard({
+      monitoring: { M15: monitoring({ enabled: true, state: "DEGRADED", detail: "last cycle failed" }), H1: monitoring() },
+      agents: [{ agent_id: "a", label: "host", device: "device", created_utc: "2026-01-01", last_seen_utc: "2026-01-01", last_status: "RUNNING", state: "LIVE" }],
+    })));
+    render(<AccountConsole />);
+    expect(await screen.findByText(/Status ini berasal dari siklus verifikasi terakhir/)).toBeTruthy();
+  });
+
+  it("prepares a private MT5 Mobile ID without claiming delivery", async () => {
+    fetchMock.mockImplementation((url: string) => url.endsWith("/alerts-mobile")
+      ? answer({ enabled: true, state: "PREPARED_DISABLED" })
+      : answer(dashboard({ alerts: {
+        ...dashboard().alerts,
+        mobile: { enabled: true, id_suffix: "1234", state: "PREPARED_DISABLED" },
+      } })));
+    render(<AccountConsole />);
+    const input = await screen.findByLabelText("MetaQuotes ID");
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input, { target: { value: "ABCD1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Siapkan ID" }));
+    await waitFor(() => expect(bodyOf("/api/platform/alerts-mobile"))
+      .toEqual({ enabled: true, metaquotes_id: "ABCD1234" }));
+    expect(await screen.findByText("MT5 Mobile disiapkan. Pengiriman tetap nonaktif.")).toBeTruthy();
+    expect(screen.queryByText("ABCD1234")).toBeNull();
+  });
+
+  it("shows broker ticket and Demo mode only for an approved connection", async () => {
+    const base = dashboard();
+    fetchMock.mockImplementation(() => answer(dashboard({
+      synthetic_deployment: false,
+      execution: {
+        ...base.execution,
+        connection: { kind: "MT5_LOCAL" },
+        live_send: { state: "READY", detail: "Demo bridge approved." },
+        orders: [{
+          intent_id: "demo-one", created: "2026-11-12T03:00:00+00:00", direction: "BUY",
+          lot: "0.02", entry: "2700.20", sl: "2696.20", tp: "2706.20",
+          status: "OPEN", ticket: "98765", timeframe: "M15", origin: "AUTO",
+          exit_reason: null, net: null, refusals: [],
+        }],
+      },
+    })));
+    render(<AccountConsole />);
+    expect(await screen.findByText("98765")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "MT5_DEMO" })).toBeTruthy();
+    expect(screen.getByText(/Koneksi Demo siap/)).toBeTruthy();
+  });
+
+  it("shows an authenticated BUY transport preview without offering order submission", async () => {
+    const base = dashboard();
+    fetchMock.mockImplementation((url: string) => url.endsWith("/demo-smoke-preview")
+      ? answer({
+          origin: "DEMO_TRANSPORT_SMOKE", ready: true, account_masked: "****123",
+          server: "Monex-Demo", symbol: "XAUUSD.m", side: "BUY", lot: "0.01",
+          entry_quote: "2700.20", sl: "2696.20", tp: "2706.20",
+          commission: "0.02", max_cash_loss: "4.22",
+          notional_exposure_usd: "2700.20", max_exposure_lots: "0.01",
+          positions_total: 0, pending_orders_total: 0,
+          reference_status: "NOT_APPLICABLE_TRANSPORT_SMOKE",
+          approval_expires_no_later_than_utc: new Date(Date.now() + 120_000).toISOString(),
+          risk_gates: [{ name: "Kill switch", state: "PASS", detail: "Off." }],
+        })
+      : answer(dashboard({ synthetic_deployment: false, execution: {
+          ...base.execution, connection: { kind: "MT5_LOCAL" },
+        } })));
+    render(<AccountConsole />);
+    fireEvent.click(await screen.findByRole("button", { name: "Lihat pratinjau BUY 0,01 lot" }));
+    expect((await screen.findAllByText("2700.20")).length).toBeGreaterThan(0);
+    expect(screen.getByText("4.22")).toBeTruthy();
+    expect(screen.getByText(/Bukan keputusan AI/)).toBeTruthy();
+    expect(bodyOf("/api/platform/demo-smoke-preview")).toEqual({ side: "BUY" });
+    expect(urls()).not.toContain("/api/platform/demo-smoke-submit");
+  });
+
+  it("engages the kill switch and locks the settings form behind it", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/exec-kill")
+        ? answer(dashboard({ execution: { ...dashboard().execution, kill_switch: true } }))
+        : answer(dashboard({ execution: { ...dashboard().execution, kill_switch: false } })),
+    );
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    fireEvent.click(screen.getByRole("button", { name: "Aktifkan penghentian darurat" }));
+
+    expect(await screen.findByRole("button", { name: "Lepas penghentian darurat" })).toBeTruthy();
+    expect(bodyOf("/api/platform/exec-kill")).toEqual({ engaged: true });
+    // The engine refuses a settings change while the switch is engaged; the
+    // page does not offer to send one.
+    expect(screen.getByRole("button", { name: "Simpan pengaturan eksekusi" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("records an alert kind only when the account holder opts in", async () => {
+    fetchMock.mockImplementation(() => answer(dashboard()));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    const stopped = screen.getByRole("checkbox", { name: "monitoring stopped" });
+    expect(stopped).toHaveProperty("checked", false);
+    expect(screen.getByRole("checkbox", { name: "signal eligible" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    fireEvent.click(stopped);
+    await waitFor(() =>
+      expect(bodyOf("/api/platform/alerts-opt")).toEqual({
+        kind: "MONITORING_STOPPED",
+        enabled: true,
+      }),
+    );
+  });
+
+  it("returns to the sign-in form when the session expires mid-session", async () => {
+    let signedIn = true;
+    fetchMock.mockImplementation((url: string) => {
+      if (url.endsWith("/exec-connect")) {
+        signedIn = false;
+        return answer({ error: "sign in required" }, 401);
+      }
+      return signedIn ? answer(dashboard()) : answer({ error: "sign in required" }, 401);
+    });
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    fireEvent.click(screen.getByRole("button", { name: "Hubungkan akun simulasi" }));
+    expect(await screen.findByRole("button", { name: "Masuk" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("sign in required");
+  });
+
+  it("names what the account holder can do when the platform is switched off", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/dashboard") ? answer({}, 404) : answer({}, 404),
+    );
+    render(<AccountConsole />);
+    const email = await screen.findByLabelText("Email");
+    fireEvent.change(email, { target: { value: "person@example.test" } });
+    fireEvent.change(screen.getByLabelText("Kata sandi"), { target: { value: "a".repeat(12) } });
+    fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
+    expect(
+      await screen.findByText("Platform akun tidak aktif di lingkungan ini"),
+    ).toBeTruthy();
+  });
+});

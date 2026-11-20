@@ -28,7 +28,7 @@ cp .env.example .env
 ```bash
 cd apps/web
 pnpm install            # install dependencies (uses apps/web/pnpm-lock.yaml)
-pnpm dev                # start the dev server on http://localhost:3000
+pnpm dev                # start the dev server on http://localhost:3017
 pnpm lint               # eslint (eslint-config-next)
 pnpm typecheck          # tsc --noEmit
 pnpm build              # production build
@@ -46,13 +46,13 @@ python3.12 -m venv .venv
 ./.venv/bin/ruff check .                        # lint
 ./.venv/bin/pytest -q                           # tests
 ./.venv/bin/python -c "import app.main"         # verify the app imports
-./.venv/bin/python -m uvicorn app.main:app --reload   # run the API (http://localhost:8000)
+./.venv/bin/python -m uvicorn app.main:app --reload --port 8018   # one local platform engine
 ```
 
 Health check:
 
 ```bash
-curl -s localhost:8000/health
+curl -s localhost:8018/health
 # {"status":"ok","service":"vsignal-engine"}
 ```
 
@@ -60,7 +60,7 @@ Market-data endpoint (Phase 2 — Binance Spot, no API key). `start` is inclusiv
 `end` exclusive; both must be ISO-8601 UTC with an offset:
 
 ```bash
-curl -s "localhost:8000/api/v1/market-data/BTCUSDT/candles?timeframe=H1&start=2024-01-01T00:00:00Z&end=2024-01-01T06:00:00Z"
+curl -s "localhost:8018/api/v1/market-data/BTCUSDT/candles?timeframe=H1&start=2024-01-01T00:00:00Z&end=2024-01-01T06:00:00Z"
 ```
 
 Supported symbols: `BTCUSDT`, `ETHUSDT`, `BNBUSDT`, `SOLUSDT`. Supported

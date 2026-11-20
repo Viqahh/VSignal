@@ -8,9 +8,6 @@ from __future__ import annotations
 from datetime import timedelta
 from pathlib import Path
 
-import pytest
-from pydantic import ValidationError
-
 from app.local_gold import Journal
 from tests.local_gold.test_local_gold import NOW, alert_policy, build, evidence
 
@@ -58,9 +55,10 @@ def test_evidence_from_another_source_cannot_alert(tmp_path: Path):
     for mismatch in ({"server": "Other-Demo"}, {"symbol": "XAUUSD"}, {"timeframe": "M5"}):
         foreign = broker.model_copy(update=mismatch)
         assert not journal.reserve_alert(analysis, foreign, alert_policy(), NOW)
-    # A policy cannot even name another source: the scope is fixed, not a field.
-    with pytest.raises(ValidationError):
-        alert_policy(server="Other-Demo")
+    # A policy may name another MT5 server -- the engine is broker-agnostic --
+    # but then the capture is the thing out of scope, not the approval.
+    other = alert_policy(server="Other-Demo")
+    assert not journal.reserve_alert(analysis, broker, other, NOW)
     # An invalidated source blocks the alert even with impeccable evidence.
     journal.invalidate_source()
     assert not journal.reserve_alert(analysis, broker, alert_policy(), NOW)

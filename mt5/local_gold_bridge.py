@@ -73,8 +73,8 @@ def collect(
     return {
         "source": "VSigMonexSnapshot",
         "account_mode": "DEMO",
-        "server": "Monex-Demo",
-        "symbol": "XAUUSD.m",
+        "server": fields["server"],
+        "symbol": fields["symbol"],
         "timeframe": timeframe,
         "chart_price_basis": fields["chart_price_basis"],
         "nonce": secrets.token_hex(16),
@@ -98,22 +98,31 @@ def collect(
     }
 
 
-def observe(directory: Path, timeout_seconds: int = 120) -> dict:
-    """Watch one new terminal-local file during a manual run; never infer tick UTC."""
+def observe(directory: Path, timeout_seconds: int = 120, *, timeframe: str = "M15") -> dict:
+    """Watch one new terminal-local file during a manual run; never infer tick UTC.
+
+    Each timeframe watches only its own snapshot names, so a capture of one can
+    never be witnessed, parsed or submitted as the other. The M15 prefix does
+    not match an H1 file and vice versa, which is what keeps two observers
+    running side by side independent of each other.
+    """
+    if timeframe not in SNAPSHOT_PREFIX:
+        raise ValueError("unmonitored timeframe")
+    pattern = f"{SNAPSHOT_PREFIX[timeframe]}*.txt"
     started_mono = time.monotonic_ns()
     started_utc = datetime.now(UTC)
-    existing = {path.name for path in directory.glob("VSignal_MT5_2A_XAUUSD_m_*.txt")}
+    existing = {path.name for path in directory.glob(pattern)}
     deadline = started_mono + timeout_seconds * 1_000_000_000
     saw_new = False
     while time.monotonic_ns() < deadline:
-        new = [path for path in directory.glob("VSignal_MT5_2A_XAUUSD_m_*.txt")
+        new = [path for path in directory.glob(pattern)
                if path.name not in existing]
         if len(new) > 1:
             raise ValueError("ambiguous new snapshots")
         if new:
             saw_new = True
             try:
-                evidence = collect(new[0])
+                evidence = collect(new[0], timeframe=timeframe)
             except (OSError, UnicodeError, ValueError):
                 time.sleep(0.1)  # The terminal may still be writing the new file.
                 continue
@@ -146,7 +155,10 @@ SNAPSHOT_PREFIX = {"M15": "VSignal_MT5_2A_XAUUSD_m_", "H1": "VSignal_MT5_2A_H1_X
 WINDOWS = {"M15": WINDOW_SECONDS, "H1": 3600}
 # D2's approved design baseline is a 5 second observer timer, so the bridge
 # looks again on the same cadence, bounded to one window's worth of attempts.
+DEFAULT_BACKEND = "http://127.0.0.1:8018/api/local/gold/evidence"
 POLL_SECONDS = 5.0
+ARM_MARGIN_SECONDS = 60
+MAX_OBSERVATION_SECONDS = 120
 POLL_ATTEMPTS = 180
 MAX_POLL_ATTEMPTS = 1000
 MAX_WINDOWS = 192  # Two days of M15 slots: a fixture bound, never a schedule.
@@ -321,6 +333,7 @@ def monitor(
     calendar: dict | None = None,
     offset_seconds: int | None = None,
     timeframe: str = "M15",
+    arm_margin_seconds: int = 0,
 ) -> dict:
     """Watch the terminal-local folder for one bound snapshot per completed candle.
 
@@ -372,6 +385,12 @@ def monitor(
     Recovery: an unreadable snapshot, a failed submission and a verdict that is
     not `VERIFIED` all end that window only; the run continues. A file that
     declares another broker ends it. Self-stop applies only with `bounds`.
+
+    Bounds: `max_consecutive_mismatches` and `max_missed_bars` are counted here
+    because this loop is where those things happen. `max_provider_calls_per_day`
+    is not: broker-first monitoring calls no provider, so that counter stays at
+    zero and submitting evidence to the owner's own engine never spends it.
+    Evidence submissions are reported separately, as `submissions`.
     """
     if type(windows) is not int or not 0 < windows <= MAX_WINDOWS:
         raise ValueError("fixture-bounded window count required")
@@ -381,6 +400,10 @@ def monitor(
         raise ValueError("approved monitoring bounds required before submitting")
     if timeframe not in WINDOWS:
         raise ValueError("unmonitored timeframe")
+    if type(arm_margin_seconds) is not int or not 0 <= arm_margin_seconds < MAX_OBSERVATION_SECONDS:
+        raise ValueError("invalid observation arming margin")
+    if arm_margin_seconds and host_clock is None:
+        raise ValueError("host clock required for timed observation")
     glob = f"{SNAPSHOT_PREFIX[timeframe]}*.txt"
     # Pre-existing files are another capture's, so this run never reads them.
     consumed: set[str] = {path.name for path in directory.glob(glob)}
@@ -389,7 +412,14 @@ def monitor(
     nonce: str | None = None
     log: list[dict] = []
     gaps: list[dict] = []
+    # Two different things, counted apart. `calls` is external provider calls:
+    # in broker-first monitoring there are none, so this loop never increments
+    # it and the owner's per-day provider bound is never spent by monitoring.
+    # `submissions` is evidence posted to the owner's own loopback engine,
+    # which is not a provider call and is bounded by this run's own window
+    # count, by its timeframe, and by the one-cycle-per-candle rule below.
     calls: dict[str, int] = {}
+    submissions: dict[str, int] = {}
     mismatches = 0
     waits: list[str] = []
     stopped: str | None = None
@@ -411,6 +441,9 @@ def monitor(
         if len(gaps) >= bounds.max_missed_bars:
             return "MAX_MISSED_BARS"
         if calls.get(opened.date().isoformat(), 0) >= bounds.max_provider_calls_per_day:
+            # Reachable only if this loop ever calls a provider. It does not,
+            # which is the point: the bound is enforced where the calls would
+            # be made and is not spent by submitting evidence.
             return "MAX_PROVIDER_CALLS_PER_DAY"
         return None
 
@@ -429,6 +462,19 @@ def monitor(
             break
         waits.clear()
         served = opened
+        if arm_margin_seconds:
+            boundary = opened + timedelta(seconds=WINDOWS[timeframe])
+            arm_at = boundary - timedelta(seconds=arm_margin_seconds)
+            delay = (arm_at - clock()).total_seconds()
+            if delay > 0:
+                sleep(delay)  # Candle waiting is outside the witnessed interval.
+            armed_at = clock()
+            if armed_at < arm_at or armed_at >= boundary:
+                record(opened, SOURCE_UNAVAILABLE, "PUBLICATION_WINDOW_MISSED")
+                stopped = exhausted(opened)
+                if stopped:
+                    break
+                continue
         # Read before the nonce exists: a capture echoing it cannot predate this.
         witnessed_from = host_clock() if host_clock is not None else None
         witnessed_ns = monotonic() if host_clock is not None else 0
@@ -440,6 +486,10 @@ def monitor(
         evidence: dict | None = None
         seen = False
         for attempt in range(poll_attempts):
+            if witnessed_from is not None and arm_margin_seconds and (
+                monotonic() - witnessed_ns >= MAX_OBSERVATION_SECONDS * 1_000_000_000
+            ):
+                break
             candidates = sorted(
                 path for path in directory.glob(glob) if path.name not in consumed
             )
@@ -493,7 +543,10 @@ def monitor(
                 break
             continue
         day = opened.date().isoformat()
-        calls[day] = calls.get(day, 0) + 1
+        # One submission per accepted candle: `last_bar` above has already
+        # refused a replay, a stale file and a second file for the same bar,
+        # so this counts candles observed, not attempts.
+        submissions[day] = submissions.get(day, 0) + 1
         try:
             response = submit(evidence) or {}
         except Exception:  # noqa: BLE001 - one failed submission never ends the run
@@ -526,9 +579,28 @@ def monitor(
         "gaps": gaps,
         "last_bar_server": last_bar.isoformat() if last_bar else None,
         "provider_calls": calls,
+        "submissions": submissions,
         "consecutive_mismatches": mismatches,
         "bounds_enforced": bounds is not None,
     }
+
+
+def _send(url: str, token: str, payload: bytes) -> dict:
+    """POST to the fixed loopback backend and return the decoded body.
+
+    Used by the automatic monitoring loop, which needs the backend's answer and
+    not only its status: the challenge it must publish, and the verdict that
+    decides whether a window counts as observed.
+    """
+    request = Request(
+        url,
+        data=payload,
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=5) as response:
+        body = response.read(4096)
+    return json.loads(body) if body else {}
 
 
 def _witness(
@@ -621,11 +693,21 @@ def main() -> int:
     parser.add_argument(
         "--monitor",
         type=Path,
-        help="offline dry run: watch the folder for one snapshot per candle and"
-             " report what arrived. Sends nothing, submits nothing, and accepts"
-             " nothing, since with no challenge source no capture can be bound.",
+        help="watch the folder for one snapshot per candle and report what"
+             " arrived. Without --post this is an offline dry run: it sends"
+             " nothing, submits nothing and accepts nothing, since with no"
+             " challenge source no capture can be bound. With --post and the"
+             " three approved D5 bounds it is the one automatic monitoring"
+             " loop: it issues each window's challenge and submits the capture"
+             " that echoes it.",
     )
     parser.add_argument("--windows", type=int, help="how many 15-minute windows to watch")
+    # D5: the owner's monitoring bounds. There is no default and no implicit
+    # value; each is given explicitly for the run it bounds, and all three are
+    # required together before any automatic submission.
+    parser.add_argument("--max-consecutive-mismatches", type=int)
+    parser.add_argument("--max-missed-bars", type=int)
+    parser.add_argument("--max-provider-calls-per-day", type=int)
     parser.add_argument("--post", action="store_true", help="submit witnessed evidence to loopback")
     parser.add_argument(
         "--challenge",
@@ -633,24 +715,84 @@ def main() -> int:
         help="owner-approved only: request a single-use nonce and write it into the"
              " terminal-local folder so the next run proves it ran afterwards",
     )
-    parser.add_argument("--backend", default="http://127.0.0.1:8000/api/local/gold/evidence")
+    parser.add_argument(
+        "--timeframe",
+        choices=("M15", "H1"),
+        default="M15",
+        help="which candle chain to witness; each has its own challenge file,"
+             " snapshot names and journal. Default M15, unchanged.",
+    )
+    parser.add_argument("--backend", default=DEFAULT_BACKEND)
     args = parser.parse_args()
     if args.monitor is not None:
         if args.snapshot is not None or args.watch is not None or args.challenge:
             parser.error("--monitor runs on its own")
-        if args.post:
-            # Submitting needs the three owner bounds, and D5 is PENDING.
-            parser.error(
-                "approved monitoring bounds (D5) required before submitting;"
-                " real automatic monitoring is not authorized"
-            )
         if args.windows is None:
             parser.error("--windows is required with --monitor")
+        # Resolved at call time, so an offline test can replace the sleeper
+        # instead of waiting out a real window.
+        extra: dict = {"sleep": lambda seconds: time.sleep(seconds)}
+        if args.post:
+            # Submitting needs the three owner bounds. Absent ones are absent,
+            # never zero and never unlimited, so the run is refused rather than
+            # bounded by something this process chose for itself.
+            declared = (
+                args.max_consecutive_mismatches,
+                args.max_missed_bars,
+                args.max_provider_calls_per_day,
+            )
+            if any(value is None for value in declared):
+                parser.error(
+                    "approved monitoring bounds (D5) required before submitting:"
+                    " --max-consecutive-mismatches, --max-missed-bars and"
+                    " --max-provider-calls-per-day"
+                )
+            try:
+                bounds = Bounds(*declared)
+            except ValueError as cause:
+                parser.error(str(cause))
+            if args.backend != DEFAULT_BACKEND:
+                parser.error("only the fixed loopback backend is supported")
+            token = os.environ.get("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "")
+            if len(token) < 32:
+                parser.error("bridge token missing")
+            query = "" if args.timeframe == "M15" else f"?timeframe={args.timeframe}"
+            base = args.backend.removesuffix("/evidence")
+            extra = {
+                "bounds": bounds,
+                # The loop publishes the nonce itself through rotate_challenge,
+                # which only ever replaces the one this run wrote.
+                "issue": lambda: str(
+                    _send(base + "/challenge" + query, token, b"")["challenge"]
+                ),
+                "submit": lambda evidence: _send(
+                    args.backend + query, token, json.dumps(evidence).encode()
+                ),
+                # Witnessing the arrival of each capture, exactly as the
+                # single-shot path does; the backend still decides whether the
+                # observation is inside the approved host-clock policy.
+                "host_clock": lambda: datetime.now(UTC),
+                # One window's worth of 5-second polls, so an H1 window is
+                # waited out rather than abandoned as not advanced.
+                "poll_attempts": int(WINDOWS[args.timeframe] // POLL_SECONDS),
+                "arm_margin_seconds": ARM_MARGIN_SECONDS,
+            }
+        elif any(
+            value is not None
+            for value in (
+                args.max_consecutive_mismatches,
+                args.max_missed_bars,
+                args.max_provider_calls_per_day,
+            )
+        ):
+            parser.error("monitoring bounds only apply to --monitor --post")
         try:
             report = monitor(
                 args.monitor,
                 windows=args.windows,
                 clock=lambda: datetime.now(UTC),
+                timeframe=args.timeframe,
+                **extra,
             )
         except (OSError, ValueError) as cause:
             print(json.dumps({"result": "unavailable", "reason": str(cause)}))
@@ -659,12 +801,24 @@ def main() -> int:
         return 0
     if args.windows is not None:
         parser.error("--windows only applies to --monitor")
+    if any(
+        value is not None
+        for value in (
+            args.max_consecutive_mismatches,
+            args.max_missed_bars,
+            args.max_provider_calls_per_day,
+        )
+    ):
+        parser.error("monitoring bounds only apply to --monitor --post")
     if (args.snapshot is None) == (args.watch is None) or (args.post and args.watch is None):
         parser.error("choose one snapshot or --watch; only witnessed evidence may be posted")
     if args.challenge and not args.post:
         parser.error("a challenge is only meaningful for evidence this backend will receive")
-    if args.backend != "http://127.0.0.1:8000/api/local/gold/evidence":
+    if args.backend != DEFAULT_BACKEND:
         parser.error("only the fixed loopback backend is supported")
+    # M15 keeps the accepted URLs unchanged; H1 names itself, and the backend
+    # refuses evidence whose own timeframe differs from the route it arrived on.
+    query = "" if args.timeframe == "M15" else f"?timeframe={args.timeframe}"
     token = os.environ.get("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "")
     if args.post and len(token) < 32:
         parser.error("bridge token missing")
@@ -681,7 +835,7 @@ def main() -> int:
 
     if args.challenge:
         request = Request(
-            args.backend.removesuffix("/evidence") + "/challenge",
+            args.backend.removesuffix("/evidence") + "/challenge" + query,
             data=b"",
             method="POST",
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -689,20 +843,23 @@ def main() -> int:
         try:
             with urlopen(request, timeout=5) as response:
                 issued = json.loads(response.read(4096))
-            written = write_challenge(args.watch, issued["challenge"])
+            written = write_challenge(args.watch, issued["challenge"], args.timeframe)
         except Exception:  # noqa: BLE001 - no challenge means no witnessed run
             print(json.dumps({"result": "unavailable", "stage": "challenge"}))
             return 2
         print(json.dumps({"result": "challenge_written", "path": written.name}))
 
     try:
-        payload = json.dumps(observe(args.watch) if args.watch else collect(args.snapshot)).encode()
+        payload = json.dumps(
+            observe(args.watch, timeframe=args.timeframe) if args.watch
+            else collect(args.snapshot, timeframe=args.timeframe)
+        ).encode()
     except Exception as cause:  # noqa: BLE001 - reject any malformed snapshot
         # No snapshot at all is a source outage; anything else is a bad snapshot.
         reason = "SOURCE_UNAVAILABLE" if isinstance(cause, TimeoutError) else "INVALID_SNAPSHOT"
         if args.post:
             try:
-                post(args.backend.removesuffix("/evidence") + "/failure",
+                post(args.backend.removesuffix("/evidence") + "/failure" + query,
                      json.dumps({"reason": reason}).encode())
             except Exception:  # noqa: BLE001, S110 - failure report is best effort
                 pass
@@ -712,7 +869,7 @@ def main() -> int:
         print(payload.decode())
         return 0
     try:
-        status = post(args.backend, payload)
+        status = post(args.backend + query, payload)
         print(json.dumps({"http_status": status, "result": "submitted"}))
         return 0
     except Exception:  # noqa: BLE001 - bridge failure must fail closed

@@ -10,7 +10,11 @@ from fastapi.testclient import TestClient
 from app.api import local_gold as gold_api
 from app.api.cross_asset_analysis_service import CrossAssetAnalysisService
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
-from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, compare, quote_eligibility
+from app.local_gold import ApprovedPolicy, BrokerEvidence, Journal, broker_evidence_status, compare, completed_bar, policy_fingerprint, quote_eligibility
+from app.local_gold_auto import candidate, demo_uat_candidate
+from app.local_gold_broker import Quote
+from app.signals.models import Direction
+from app.local_gold_cycle import offline_verdict, run_cycle
 from app.main import app
 from app.multi_strategy.domain import StrategyFamily
 from app.trading_modes.domain import TradingStyle
@@ -69,6 +73,8 @@ def policy(**updates):
         max_monitor_gap_seconds=1200,
     )
     values.update(updates)
+    values.setdefault("reference_price_basis", values["chart_price_basis"])
+    values.setdefault("reference_basis_proof_id", "synthetic-reference-basis-proof")
     return ApprovedPolicy(**values)
 
 
@@ -122,9 +128,12 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     assert verified[2]["broker"]["bridge_read_at_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["terminal_capture_utc"] == NOW.isoformat()
     assert verified[2]["broker"]["chart_price_basis"] == "BID"
-    assert verified[2]["reference"]["price_basis"] == "MID"
+    assert verified[2]["reference"]["price_basis"] == "BID"
+    assert verified[2]["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert verified[2]["reference_status"] == "REFERENCE_AGREEMENT"
     wrong_offset = compare(broker, analysis, reference, policy(broker_utc_offset_seconds=3600), NOW)
     assert wrong_offset[0] != "VERIFIED"
+    assert "broker_evidence_status" not in wrong_offset[2]
     assert (
         compare(
             broker,
@@ -135,16 +144,13 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
         )[0]
         == "STALE"
     )
-    assert (
-        compare(
-            broker.model_copy(update={"close": broker.close + 1}),
-            analysis,
-            reference,
-            policy(),
-            NOW,
-        )[0]
-        == "MISMATCH"
+    mismatch = compare(
+        broker.model_copy(update={"close": broker.close + 1}),
+        analysis, reference, policy(), NOW,
     )
+    assert mismatch[0] == "MISMATCH"
+    assert mismatch[2]["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert mismatch[2]["reference_status"] == "REFERENCE_MISMATCH"
     # An older broker candle is never matched to the latest reference: with no broker
     # session schedule to explain the skipped candle it is not valid evidence at all.
     older = {"closed_open_server": OPEN.replace(tzinfo=None) - timedelta(minutes=15)}
@@ -162,11 +168,84 @@ def test_synthetic_verified_requires_explicit_policy_and_matching_candle():
     )
 
 
+def test_price_mismatch_reports_valid_broker_evidence_without_trade_eligibility(
+    monkeypatch, tmp_path: Path
+):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    monkeypatch.setattr(gold_api, "LiveCrossAssetMarketDataGateway", Gateway)
+    monkeypatch.setattr(gold_api, "_policy", policy)
+    journal = Journal(tmp_path / "mismatch.db")
+    assert journal.ingest(evidence(close="2562"))
+    checked = gold_api.check(journal)
+    assert checked["verification"] == "MISMATCH"
+    assert checked["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert checked["reference_status"] == "REFERENCE_MISMATCH"
+    assert checked["trade_eligible"] is False
+    assert checked["alert"] == "SUPPRESSED"
+    assert gold_api._status(journal, NOW)["trade_eligible"] is False
+
+
+def test_broker_status_does_not_depend_on_reference_availability():
+    broker = evidence()
+    assert broker_evidence_status(broker, policy(), NOW) == "BROKER_EVIDENCE_VALID"
+    assert broker_evidence_status(broker, None, NOW) == "UNVERIFIED"
+    assert broker_evidence_status(broker, policy(broker_utc_offset_seconds=3600), NOW) == "UNVERIFIED"
+    assert broker_evidence_status(broker, policy(), NOW + timedelta(seconds=31)) == "UNVERIFIED"
+
+
+def test_demo_only_candidate_keeps_reference_mismatch_and_requires_fresh_quote(tmp_path: Path):
+    journal = Journal(tmp_path / "uat.db")
+    analysis, reference = build()
+    analysis = analysis.model_copy(update={"direction": Direction.BUY,
+                                           "entry": Decimal("2560.10")})
+    broker_bar = evidence(close="2562", ask="2560.20")
+    approved = policy(quote_policy_id="uat-test", max_quote_entry_delta=Decimal("0.50"),
+                      max_spread=Decimal("0.30"))
+    verdict, reason, details = compare(broker_bar, analysis, reference, approved, NOW)
+    assert verdict == "MISMATCH"
+    assert journal.ingest(broker_bar)
+    journal.save_checked({
+        "verification": verdict, "reason": reason,
+        "broker_evidence_status": "BROKER_EVIDENCE_VALID",
+        "reference_status": details["reference_status"],
+        "market_data_provenance": "LIVE",
+        "reference": details["reference"],
+        "evidence_nonce": broker_bar.nonce,
+        "policy_fingerprint": policy_fingerprint(approved),
+        "decision": {"direction": "BUY", "latest_observation": OPEN.isoformat(),
+                     "generated_at": NOW.isoformat(), "entry": "2560.10"},
+        "checked_at_utc": NOW.isoformat(), "capture_checked_at_utc": NOW.isoformat(),
+    }, analysis)
+    with journal.open() as db:
+        db.execute("INSERT INTO cycles VALUES (?,?,?,?,?,?,?,?)", (
+            1, OPEN.isoformat(), NOW.isoformat(), verdict, reason, "BUY", "SUPPRESSED", "STOPPED"
+        ))
+
+    class DemoQuote:
+        provenance = "MT5_DEMO"
+
+        def quote(self):
+            return Quote(Decimal("2560.00"), Decimal("2560.20"), NOW)
+
+    signal, state = demo_uat_candidate(journal, "M15", approved, DemoQuote(), NOW)
+    assert state == "DEMO_ONLY_UAT" and signal.verification == "MISMATCH"
+    journal.save_checked({**journal.last_view(), "market_data_provenance": "SYNTHETIC"}, analysis)
+    assert demo_uat_candidate(journal, "M15", approved, DemoQuote(), NOW)[0] is None
+    journal.save_checked({**journal.last_view(), "market_data_provenance": "LIVE"}, analysis)
+    assert demo_uat_candidate(journal, "M15", approved, DemoQuote(),
+                              NOW + timedelta(seconds=6))[0] is None
+
+
 def test_invalid_identity_time_quote_and_raw_broker_time():
     for change in (
-        dict(server="Real-Broker"),
-        dict(symbol="XAUUSD"),
-        dict(timeframe="H1"),
+        dict(server=""),
+        dict(source=""),
+        dict(account_mode="LIVE"),
         dict(ask="1"),
         dict(closed_open_server=NOW.replace(tzinfo=None)),
         dict(closed_open_server=OPEN.replace(tzinfo=None) - timedelta(minutes=15)),
@@ -257,6 +336,12 @@ def test_signed_residuals_preserve_bid_mid_prices_without_spread_conversion():
     assert details["price_differences"] == {
         "open": "0.10", "high": "0.20", "low": "0.30", "close": "0.40",
     }
+    assert details["broker"]["ohlc"] == {
+        "open": "2558.90", "high": "2562.20", "low": "2557.70", "close": "2560.60",
+    }
+    assert details["reference"]["ohlc"] == {
+        key: str(getattr(reference, key)) for key in ("open", "high", "low", "close")
+    }
     assert broker.model_dump() == original
     assert analysis == build()[0]
 
@@ -314,6 +399,73 @@ def test_candle_rollover_invalidates_cached_comparison_and_export(monkeypatch, t
     assert not journal.export_one(tmp_path / "old.txt", approved, boundary)
 
 
+@pytest.mark.parametrize("timeframe", ["M15", "H1"])
+def test_delayed_reference_verifies_capture_but_cannot_authorize_entry(
+    monkeypatch, tmp_path: Path, timeframe: str
+):
+    capture_checked_at = NOW + timedelta(seconds=2)
+    decision_at = NOW + timedelta(seconds=8)
+    bar = completed_bar(capture_checked_at, timeframe)
+
+    class Clock(datetime):
+        calls = 0
+
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            return capture_checked_at if cls.calls == 1 else decision_at
+
+    class DelayedGateway:
+        def fetch(self, *_args, **_kwargs):
+            step = timedelta(minutes=15) if timeframe == "M15" else timedelta(hours=1)
+            start = bar - step * 59
+            return tuple(
+                CrossAssetCandle(
+                    provider=CrossAssetProviderId.TWELVE_DATA,
+                    instrument="XAUUSD", asset_class="METAL", timeframe=timeframe,
+                    open_time=start + step * index,
+                    open=Decimal("2500") + index,
+                    high=Decimal("2503") + index,
+                    low=Decimal("2499") + index,
+                    close=Decimal("2502") + index,
+                    volume=None, is_closed=True,
+                ) for index in range(60)
+            )
+
+    monkeypatch.setattr(gold_api, "datetime", Clock)
+    approved = alert_policy(
+        timeframe=timeframe, max_quote_age_seconds=5, max_bar_age_seconds=120,
+        max_reference_age_seconds=120,
+    )
+    broker = evidence(
+        timeframe=timeframe,
+        tick_time_server=(NOW + timedelta(seconds=1)).replace(tzinfo=None),
+        terminal_capture_utc=NOW + timedelta(seconds=1),
+        bridge_read_before_utc=NOW + timedelta(milliseconds=900),
+        bridge_read_after_utc=NOW + timedelta(seconds=1),
+        file_modified_utc=NOW + timedelta(milliseconds=900),
+        closed_open_server=bar.replace(tzinfo=None),
+        running_open_server=NOW.replace(tzinfo=None),
+    )
+    journal = Journal(tmp_path / f"{timeframe}.db", timeframe)
+    assert journal.ingest(broker)
+    view = gold_api.check(journal, policy_source=lambda: approved, gateway=DelayedGateway())
+    assert view["verification"] == "VERIFIED", view
+    assert view["quote_eligibility"] == "STALE"
+    assert view["capture_checked_at_utc"] == capture_checked_at.isoformat()
+    assert set(view["latency_ms"]) == {
+        "broker_capture", "agent_relay", "provider", "analysis", "verification"
+    }
+    restarted = Journal(journal.path, timeframe)
+    assert offline_verdict(restarted, approved, bar, decision_at)[0] == "VERIFIED"
+    expired = approved.model_copy(update={"valid_until_utc": decision_at - timedelta(seconds=1)})
+    assert offline_verdict(restarted, expired, bar, decision_at) == (
+        "UNAVAILABLE", "Broker approval window inactive", "NONE"
+    )
+    assert run_cycle(restarted, lambda: approved, clock=lambda: decision_at)["verification"] == "VERIFIED"
+    assert candidate(restarted, timeframe, decision_at, approved)[1] == "QUOTE_STALE"
+
+
 def test_quote_is_separate_from_bar_verification_and_requires_approval(
     monkeypatch, tmp_path: Path
 ):
@@ -327,8 +479,8 @@ def test_quote_is_separate_from_bar_verification_and_requires_approval(
         close=reference.close,
     )
     assert compare(absurd, analysis, reference, policy(), NOW)[0] == "VERIFIED"
-    assert quote_eligibility(absurd, analysis.entry, policy()) == "UNAPPROVED"
-    assert quote_eligibility(absurd, analysis.entry, alert_policy()) == "MISMATCH"
+    assert quote_eligibility(absurd, analysis.entry, policy(), now=NOW) == "UNAPPROVED"
+    assert quote_eligibility(absurd, analysis.entry, alert_policy(), now=NOW) == "MISMATCH"
     with pytest.raises(ValueError):
         policy(quote_policy_id="incomplete")
     journal = Journal(tmp_path / "gold.db")
@@ -382,7 +534,7 @@ def test_later_bridge_read_and_mutable_mtime_cannot_verify_real_snapshot(
     assert compare(
         raw, analysis, reference, alert_policy(broker_utc_offset_seconds=3600), later
     )[0] == "UNAVAILABLE"
-    assert quote_eligibility(raw, analysis.entry, alert_policy()) == "UNVERIFIED"
+    assert quote_eligibility(raw, analysis.entry, alert_policy(), now=NOW) == "UNVERIFIED"
     with pytest.raises(ValueError):
         BrokerEvidence.model_validate({
             **raw.model_dump(),
@@ -478,7 +630,7 @@ def test_witnessed_file_uses_only_explicit_clock_and_broker_approvals(
             max_host_clock_drift_seconds=Decimal("0.1"),
         ), now
     )
-    assert quote_eligibility(broker, analysis.entry, approved) == "UNAPPROVED"
+    assert quote_eligibility(broker, analysis.entry, approved, now=now) == "UNAPPROVED"
     assert compare(broker, analysis, reference, approved.model_copy(update={
         "broker_utc_offset_seconds": 3600,
     }), now)[0] != "VERIFIED"
@@ -560,7 +712,10 @@ def test_witnessed_bridge_to_web_check_uses_mock_reference_and_disabled_delivery
     assert checked["broker"]["terminal_capture_utc"] is None
     assert checked["broker"]["chart_price_basis"] == basis
     assert Journal(tmp_path / "gold.db").latest().chart_price_basis == basis
-    assert checked["reference"]["price_basis"] == "MID"
+    assert checked["reference"]["price_basis"] == basis
+    assert checked["broker_evidence_status"] == "BROKER_EVIDENCE_VALID"
+    assert checked["reference_status"] == "REFERENCE_AGREEMENT"
+    assert checked["trade_eligible"] is False
     assert checked["signed_differences"] == {key: "0" for key in ("open", "high", "low", "close")}
     assert checked["broker"]["host_observed_before_utc"] == NOW.isoformat()
     assert checked["alert"] == "SUPPRESSED"

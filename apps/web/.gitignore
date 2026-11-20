@@ -50,3 +50,6 @@ next-env.d.ts
 
 # A12E: the showcase end-to-end build's own output directory.
 .next-showcase/
+
+# The platform E2E suite's throwaway synthetic deployment.
+/.playwright-platform

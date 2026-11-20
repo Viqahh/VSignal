@@ -192,6 +192,36 @@ class WindowTests(MonitorTestCase):
 class WindowPacingTests(MonitorTestCase):
     """One cycle and one challenge per distinct M15 window."""
 
+    def test_candle_wait_is_outside_the_120_second_observation(self):
+        state = {"now": datetime(2026, 10, 29, 10, 45, 5, tzinfo=UTC), "nonce": None}
+        boundary = datetime(2026, 10, 29, 11, tzinfo=UTC)
+
+        def sleep(seconds):
+            state["now"] += timedelta(seconds=seconds)
+            if state["nonce"] and state["now"] >= boundary:
+                self.publish(challenge=state["nonce"])
+
+        def issue():
+            self.assertEqual(state["now"], boundary - timedelta(seconds=60))
+            state["nonce"] = "a" * 32
+            return state["nonce"]
+
+        posted = []
+        report = monitor(
+            self.folder, windows=1, clock=lambda: state["now"], sleep=sleep,
+            issue=issue, host_clock=lambda: state["now"],
+            monotonic=lambda: int(state["now"].timestamp() * 1_000_000_000),
+            arm_margin_seconds=60, poll_attempts=30,
+            submit=lambda evidence: posted.append(evidence) or {"verification": "VERIFIED"},
+            bounds=self.bounds(),
+        )
+        self.assertEqual(report["observed"], 1)
+        self.assertLessEqual(
+            datetime.fromisoformat(posted[0]["host_observed_after_utc"])
+            - datetime.fromisoformat(posted[0]["host_observed_before_utc"]),
+            timedelta(seconds=120),
+        )
+
     def test_an_early_capture_does_not_buy_a_second_cycle_in_the_same_window(self):
         # A real host clock: it ticks, but it does not leave the 15 minute slot.
         minutes = {"elapsed": 0}
@@ -681,7 +711,8 @@ class BoundsTests(MonitorTestCase):
 
 
 class SubmissionTests(MonitorTestCase):
-    def test_a_verified_verdict_is_observed_and_counts_one_provider_call(self):
+    def test_a_verified_verdict_is_one_submission_and_no_provider_call(self):
+        """Posting evidence to the owner's own engine is not a provider call."""
         report = self.run_monitor(
             windows=1,
             issue=self.observer(),
@@ -690,7 +721,8 @@ class SubmissionTests(MonitorTestCase):
         )
 
         self.assertEqual(report["observed"], 1)
-        self.assertEqual(sum(report["provider_calls"].values()), 1)
+        self.assertEqual(sum(report["submissions"].values()), 1)
+        self.assertEqual(report["provider_calls"], {})
 
     def test_a_mismatch_streak_self_stops_and_only_verified_clears_it(self):
         verdicts = iter(["MISMATCH", "VERIFIED", "MISMATCH"])
@@ -786,7 +818,14 @@ class SubmissionTests(MonitorTestCase):
         self.assertEqual(report["stop_reason"], "MAX_MISSED_BARS")
         self.assertEqual(len(report["gaps"]), 2)
 
-    def test_the_daily_provider_budget_self_stops(self):
+    def test_the_provider_budget_is_never_spent_by_monitoring(self):
+        """D5: broker-first monitoring makes no provider call, so a budget of
+        one does not stop a run that submits a candle in every window.
+
+        The two are accounted separately on purpose. Submissions stay bounded
+        by this run's own window count, by its timeframe, and by the one
+        accepted candle per window that `last_bar` already enforces.
+        """
         report = self.run_monitor(
             windows=3,
             issue=self.observer(),
@@ -794,8 +833,9 @@ class SubmissionTests(MonitorTestCase):
             bounds=self.bounds(max_provider_calls_per_day=1, max_missed_bars=99),
         )
 
-        self.assertEqual(report["stop_reason"], "MAX_PROVIDER_CALLS_PER_DAY")
-        self.assertEqual(sum(report["provider_calls"].values()), 1)
+        self.assertIsNone(report["stop_reason"])
+        self.assertEqual(report["provider_calls"], {})
+        self.assertEqual(sum(report["submissions"].values()), report["observed"])
 
     def test_a_missing_challenge_mid_run_stops_the_submissions(self):
         publish = self.observer()

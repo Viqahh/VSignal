@@ -2,6 +2,14 @@
 
 This repository is phase-gated.
 
+## Permanent integration rules
+
+- Maintain one canonical workflow, engine, web UI, email/password authentication, scheduler, device-bound MT5 agent, and trading pipeline. Reuse existing implementations; do not create a competing runtime or owner-token path.
+- Claude and Codex work sequentially from the same canonical integration lineage. Preserve newer main changes and uncommitted work before integrating.
+- Use one master prompt per phase. Implement, integrate, fix, test complete user journeys, and commit autonomously. Repeat accepted work only for a concrete regression risk.
+- Keep `BROKER_VERIFIED` as a monitoring verdict. Broker-first Demo entry requires a separate current, account-bound execution approval; never relabel it `VERIFIED`.
+- Auto-execution defaults off and the kill switch defaults on. Demo order sending, send-enabled EA installation and autonomous Demo execution each require their own owner authorization.
+
 ## Source of truth
 
 - `docs/RESEARCH_AND_SYSTEM_SPEC.md`

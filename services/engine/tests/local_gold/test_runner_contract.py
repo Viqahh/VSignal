@@ -234,7 +234,7 @@ def witnessed(folder: Path, client: TestClient):
         # engine requires the broker tick to postdate the challenge it echoes,
         # and a broker tick has whole-second resolution, so a capture in the
         # same second as issuance could not prove it. Waiting past that second
-        # is what the reviewed 5 second timer does anyway.
+        # is what the observer's timer does anyway.
         time.sleep(1.2)
         now = datetime.now(UTC)
         candle = demo_server.candles(now)[-1]

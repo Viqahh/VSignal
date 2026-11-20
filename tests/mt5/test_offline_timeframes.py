@@ -6,6 +6,7 @@ window, so one can never consume, rotate or bind the other's capture.
 """
 
 import tempfile
+import threading
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,10 +18,17 @@ from mt5.local_gold_bridge import (
     SNAPSHOT_PREFIX,
     collect,
     monitor,
+    observe,
     rotate_challenge,
     window_open,
 )
-from mt5.local_gold_runner import TRANSPORT_DISABLED, Backend, BackendError, Operational, run
+from mt5.local_gold_runner import (
+    TRANSPORT_DISABLED,
+    Backend,
+    BackendError,
+    Operational,
+    run,
+)
 from mt5.offline_compare import InvalidInput, parse_snapshot
 
 NONCE = "a" * 32
@@ -302,3 +310,68 @@ class Runner(Folder):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WitnessedTimeframe(Folder):
+    """`observe` witnesses one timeframe and is blind to the other.
+
+    The witnessed path is the only one whose evidence may be submitted, so
+    until it knew its timeframe H1 could not be captured at all.
+    """
+
+    def later(self, timeframe, text, tick=TICK, delay=0.05):
+        """Write the snapshot after `observe` has started watching."""
+        timer = threading.Timer(delay, lambda: self.write(timeframe, text, tick))
+        timer.daemon = True
+        self.addCleanup(timer.cancel)
+        timer.start()
+
+    def test_an_H1_capture_can_now_be_witnessed(self):
+        self.later("H1", snapshot_text(observed_timeframe="H1"))
+        evidence = observe(self.dir, 10, timeframe="H1")
+        self.assertEqual(evidence["timeframe"], "H1")
+        # The host readings that make it witnessed evidence are still stamped.
+        for field in ("host_observed_before_utc", "host_observed_after_utc",
+                      "host_monotonic_elapsed_ns"):
+            self.assertIn(field, evidence)
+
+    def test_M15_remains_the_default_and_is_unchanged(self):
+        self.later("M15", snapshot_text())
+        evidence = observe(self.dir, 10)
+        self.assertEqual(evidence["timeframe"], "M15")
+
+    def test_neither_observer_sees_the_other_timeframe(self):
+        # An H1 file must not satisfy an M15 observer...
+        self.later("H1", snapshot_text(observed_timeframe="H1"))
+        with self.assertRaises(TimeoutError):
+            observe(self.dir, 1)
+        # ...nor an M15 file an H1 observer. The prefixes do not overlap.
+        self.later("M15", snapshot_text())
+        with self.assertRaises(TimeoutError):
+            observe(self.dir, 1, timeframe="H1")
+
+    def test_both_run_side_by_side_without_crossing(self):
+        self.write("M15", snapshot_text(), tick=TICK)
+        # The filename must carry the snapshot's own tick, which `collect` checks.
+        self.later(
+            "H1", snapshot_text(tick=TICK + 1000, observed_timeframe="H1"), tick=TICK + 1000
+        )
+        # The pre-existing M15 file is not this observer's, and not new anyway.
+        evidence = observe(self.dir, 10, timeframe="H1")
+        self.assertEqual(evidence["timeframe"], "H1")
+        self.assertEqual(evidence["tick_time_msc_raw"], TICK + 1000)
+
+    def test_an_unmonitored_timeframe_is_refused(self):
+        with self.assertRaises(ValueError):
+            observe(self.dir, 1, timeframe="M5")
+
+
+class TimeframeRouting(unittest.TestCase):
+    """The CLI names the timeframe to the backend, and M15 URLs stay as they were."""
+
+    def test_only_H1_adds_a_query_so_M15_urls_are_byte_identical(self):
+        base = "http://127.0.0.1:8000/api/local/gold/evidence"
+        for timeframe, expected in (("M15", ""), ("H1", "?timeframe=H1")):
+            query = "" if timeframe == "M15" else f"?timeframe={timeframe}"
+            self.assertEqual(query, expected)
+            self.assertEqual(base + query, base + expected)

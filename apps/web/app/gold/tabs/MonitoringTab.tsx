@@ -6,6 +6,8 @@ import { control, focusRing } from "../ui";
 
 const tone: Record<View["verification"], string> = {
   VERIFIED: "border-emerald-500 bg-emerald-500/10 text-emerald-200",
+  // Valid, but corroborated by nothing: its own colour, not the green one.
+  BROKER_VERIFIED: "border-sky-500 bg-sky-500/10 text-sky-200",
   MISMATCH: "border-red-500 bg-red-500/10 text-red-200",
   STALE: "border-amber-500 bg-amber-500/10 text-amber-200",
   UNAVAILABLE: "border-border bg-muted text-foreground",
@@ -81,7 +83,8 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
       <button type="button" disabled={busy} onClick={() => run("check")}
         className={`${control} bg-primary text-primary-foreground`}>Check Now {timeframe}</button>
       <button type="button"
-        disabled={busy || !view || view.running || view.verification !== "VERIFIED"}
+        disabled={busy || !view || view.running
+          || !["VERIFIED", "BROKER_VERIFIED"].includes(view.verification)}
         onClick={() => run("start")}
         className={`${control} border border-border`}>Start {timeframe} monitoring</button>
       <button type="button" disabled={busy || !view || !view.running} onClick={() => run("stop")}
@@ -120,6 +123,7 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
       <div className={`rounded-lg border-l-4 p-4 ${tone[view.verification]}`} role="status" aria-live="polite">
         <p className="text-sm font-medium">Last completed {timeframe} candle verification</p>
         <p className="text-lg font-semibold">{view.simulated ? `SIMULATED ${view.verification}` : view.verification}</p><p>{view.reason}</p>
+        <p className="mt-1 text-sm">Bukti broker: {view.broker_evidence_status ?? "UNVERIFIED"} · Referensi: {view.reference_status ?? "UNVERIFIED"} · Kelayakan Demo: {view.trade_eligible === true ? "ELIGIBLE" : "BLOCKED"}</p>
         {view.simulated && <p className="mt-1 text-sm font-semibold">Synthetic prices and UTC mapping. This is not Monex or Twelve Data verification.</p>}
         {view.checked_at_utc && <p className="mt-1 text-xs">Checked: {formatUtcTimestamp(view.checked_at_utc, true)}</p>}
       </div>
@@ -151,13 +155,13 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
           <h2 id="reference-heading" className="font-semibold">Twelve Data reference</h2>
           {view.reference ? <dl className="mt-3 grid grid-cols-2 gap-2 text-sm">
             <dt>Source</dt><dd className="break-words">{view.reference.provider} / {view.reference.symbol}</dd>
-            <dt>Reference price basis</dt><dd>{view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
+            <dt>Basis harga referensi</dt><dd>{view.reference.price_basis ?? "UNKNOWN / UNVERIFIED"}</dd>
             <dt>Closed {timeframe} UTC</dt><dd className="break-words">{formatUtcTimestamp(view.reference.open_utc, true)}</dd>
             <dt>Close</dt><dd className="break-words">{view.reference.close}</dd>
             <dt>Absolute OHLC differences</dt><dd className="break-words">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
-            <dt>Signed OHLC (broker − MID)</dt><dd className="break-words">{view.signed_differences ? Object.entries(view.signed_differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
+            <dt>Selisih OHLC bertanda (broker − referensi)</dt><dd className="break-words">{view.signed_differences ? Object.entries(view.signed_differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
           </dl> : <p className="mt-2 text-sm">Run Check Now after broker evidence arrives.</p>}
-          <p className="mt-2 text-xs text-muted-foreground">Broker BID/LAST and reference MID are distinct feeds. No price or half-spread correction is applied.</p>
+          <p className="mt-2 text-xs text-muted-foreground">OHLC broker BID/LAST dan referensi Twelve Data berasal dari feed berbeda. Basis BID/MID referensi tidak dinyatakan; tidak ada penyesuaian spread.</p>
         </section>
       </div>
       <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="decision-heading">
@@ -165,6 +169,8 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
         <p className="mt-2 text-sm">{view.decision ? `${view.decision.direction} · ${formatUtcTimestamp(view.decision.latest_observation, true)} · entry ${view.decision.entry ?? "—"}` : "Unavailable"}</p>
         <p className="mt-2 text-sm">Alert: {view.alert}. Delivery: {view.delivery}. Device: {view.device_bound ? "bound" : "not verified"}.</p>
         <p className="mt-2 text-sm">Broker Bid/Ask and spread for alerts: {view.quote_eligibility ?? "UNVERIFIED"}. Bar verification alone does not authorize an alert.</p>
+        {view.verification === "BROKER_VERIFIED" && <p className="mt-2 text-sm">Broker-first: this decision came from the broker&apos;s own candles and was compared with no external provider. It can start and run monitoring; it never alerts and never becomes an order.</p>}
+        {view.candle_history && <p className="mt-2 text-sm">Riwayat candle: {view.candle_history.CAPTURE} captured live, {view.candle_history.BOOTSTRAP} bootstrapped from an owner-attested chart export. The decided candle itself is always a live capture.</p>}
         {view.handoff_withdrawal_failed ? <p role="alert" className="mt-2 rounded-md border border-destructive px-3 py-2 text-sm break-words">Cancelled, but the exported alert file could not be removed: {view.handoff_withdrawal_failed}. Delete it yourself before running the sender.</p> : null}
         <label className="mt-4 flex items-start gap-3 text-sm">
           <input type="checkbox" checked={view.consent} disabled={busy} onChange={(event) => run("consent", event.target.checked)} className={`mt-0.5 size-6 shrink-0 ${focusRing}`} />

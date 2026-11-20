@@ -1,5 +1,23 @@
 # Current Phase
 
+**VSignal Phase 2 LIVE PASS and Phase 3 Gate 4C LIVE PASS (20 Nov 2026).**
+The accepted 19 Nov autonomous Monex-Demo session produced two natural AUTO
+M15 SELL fills, both closed at broker TP: tickets 111092384 and 111097691,
+immutable receipts `FILLED / DONE 10009`, and reconciled net P/L USD +12.08.
+The max-two exposure cap, TP cooldown and 21:55 WIB independent safe pause
+worked. The 20 Nov owner-authorized read-only isolated-terminal recovery test
+restored a fresh account-bound EA book and engine relay after a terminal-only
+restart, then recorded unique `BROKER_VERIFIED` M15 cycles at 10:00/10:15 WIB
+and one H1 cycle at 11:00 WIB. NTP drift was 0.128 s. There were zero new
+intents, commands, orders or broker deals. At 11:03:30 WIB the test paused:
+monitoring OFF, kill ON, execution DISABLED, approvals revoked, agent stopped
+and Demo account flat. Phase 3 live acceptance is PASS on the combined evidence;
+this does not authorize deployment or future Demo execution. Raw proof remains
+outside Git under `../Phase3-Demo-UAT-Evidence-20261118/`, including
+`gate4c-readonly-h1-final-20261120.private.json`,
+`gate4c-readonly-recovery-20261120.private.jsonl`, and
+`gate4c-evening-pause-1103.private.json`.
+
 **A2C — Chart Review Interpretation v0.2 = `AUTHORIZED / IMPLEMENTATION
 (PARALLEL NON-RELEASE WORKSTREAM)` (owner authorization, 2026-11-16).**
 Phase prompt:
@@ -44,6 +62,178 @@ remains a valid, supported, replayable contract, which is why every v0.2
 field is nullable or empty-defaulted. A2C is a **non-release** workstream:
 local implementation and local verification only, with no push, merge or
 deployment authorized by this entry.
+
+**Historical Gate 4C offline recovery checkpoint (20 Nov 2026): PARTIAL; live execution
+remains stopped.** The 19 Nov evening session's two natural AUTO M15 SELLs
+closed at TP; immutable broker receipts report `FILLED / DONE 10009`, and
+broker history and ledger agree on tickets 111092384 and 111097691 and net
+USD +12.08. The ledger's mutable `retcode` was corrected from
+`QUEUED_UNCONFIRMED` to `DONE 10009` for both rows after checking receipt,
+VSignal comment, broker position ID, TP deal and unchanged gross/fees/net.
+Future reconciliation now performs this transition after a confirmed receipt,
+including CLOSED rows left by a restart. Raw repair proof is outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/gate4c-retcode-repair.private.json`.
+
+During MT5 disconnection, the EA book aged beyond the backend's 30-second
+observation bound and bridge relay attempts returned 422. The host bridge now
+checks account binding and both export/tick timestamps on every read, avoids
+relaying a stale book, and retries only a newer EA publication. The 21:30 and
+21:45 M15 captures failed the unchanged five-second capture age limit: the
+agent armed its challenge at boundary +1 s, while the EA published near +5–6 s.
+The MT5 agent now defaults to a +3 s challenge grace; the existing CLI remains
+explicitly configurable, and missing/delayed publications still fail closed.
+The 21:49 collector web-session expiry now invokes the independent local safe
+pause instead of retrying 401 indefinitely. This does not renew Demo authority.
+Targeted offline broker-state, scheduler, capture freshness, agent and receipt
+tests passed. No live revalidation, order, runtime restart or authorization
+was performed. A separately authorized Gate 4C session must prove the repaired
+recovery with real EA timing before PASS.
+
+**Quote readiness repair (19 Nov 2026, read-only):** A five-minute isolated
+Monex-Demo timing probe collected 299 samples and 15 bound state relays with
+zero relay errors. Broker tick age was 0.91–5.883 s (median 3.459 s); 53
+samples exceeded the unchanged five-second execution guard. Every EA export
+contained a tick in the same whole second, so market inactivity was not the
+cause. EA file publication followed its whole-second `read_at_utc` by about
+0.904 s; agent pickup of the latest file took 0.806 s median, 4.91 s max;
+engine persistence after relay began took 5.71 ms median, 14.62 ms max.
+The background relay ran every ~20.1 s because the 15 s bridge throttle was
+checked on a 10 s host loop. The execution-cycle path already bypasses that
+throttle; the failed one-shot startup preflight caught the EA timer just
+before its next five-second publication. Startup now waits up to 120 s for a
+fresh, account-bound tick and relays that exact book before kill can be
+released. Timeout or invalid evidence fails closed. The live five-second
+execution guard, observation bound and order safeguards are unchanged. Probe
+cleanup restored kill ON, execution DISABLED, and no approvals or command.
+Raw timing evidence is outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/gate4c-quote-probe.private.jsonl`.
+Gate 4C remains PARTIAL pending a new authorized live session.
+
+**Latest Gate 4C checkpoint (19 Nov 2026, after mandatory 15:45 WIB pause):
+PARTIAL; live execution remains stopped.** The independent pause engaged kill,
+disabled execution and monitoring, and removed Demo approvals at 15:44:45 WIB.
+The bound Monex-Demo account `****258` was flat with no pending order or
+VSignal command. No Gate 4C order reached MT5. The agent has been stopped;
+engine and web remain available only for offline checks. Do not resume live
+execution until the owner confirms arrival home and authorizes a new session.
+
+From 13:36 to the pause, eight M15 candles were `BROKER_VERIFIED NO_TRADE` and
+two H1 candles were `BROKER_VERIFIED SELL`. Both H1 AUTO intents were refused
+before command publication because the engine's Demo quote was over five
+seconds old. There were zero Gate 4C fills, closures or P/L changes. The
+apparently reversed stop/target distances in those ledger rows were a display
+error: `entry` held a conservative risk anchor two price units away from the
+broker quote. Actual planning used stop 4 and target 6 for both sides. The
+ledger now stores and shows the planned quote separately; no risk bound changed.
+The bridge refreshes the latest EA book before cycle observation; the five
+second quote guard remains. Agent degradation logs now carry timestamps and
+reason codes. Old logs lack both, so individual `CycleUnavailable` entries
+cannot all be assigned to the active window; the approved 15:45 revocation
+explains post-pause refusals. The three collector errors coincided with brief
+terminal account unavailability and did not create an in-session missed bar.
+Existing dashboard MISSED records all precede 13:36; the active agent's D5
+counters ended at zero missed bars and zero consecutive unhealthy cycles.
+The Next local origin and login error handling are repaired and confirmed in
+browser checks. Raw evidence remains outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118/`. Gate 4C live acceptance has not passed.
+
+## Earlier checkpoints (retained for lineage)
+
+**Phase 3 Gate 4B LIVE PASS, Gate 4C preparation pending (earlier 19 Nov 2026).** The
+isolated Monex-Demo account filled one approved 0.01-lot XAUUSD.m SELL at
+3728.80 (order/position 110963412, deal 109422442, FOK/DONE 10009), with
+broker-side SL 3733.06 and TP 3723.06. The owner manually closed only that
+position at 3729.05 (deal 109422802). Full broker history and the authenticated
+ledger now agree: flat account, `CLOSED`, exit `OTHER`, gross −USD 0.25, actual
+entry+exit fees USD 0.10, net −USD 0.35. The balance fell by USD 0.35.
+No duplicate command or order. Kill ON, execution DISABLED, approvals revoked,
+engine and agent stopped, no-send EA attached, Algo Trading OFF. Raw evidence
+remains outside Git in `../Phase3-Demo-UAT-Evidence-20261118`.
+
+**Gate 4C calibration required:** the live broker charged USD 0.05 per side
+for 0.01 lot, equivalent to USD 5.00 per lot per side. The Gate 4B input of
+USD 1.00 per lot understated fees; the actual trade still stayed within the
+approved USD 6.02 planned loss cap. Update the owner-approved broker fee and
+compile the 342e58c send build before autonomous Demo authorization. Natural
+eligible M15/H1 signals only; no Gate 4C execution has started.
+
+**19 Nov Gate 4B preparation:** The exact no-send and send-gated 5725e66 EA
+builds compiled with zero errors and warnings; the send build is attached
+only to the isolated Demo chart. The authenticated engine and agent ran with
+kill ON, execution DISABLED and D5 3/2/1. Two fresh approvals produced no
+terminal command or broker order: G was refused for a stale engine snapshot;
+H was blocked by the durable per-user claim from an earlier `NOT_PLACED`
+attempt. Both intents have complete flat-history/no-command evidence and
+are reconciled `NOT_PLACED` or `REFUSED_BY_ADAPTER`; both approvals are
+consumed. The private one-use script now publishes a fresh terminal state
+before submit. Durable claims now key by unique review ID, preserve legacy
+claims, and refuse a fresh claim while a prior command is in flight. Targeted
+claim tests pass. A fresh Gate 4B approval is required; Gate 4C remains closed.
+
+**19 Nov price-contract repair, offline only:** Gate 4B remains PARTIAL. The
+last command was refused `QUOTE_MOVED` before claim after 3.279 s from engine
+queue to EA; fixed 20 points covered only 0.20 price units. The engine,
+agent and EA now share an owner-configured two-hop point bound, broker tick
+grid/mode/spread checks and worst-case protective-stop cash risk. Moving-quote
+and targeted HTTP tests pass. The revised EA has not been compiled or
+installed: the local Wine compiler failed to start (`server_mach_port`).
+Execution remains disabled, kill ON, and no approval or order was reused.
+Compile the exact revision before requesting new Gate 4B order authority.
+
+**Phase 3 Full Auto Trading Demo: LIVE UAT PARTIAL (2026-11-19).**
+Gate 4A passed on the isolated Monex-Demo terminal. Gate 4B has no broker
+execution proof: six bounded transport intents were reconciled as
+`NOT_PLACED` after command expiry, complete flat broker history and absent
+durable EA claims. In the first five, the last two commands reached the EA but
+were not claimed. The pre-claim cause was proven offline: all five
+intents requested IOC while the broker reports FOK-only filling flags (`1`).
+The bridge now exports filling and stop rules, plans supported FOK, and records
+explicit refusal codes. Both read-only and send-gated EA builds compiled with
+zero errors or warnings; no-send contract checks cover fresh and stale ticks.
+On 19 November a separately approved bounded SELL produced one FOK command;
+the EA recorded `QUOTE_MOVED` before its durable claim. No order, deal or
+position appeared. Complete flat history through command expiry supported
+`NOT_PLACED`; no retry occurred. Gate 4C remains unauthorized and unstarted. The
+kill switch is ON, the send EA and diagnostic sample command are removed, and
+the isolated terminal, engine and agent are stopped. The read-only EA and
+startup files are restored. A fresh one-order approval is required before
+any new Gate 4B submission. Raw evidence stays outside Git in
+`../Phase3-Demo-UAT-Evidence-20261118`; see
+`docs/HANDOFF_CODEX_PHASE3_DEMO.md` for sanitized details.
+
+**Offline implementation checkpoint (2026-11-18):**
+The canonical `codex/phase2-unified` lineage now contains the Gate 4A–4C
+implementation in one engine, web UI, scheduler, device-bound MT5 agent and
+account-wide execution ledger. The separate broker-first Demo execution
+approval does not change a `BROKER_VERIFIED` monitoring verdict into
+`VERIFIED`. New accounts start with execution off and the kill switch on.
+M15/H1 paper execution, risk guards, reconciliation, restart safety, owned
+24-hour closes and authenticated Start/Pause/Stop are verified offline, with
+real HTTP and browser journeys. Default Demo sending remains disabled in the
+engine, host bridge and EA source; no order was sent. See
+`docs/HANDOFF_CODEX_PHASE3_DEMO.md` for the evidence and the consolidated
+live Gate 4A–4C authorization requirements. Phase 2 live PASS below remains
+accepted; this checkpoint authorizes no push, merge, VPS deployment, or live
+Demo order.
+
+**Phase 2 Auto Monitoring: LIVE ACCEPTANCE PASS (2026-11-17, owner accepted).**
+Canonical branch `codex/phase2-unified`, accepted implementation SHA
+`165ffee17143fc4f5f049e17978e5aad1618c9e2`. The authorized read-only
+Monex-Demo UAT used web `:3017`, engine `:8018`, email/password login, the
+device-bound MT5 agent, and real M15/H1 candle boundaries. Automatic history
+bootstrap imported 191 M15 and 197 H1 bars; 7 M15 and 3 H1 distinct bars
+received `BROKER_VERIFIED` monitoring cycles. Check Now, dashboard refresh,
+account isolation, policy expiry, Stop, and agent revocation were observed.
+Host-clock offset was 0.020 s and the longest recorded observation was 4.97 s
+against the approved 120 s bound. One M15 bar was marked `MISSED`; later
+automatic cycles recovered and the count stayed within the D5 limit of 2
+(other D5 limits: 3 consecutive mismatches, 1 provider call/day; actual
+external provider calls: 0). Execution remained disabled, kill switch on;
+zero orders, auto-order attempts, and notifications. The isolated terminal
+and local runtimes were stopped. Sanitized details are in
+`docs/HANDOFF_CODEX_PHASE2.md`; raw evidence is in the restricted local
+`../Phase2-UAT-Evidence-20261117` directory, outside Git. This acceptance
+authorizes no merge or deployment.
 
 **Latest merged-main handoff (A13A design only):** A12B–A12F are merged
 through `df4b03e1baf89d891bc3f89f079c567a982db398`; older A12

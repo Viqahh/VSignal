@@ -23,6 +23,7 @@ This adapter is not wired into any route.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Literal
@@ -146,12 +147,20 @@ def build_order_request(
     min_stop_distance: Decimal = Decimal("0"),
     filling: Literal["ORDER_FILLING_IOC", "ORDER_FILLING_FOK"] = "ORDER_FILLING_IOC",
     deviation: int = DEFAULT_DEVIATION_POINTS,
+    tick_size: Decimal | None = None,
 ) -> Mt5OrderRequest:
     """Validate and build one broker-native market entry. Raises `ValueError` on any defect."""
     if direction not in ("BUY", "SELL"):
         raise ValueError("direction must be BUY or SELL")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", spec.symbol):
+        raise ValueError("invalid broker symbol")
     if not spec.trade_allowed:
         raise ValueError(f"trading is not permitted on {spec.symbol}")
+    if any(not value.is_finite() for value in (
+        lot, sl, tp, quote.bid, quote.ask, spec.volume_min, spec.volume_step,
+        spec.volume_max, min_stop_distance,
+    )) or spec.volume_step <= 0 or spec.volume_min <= 0 or min_stop_distance < 0:
+        raise ValueError("order values or broker specification are invalid")
     if lot < spec.volume_min or lot > spec.volume_max:
         raise ValueError(f"volume {lot} outside [{spec.volume_min}, {spec.volume_max}]")
     if lot % spec.volume_step != 0:
@@ -164,6 +173,10 @@ def build_order_request(
     price = quote.ask if direction == "BUY" else quote.bid
     exit_side = quote.bid if direction == "BUY" else quote.ask
     price, sl, tp = (_normalize(item, spec.digits) for item in (price, sl, tp))
+    if tick_size is not None and (tick_size <= 0 or any(
+        item % tick_size != 0 for item in (price, sl, tp)
+    )):
+        raise ValueError("entry, stop or target is off the broker tick grid")
     if sl <= 0 or tp <= 0:
         raise ValueError("a protective stop and a target are both required")
     if direction == "BUY" and not sl < exit_side < tp:

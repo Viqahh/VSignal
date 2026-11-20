@@ -40,7 +40,17 @@ export type View = {
   running: boolean;
   consent: boolean;
   device_bound: boolean;
-  verification: "VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
+  // BROKER_VERIFIED is the broker-first verdict: the capture is valid and the
+  // decision came from the broker's own candles. It is deliberately not
+  // VERIFIED, which means a second source corroborated the broker.
+  verification: "VERIFIED" | "BROKER_VERIFIED" | "MISMATCH" | "STALE" | "UNAVAILABLE";
+  broker_evidence_status?: "BROKER_EVIDENCE_VALID" | "UNVERIFIED" | "STALE";
+  reference_status?: "REFERENCE_AGREEMENT" | "REFERENCE_MISMATCH" | "NOT_COMPARED"
+    | "UNVERIFIED" | "STALE";
+  // Broker-only path only: how much of the decided series this engine
+  // witnessed itself, and how much the owner attested from a chart export.
+  candle_history?: { CAPTURE: number; BOOTSTRAP: number };
+  trade_eligible?: boolean;
   reason: string;
   broker: null | { server: string; symbol: string; bid: string; ask: string;
     chart_price_basis?: "BID" | "LAST" | null;
@@ -50,7 +60,7 @@ export type View = {
     running_open_server?: string; session_gap?: boolean;
     capture_after_utc?: string | null };
   reference: null | { provider: string; symbol: string; open_utc: string; close: string;
-    price_basis?: "MID" };
+    price_basis?: "BID" | "ASK" | "MID" | "LAST" | "UNSPECIFIED" };
   decision: null | { direction: string; generated_at: string; latest_observation: string;
     entry: string | null };
   differences?: Record<string, string>;
@@ -90,6 +100,7 @@ export type Order = {
   direction: string;
   lot: string;
   entry: string | null;
+  planned_entry?: string | null;
   sl: string | null;
   tp: string | null;
   status: string;
@@ -105,8 +116,8 @@ export type Order = {
   fees: string | null;
   net: string | null;
   /** Absent on ledgers written before G6, which were all M15 and manual. */
-  timeframe?: "M15" | "H1";
-  origin?: "MANUAL" | "AUTO";
+  timeframe?: "M15" | "H1" | "SMOKE";
+  origin?: "MANUAL" | "AUTO" | "DEMO_ONLY_UAT" | "DEMO_TRANSPORT_SMOKE";
 };
 
 export type AutoTimeframe = "M15" | "H1";

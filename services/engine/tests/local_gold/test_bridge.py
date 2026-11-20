@@ -165,14 +165,14 @@ def test_watched_disconnect_reports_failure_only_with_explicit_post(monkeypatch,
             return self
         def __exit__(self, *_args):
             pass
-    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _: (_ for _ in ()).throw(
+    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _, **__: (_ for _ in ()).throw(
         ValueError("no connected snapshot")))
     monkeypatch.setattr("mt5.local_gold_bridge.urlopen", lambda request, timeout: (
         called.append(request.full_url), Reply())[1])
     monkeypatch.setenv("VSIGNAL_LOCAL_GOLD_BRIDGE_TOKEN", "b" * 32)
     monkeypatch.setattr("sys.argv", ["bridge", "--watch", str(tmp_path), "--post"])
     assert main() == 2
-    assert called == ["http://127.0.0.1:8000/api/local/gold/failure"]
+    assert called == ["http://127.0.0.1:8018/api/local/gold/failure"]
 
 
 def test_absent_and_malformed_snapshots_report_different_source_failures(
@@ -199,13 +199,13 @@ def test_absent_and_malformed_snapshots_report_different_source_failures(
     monkeypatch.setattr("sys.argv", ["bridge", "--watch", str(tmp_path), "--post"])
 
     # Nothing is ever written: the source is unavailable, not invalid.
-    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _: (_ for _ in ()).throw(
+    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _, **__: (_ for _ in ()).throw(
         TimeoutError("no new snapshot observed")))
     assert main() == 2
     assert json.loads(posted[-1])["reason"] == "SOURCE_UNAVAILABLE"
 
     # A file appears but never parses: that is a malformed snapshot.
-    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _: (_ for _ in ()).throw(
+    monkeypatch.setattr("mt5.local_gold_bridge.observe", lambda _, **__: (_ for _ in ()).throw(
         ValueError("new snapshot never became readable")))
     assert main() == 2
     assert json.loads(posted[-1])["reason"] == "INVALID_SNAPSHOT"

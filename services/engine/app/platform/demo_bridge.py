@@ -1,0 +1,681 @@
+"""Durable outbound Demo commands and broker evidence, with sending off by default."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_UP, Decimal
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.local_gold_broker import (
+    BrokerAck,
+    BrokerDeal,
+    BrokerPosition,
+    BrokerUnavailable,
+    ExecutionNotAuthorized,
+    Mt5LocalReadOnlyBroker,
+    OrderEvidence,
+    SymbolSpec,
+    settled_commission,
+)
+from app.local_gold_mt5_exec import (
+    DEFAULT_DEVIATION_POINTS,
+    VSIGNAL_MAGIC,
+    build_order_request,
+    classify_retcode,
+    intent_comment,
+)
+
+DEMO_SEND_AUTHORIZED = False
+DEMO_SMOKE_SEND_REVIEW_ID = ""
+COMMAND_LIFETIME = timedelta(seconds=45)
+MAX_STATE_AGE = timedelta(seconds=30)
+
+
+class DemoApproval(BaseModel):
+    """Operator-installed approval, bound to one account and one enrolled device."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    server: str = Field(default="Monex-Demo", min_length=1, max_length=128)
+    symbol: str = Field(default="XAUUSD.m", pattern=r"^[A-Za-z0-9._-]{1,32}$")
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    review_id: str = Field(min_length=8, max_length=128)
+    valid_until_utc: datetime
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_deviation_points: int = Field(ge=0, le=1000)
+    max_spread: Decimal = Field(ge=0)
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_until_utc.tzinfo is not None and now <= self.valid_until_utc
+
+
+class BrokerFirstExecutionApproval(BaseModel):
+    """Separate operator approval to act on broker-first Demo decisions."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: str = Field(min_length=1, max_length=128)
+    symbol: str = Field(min_length=1, max_length=64)
+    timeframes: tuple[Literal["M15", "H1"], ...]
+    target: Literal["SIMULATED", "MT5_DEMO"]
+    review_id: str = Field(min_length=8, max_length=128)
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_concurrent: int = Field(ge=1, le=2)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (not self.timeframes or len(set(self.timeframes)) != len(self.timeframes)
+            or self.valid_from_utc.tzinfo is None
+            or self.valid_until_utc.tzinfo is None
+            or self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= timedelta(hours=8)):
+            raise ValueError("invalid broker-first execution approval")
+        return self
+
+    def current(self, now: datetime, *, mode: str, timeframe: str) -> bool:
+        return (self.valid_from_utc <= now <= self.valid_until_utc
+                and self.target == mode and timeframe in self.timeframes)
+
+
+class DemoUatApproval(BaseModel):
+    """Owner-installed authorization for exactly one canonical Demo decision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    timeframe: Literal["M15", "H1"]
+    bar_open_utc: datetime
+    evidence_nonce: str = Field(min_length=16, max_length=64, pattern=r"^[0-9a-f]+$")
+    policy_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    side: Literal["BUY", "SELL"]
+    canonical_entry: Decimal = Field(gt=0)
+    entry_quote: Decimal = Field(gt=0)
+    lot: Decimal = Field(gt=0)
+    sl: Decimal = Field(gt=0)
+    tp: Decimal = Field(gt=0)
+    max_cash_loss: Decimal = Field(gt=0)
+    max_exposure_lots: Decimal = Field(gt=0)
+    max_spread: Decimal = Field(ge=0)
+    issued_at_utc: datetime
+    valid_until_utc: datetime
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if any(value.tzinfo is None or value.utcoffset() != timedelta(0) for value in (
+            self.bar_open_utc, self.issued_at_utc, self.valid_until_utc
+        )) or not (self.issued_at_utc < self.valid_until_utc <=
+                    self.issued_at_utc + timedelta(minutes=5)):
+            raise ValueError("Demo UAT approval time is invalid")
+        if any(not value.is_finite() for value in (
+            self.canonical_entry, self.entry_quote, self.lot, self.sl, self.tp,
+            self.max_cash_loss, self.max_exposure_lots, self.max_spread,
+        )):
+            raise ValueError("Demo UAT approval amount is invalid")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.issued_at_utc <= now <= self.valid_until_utc
+
+
+class DemoSmokeApproval(BaseModel):
+    """Owner's one-order, account-bound transport check; never an AI decision."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    preview_nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+    side: Literal["BUY", "SELL"]
+    entry_quote: Decimal = Field(gt=0)
+    lot: Decimal = Field(gt=0, le=Decimal("0.01"))
+    sl: Decimal = Field(gt=0)
+    tp: Decimal = Field(gt=0)
+    commission: Decimal = Field(ge=0)
+    max_cash_loss: Decimal = Field(gt=0, le=10)
+    max_spread: Decimal = Field(ge=0, le=Decimal("0.30"))
+    max_deviation_points: int = Field(ge=0, le=1000)
+    preview_issued_at_utc: datetime
+    issued_at_utc: datetime
+    valid_until_utc: datetime
+
+    @model_validator(mode="after")
+    def bounded(self):
+        times = (self.preview_issued_at_utc, self.issued_at_utc, self.valid_until_utc)
+        if (any(value.tzinfo is None or value.utcoffset() != timedelta(0) for value in times)
+            or not (self.preview_issued_at_utc <= self.issued_at_utc
+                    < self.valid_until_utc <= self.preview_issued_at_utc + timedelta(minutes=2))
+            or any(not value.is_finite() for value in (
+                self.entry_quote, self.lot, self.sl, self.tp, self.commission,
+                self.max_cash_loss, self.max_spread,
+            )) or self.commission != Decimal("0.02")):
+            raise ValueError("Demo smoke approval is unbounded or inconsistent")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.issued_at_utc <= now <= self.valid_until_utc
+
+
+class DemoPosition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ticket: str = Field(pattern=r"^[0-9]+$")
+    intent_id: str = Field(default="", max_length=200)
+    intent_comment: str = Field(max_length=31)
+    magic: int
+    direction: str = Field(pattern=r"^(BUY|SELL)$")
+    lot: Decimal = Field(gt=0)
+    entry: Decimal = Field(gt=0)
+    sl: Decimal = Field(ge=0)
+    tp: Decimal = Field(ge=0)
+    opened_utc: datetime
+
+    @model_validator(mode="after")
+    def aware(self):
+        if self.opened_utc.tzinfo is None:
+            raise ValueError("position time must be UTC-aware")
+        return self
+
+
+class DemoClosedDeal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    position_id: str = Field(pattern=r"^[0-9]+$")
+    intent_comment: str = Field(pattern=r"^VSG:[0-9a-f]{16}$")
+    magic: int
+    exit_price: Decimal = Field(gt=0)
+    volume: Decimal = Field(gt=0)
+    exit_reason: str = Field(pattern=r"^(TP|SL|TIME_LIMIT|OTHER)$")
+    closed_utc: datetime
+    gross: Decimal
+    fees: Decimal
+
+    @model_validator(mode="after")
+    def aware(self):
+        if self.closed_utc.tzinfo is None:
+            raise ValueError("deal time must be UTC-aware")
+        return self
+
+
+class DemoSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbol: str = Field(pattern=r"^[A-Za-z0-9._-]{1,32}$")
+    volume_min: Decimal = Field(gt=0)
+    volume_step: Decimal = Field(gt=0)
+    volume_max: Decimal = Field(gt=0)
+    contract_size: Decimal = Field(gt=0)
+    point: Decimal = Field(gt=0)
+    tick_size: Decimal | None = Field(default=None, gt=0)
+    execution_mode: int | None = Field(default=None, ge=0, le=3)
+    digits: int = Field(ge=1, le=8)
+    commission_per_lot: Decimal = Field(ge=0)
+    trade_allowed: bool
+    filling_flags: int | None = Field(default=None, ge=0, le=7)
+    stop_level_points: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def range_is_valid(self):
+        if self.volume_max < self.volume_min:
+            raise ValueError("Demo volume range inverted")
+        return self
+
+
+def demo_order_rules(raw: dict) -> tuple[str, Decimal]:
+    spec = DemoSpec.model_validate(raw)
+    if (spec.filling_flags is None or spec.stop_level_points is None
+        or spec.tick_size is None or spec.execution_mode is None
+        or spec.execution_mode not in (0, 1, 2)
+        or spec.tick_size < spec.point or spec.tick_size % spec.point != 0):
+        raise BrokerUnavailable("Demo execution mode, tick size, filling or stop rule invalid")
+    if spec.filling_flags & 2:
+        filling = "ORDER_FILLING_IOC"
+    elif spec.filling_flags & 1:
+        filling = "ORDER_FILLING_FOK"
+    else:
+        raise BrokerUnavailable("Demo broker supports neither IOC nor FOK")
+    return filling, spec.point * spec.stop_level_points
+
+
+def uat_planned_max_loss(direction: str, lot: Decimal, entry: Decimal, sl: Decimal,
+                         spec: DemoSpec, deviation: int = DEFAULT_DEVIATION_POINTS) -> Decimal:
+    """Conservative stop-out estimate including the permitted entry deviation."""
+    worst = entry + spec.point * deviation * (1 if direction == "BUY" else -1)
+    fee = settled_commission(lot, spec.commission_per_lot, True)
+    return (abs(worst - sl) * lot * spec.contract_size + fee).quantize(
+        Decimal("0.01"), rounding=ROUND_UP)
+
+
+class DemoState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    is_demo: bool
+    server: str
+    login_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    currency: str
+    balance: Decimal
+    equity: Decimal
+    free_margin: Decimal
+    leverage: int = Field(gt=0)
+    read_at_utc: datetime
+    tick_at_utc: datetime
+    bid: Decimal = Field(gt=0)
+    ask: Decimal = Field(gt=0)
+    symbol_spec: DemoSpec
+    positions_total: int = Field(ge=0)
+    pending_orders_total: int = Field(ge=0)
+    positions: list[DemoPosition]
+    history_complete: bool
+    history_from_utc: datetime
+    history_through_utc: datetime
+    closed_deals: list[DemoClosedDeal]
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if (self.is_demo is not True or not self.server
+            or len(self.currency) != 3 or not self.currency.isalpha()
+            or self.ask < self.bid
+            or any(not value.is_finite() or value < 0
+                   for value in (self.balance, self.equity, self.free_margin))
+            or self.positions_total != len(self.positions)
+            or self.history_complete is not True
+            or any(value.tzinfo is None for value in (
+                self.read_at_utc, self.tick_at_utc,
+                self.history_from_utc, self.history_through_utc
+            )) or self.history_from_utc > self.history_through_utc):
+            raise ValueError("invalid Demo terminal state")
+        return self
+
+
+class DemoCommands:
+    """One account's immutable commands and terminal receipts in platform SQLite."""
+
+    def __init__(self, connect, user_id: str) -> None:
+        self.connect = connect
+        self.user_id = user_id
+        with connect() as db:
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS demo_commands (
+                    user_id TEXT NOT NULL, command_id TEXT NOT NULL, intent_id TEXT NOT NULL,
+                    created_utc TEXT NOT NULL, expires_utc TEXT NOT NULL,
+                    request_json TEXT NOT NULL, receipt_json TEXT,
+                    PRIMARY KEY(user_id, command_id), UNIQUE(user_id, intent_id))
+            """)
+
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS demo_uat_claims (
+                    user_id TEXT PRIMARY KEY, review_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL)
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS demo_uat_claims_v2 (
+                    user_id TEXT NOT NULL, review_id TEXT NOT NULL,
+                    intent_id TEXT NOT NULL, PRIMARY KEY(user_id, review_id))
+            """)
+            db.execute("INSERT OR IGNORE INTO demo_uat_claims_v2 "
+                       "SELECT user_id, review_id, intent_id FROM demo_uat_claims")
+
+    def queue(self, intent_id: str, request: dict, now: datetime,
+              review_id: str | None = None,
+              expires_at: datetime | None = None) -> str:
+        if (request.get("uat_only") == "1") != (review_id is not None):
+            raise BrokerUnavailable("Demo UAT command lacks a one-order claim")
+        command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
+        with self.connect() as db:
+            try:
+                if review_id is not None:
+                    if db.execute(
+                        "SELECT 1 FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
+                        "AND expires_utc>=? LIMIT 1", (self.user_id, now.isoformat()),
+                    ).fetchone():
+                        raise BrokerUnavailable("prior Demo command already exists and remains in flight")
+                    db.execute("INSERT INTO demo_uat_claims_v2 VALUES (?, ?, ?)",
+                               (self.user_id, review_id, intent_id))
+                db.execute(
+                    "INSERT INTO demo_commands VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                    (self.user_id, command_id, intent_id, now.isoformat(),
+                     min(now + COMMAND_LIFETIME, expires_at or now + COMMAND_LIFETIME).isoformat(),
+                     json.dumps(request, sort_keys=True)),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise BrokerUnavailable("Demo command or one-order UAT claim already exists") from exc
+        return command_id
+
+    def pending(self, now: datetime) -> list[dict]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT command_id, intent_id, created_utc, expires_utc, request_json "
+                "FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
+                "ORDER BY created_utc LIMIT 10", (self.user_id,),
+            ).fetchall()
+        return [dict(command_id=key, intent_id=intent, created_utc=created,
+                     expires_utc=expires, request=json.loads(raw))
+                for key, intent, created, expires, raw in rows
+                if datetime.fromisoformat(expires) >= now]
+
+    def row(self, command_id: str) -> dict | None:
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT intent_id, created_utc, expires_utc, request_json, receipt_json "
+                "FROM demo_commands WHERE user_id=? AND command_id=?",
+                (self.user_id, command_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return dict(intent_id=row[0], created_utc=row[1], expires_utc=row[2],
+                    request=json.loads(row[3]), receipt=json.loads(row[4]) if row[4] else None)
+
+    def for_intent(self, intent_id: str) -> dict | None:
+        command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
+        return self.row(command_id)
+
+    def intent_for_comment(self, comment: str) -> str | None:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT intent_id FROM demo_commands WHERE user_id=?", (self.user_id,),
+            ).fetchall()
+        matches = [row[0] for row in rows if intent_comment(row[0]) == comment]
+        return matches[0] if len(matches) == 1 else None
+
+    def receipt(self, command_id: str, document: dict) -> None:
+        row = self.row(command_id)
+        if row is None or document.get("command_id") != command_id:
+            raise ValueError("unknown Demo command")
+        if row["receipt"] is not None:
+            if row["receipt"] != document:
+                raise ValueError("conflicting Demo receipt")
+            return
+        code = document.get("retcode")
+        if type(code) is not int:
+            raise ValueError("invalid broker retcode")
+        name, state = classify_retcode(code)
+        if document.get("state") != state or document.get("retcode_name") != name:
+            raise ValueError("receipt classification mismatch")
+        if not all(type(document.get(key)) is str and document[key].isdigit()
+                   for key in ("order_ticket", "deal_ticket", "position_id")
+                   if document.get(key) is not None):
+            raise ValueError("invalid broker identifier")
+        if set(document) != {"command_id", "state", "retcode", "retcode_name",
+                            "order_ticket", "deal_ticket", "position_id", "observed_utc"}:
+            raise ValueError("invalid broker receipt shape")
+        observed = datetime.fromisoformat(document["observed_utc"])
+        if (observed.tzinfo is None or observed < datetime.fromisoformat(row["created_utc"])
+            or observed > datetime.now(UTC) + timedelta(minutes=1)):
+            raise ValueError("receipt precedes command")
+        with self.connect() as db:
+            changed = db.execute(
+                "UPDATE demo_commands SET receipt_json=? WHERE user_id=? AND command_id=? "
+                "AND receipt_json IS NULL", (json.dumps(document, sort_keys=True),
+                                            self.user_id, command_id),
+            ).rowcount
+        if changed != 1 and self.row(command_id)["receipt"] != document:
+            raise ValueError("conflicting Demo receipt")
+
+
+@dataclass
+class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
+    """Read the terminal's full book, and enqueue one account-bound command."""
+
+    path: Path
+    commands: DemoCommands
+    approval: DemoApproval
+    device_id: str
+    now: datetime
+    uat_approval: DemoUatApproval | None = None
+    smoke_approval: DemoSmokeApproval | None = None
+    provenance = "MT5_DEMO"
+
+    def spec(self) -> SymbolSpec:
+        return replace(super().spec(), commission_round_per_side=True)
+
+    def __post_init__(self) -> None:
+        super().__init__(self.path)
+        if self.uat_approval is not None and self.smoke_approval is not None:
+            raise ExecutionNotAuthorized("Demo execution approval types conflict")
+        if self.approval.device_id != self.device_id or (
+            self._data.get("account_binding") != self.approval.account_binding
+        ) or self._data.get("server") != self.approval.server or (
+            self._data.get("broker_utc_offset_seconds") !=
+            self.approval.broker_utc_offset_seconds
+        ) or self._data.get("symbol_spec", {}).get("symbol") != self.approval.symbol:
+            raise ExecutionNotAuthorized("Demo account or device binding mismatch")
+        observed = datetime.fromisoformat(str(self._data.get("read_at_utc")))
+        if observed.tzinfo is None or not timedelta(0) <= self.now - observed <= MAX_STATE_AGE:
+            raise BrokerUnavailable("Demo broker book is stale")
+        tick = datetime.fromisoformat(str(self._data.get("tick_at_utc")))
+        if tick.tzinfo is None or not timedelta(0) <= self.now - tick <= MAX_STATE_AGE:
+            raise BrokerUnavailable("Demo broker tick is stale")
+        if self._data.get("history_complete") is not True:
+            raise BrokerUnavailable("Demo order and deal history is incomplete")
+        if self._data.get("symbol_spec", {}).get("trade_allowed") is not True:
+            raise BrokerUnavailable("Demo symbol is read-only or commission is unreviewed")
+        for row in self._data.get("positions", []):
+            row["intent_id"] = (
+                self.commands.intent_for_comment(row.get("intent_comment", ""))
+                if row.get("magic") == VSIGNAL_MAGIC else ""
+            ) or ""
+        self.positions()  # Unknown exposure must fail before a command is possible.
+        if self.uat_approval is not None or self.smoke_approval is not None:
+            approved = self.uat_approval or self.smoke_approval
+            if (approved.user_id != self.commands.user_id
+                or approved.device_id != self.device_id
+                or approved.account_binding != self.approval.account_binding
+                or approved.account_masked != self._data.get("login_masked")
+                or self._data.get("pending_orders_total") != 0
+                or self._data.get("positions_total") != 0):
+                raise ExecutionNotAuthorized("Demo UAT account is not bound and flat")
+
+    def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
+                   sl: Decimal, tp: Decimal, reference_price: Decimal | None = None) -> BrokerAck:
+        now = datetime.now(UTC)
+        send_enabled = (DEMO_SMOKE_SEND_REVIEW_ID == self.smoke_approval.review_id
+                        if self.smoke_approval is not None
+                        else DEMO_SEND_AUTHORIZED)
+        if not send_enabled or not self.approval.current(now):
+            raise ExecutionNotAuthorized("Demo sending is not authorized")
+        if lot > self.approval.max_lot:
+            raise ExecutionNotAuthorized("lot exceeds Demo approval")
+        quote = self.quote()
+        if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
+            raise ExecutionNotAuthorized("Demo quote is older than five seconds")
+        raw_spec = DemoSpec.model_validate(self._data["symbol_spec"])
+        filling, minimum_stop = demo_order_rules(self._data["symbol_spec"])
+        entry = quote.ask if direction == "BUY" else quote.bid
+        if (quote.ask - quote.bid > self.approval.max_spread
+            or (reference_price is not None and abs(entry - reference_price)
+                > self.approval.max_deviation_points * raw_spec.point)):
+            raise ExecutionNotAuthorized("Demo spread or plan-to-command price movement exceeds approval")
+        request = build_order_request(
+            intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
+            quote=quote, spec=self.spec(), min_stop_distance=minimum_stop,
+            filling=filling, deviation=self.approval.max_deviation_points,
+            tick_size=raw_spec.tick_size,
+        )
+        payload = request.as_dict()
+        # One bound covers plan-to-command movement; the second covers the EA timer.
+        risk_anchor = reference_price if reference_price is not None else entry
+        worst_entry = risk_anchor + (1 if direction == "BUY" else -1) * (
+            2 * self.approval.max_deviation_points * raw_spec.point)
+        worst_loss = uat_planned_max_loss(direction, lot, worst_entry, sl, raw_spec, 0)
+        payload.update(max_spread=str(min(self.approval.max_spread,
+                                          self.smoke_approval.max_spread)
+                                          if self.smoke_approval else self.approval.max_spread),
+                       max_cash_loss=str(worst_loss),
+                       execution_mode=str(raw_spec.execution_mode),
+                       tick_size=str(raw_spec.tick_size))
+        if self.smoke_approval is not None:
+            approved = self.smoke_approval
+            spec = raw_spec
+            cash_loss = worst_loss
+            if (not approved.current(now) or approved.side != direction
+                or approved.lot != lot or lot != Decimal("0.01")
+                or sl - approved.sl != entry - approved.entry_quote
+                or tp - approved.tp != entry - approved.entry_quote
+                or abs(entry - approved.entry_quote) > approved.max_deviation_points * spec.point
+                or approved.max_deviation_points != request.deviation
+                or spec.commission_per_lot != Decimal("1.00")
+                or approved.commission != self.spec().settled_commission(lot)
+                or cash_loss > approved.max_cash_loss
+                or quote.ask - quote.bid > approved.max_spread
+                or intent_id != f"MT5_DEMO:SMOKE:{direction}:{approved.preview_issued_at_utc.isoformat()}"):
+                raise ExecutionNotAuthorized("Demo transport order differs from owner approval")
+            payload.update(uat_only="1", uat_review_id=approved.review_id, smoke_only="1")
+        if self.uat_approval is not None:
+            approved = self.uat_approval
+            entry = quote.ask if direction == "BUY" else quote.bid
+            spec = self.spec()
+            cash_loss = uat_planned_max_loss(
+                direction, lot, entry, sl,
+                DemoSpec.model_validate(self._data["symbol_spec"]), request.deviation,
+            )
+            if (not approved.current(now) or approved.side != direction
+                or approved.server != self.approval.server
+                or approved.symbol != self.approval.symbol
+                or approved.lot != lot or approved.sl != sl or approved.tp != tp
+                or abs(approved.entry_quote - entry) > request.deviation * raw_spec.point
+                or abs(quote.bid - approved.canonical_entry) > Decimal("0.50")
+                or abs(quote.ask - approved.canonical_entry) > Decimal("0.50")
+                or quote.ask - quote.bid > approved.max_spread
+                or lot > approved.max_exposure_lots or cash_loss > approved.max_cash_loss
+                or intent_id != f"MT5_DEMO:{approved.timeframe}:{direction}:{approved.bar_open_utc.isoformat()}"):
+                raise ExecutionNotAuthorized("Demo UAT order differs from owner approval")
+            payload["uat_only"] = "1"
+            payload["uat_review_id"] = approved.review_id
+        command_id = self.commands.queue(
+            intent_id, payload, now,
+            review_id=(self.smoke_approval.review_id if self.smoke_approval else
+                       self.uat_approval.review_id if self.uat_approval else None),
+            expires_at=self.smoke_approval.valid_until_utc if self.smoke_approval else None,
+        )
+        return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
+
+    def close_owned(self, intent_id: str, now: datetime) -> None:
+        """Queue one bounded close for an identified VSignal position, never an unrelated trade."""
+        if not DEMO_SEND_AUTHORIZED or not self.approval.current(now):
+            raise ExecutionNotAuthorized("Demo close sending is not authorized")
+        position = next((p for p in self.positions() if p.intent_id == intent_id), None)
+        if position is None or now - position.opened_utc < timedelta(hours=24):
+            raise BrokerUnavailable("no eligible VSignal position for timed close")
+        key = f"close:{intent_id}"
+        if self.commands.for_intent(key) is not None:
+            return None
+        quote = self.quote()
+        if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
+            raise BrokerUnavailable("Demo close quote is stale")
+        filling, _ = demo_order_rules(self._data["symbol_spec"])
+        raw_spec = DemoSpec.model_validate(self._data["symbol_spec"])
+        if quote.ask - quote.bid > self.approval.max_spread:
+            raise BrokerUnavailable("Demo close spread exceeds approval")
+        self.commands.queue(key, {
+            "action": "TRADE_ACTION_DEAL", "close_only": "1",
+            "symbol": self.spec().symbol, "position": position.ticket,
+            "type": "ORDER_TYPE_SELL" if position.direction == "BUY" else "ORDER_TYPE_BUY",
+            "volume": str(position.lot),
+            "price": str(quote.bid if position.direction == "BUY" else quote.ask),
+            "deviation": self.approval.max_deviation_points, "magic": VSIGNAL_MAGIC,
+            "max_spread": str(self.approval.max_spread),
+            "execution_mode": str(raw_spec.execution_mode),
+            "tick_size": str(raw_spec.tick_size),
+            "comment": intent_comment(intent_id), "type_time": "ORDER_TIME_GTC",
+            "type_filling": filling,
+        }, now)
+        return None
+
+    def quote(self):
+        from app.local_gold_broker import Quote
+
+        return Quote(self._decimal("bid"), self._decimal("ask"),
+                     datetime.fromisoformat(self._data["tick_at_utc"]))
+
+    def account(self):
+        return replace(super().account(), provenance="MT5_DEMO")
+
+    def order_evidence(self, intent_id: str) -> OrderEvidence:
+        command = self.commands.for_intent(intent_id)
+        if command is None:
+            return OrderEvidence("UNKNOWN", detail="No terminal command record")
+        receipt = command["receipt"]
+        comment = intent_comment(intent_id)
+        try:
+            confirmed_retcode = (f"{receipt['retcode_name']} {receipt['retcode']}"
+                                 if receipt and receipt["state"] == "FILLED" else None)
+            positions = self.positions()
+            found = next((p for p in positions if p.intent_id == intent_id), None)
+            if found:
+                return OrderEvidence("OPEN", position=found, retcode=confirmed_retcode)
+            deals = self._data.get("closed_deals", [])
+            if not isinstance(deals, list):
+                raise ValueError("invalid deal history")
+            matching = [raw for raw in deals if raw.get("magic") == VSIGNAL_MAGIC
+                        and raw.get("intent_comment") == comment]
+            if self.commands.intent_for_comment(comment) != intent_id:
+                return OrderEvidence("UNKNOWN", detail="broker comment identity is ambiguous")
+            if matching:
+                ids = {str(raw["position_id"]) for raw in matching}
+                if len(ids) != 1:
+                    return OrderEvidence("UNKNOWN", detail="conflicting broker position identities")
+                volume = sum(Decimal(str(raw["volume"])) for raw in matching)
+                if volume <= 0:
+                    return OrderEvidence("UNKNOWN", detail="invalid close volume")
+                deal = BrokerDeal(
+                    ticket=ids.pop(), intent_id=intent_id,
+                    exit_price=sum(Decimal(str(raw["exit_price"])) * Decimal(str(raw["volume"]))
+                                   for raw in matching) / volume,
+                    exit_reason="SL" if any(raw["exit_reason"] == "SL" for raw in matching)
+                                else "TP" if all(raw["exit_reason"] == "TP" for raw in matching)
+                                else "TIME_LIMIT" if all(raw["exit_reason"] == "TIME_LIMIT"
+                                                         for raw in matching)
+                                else "OTHER" if all(raw["exit_reason"] == "OTHER"
+                                                    for raw in matching)
+                                else "AMBIGUOUS_SL_ASSUMED",
+                    closed_utc=max(datetime.fromisoformat(raw["closed_utc"]) for raw in matching),
+                    gross=sum(Decimal(str(raw["gross"])) for raw in matching),
+                    fees=sum(Decimal(str(raw["fees"])) for raw in matching),
+                )
+                return OrderEvidence("CLOSED", deal=deal, retcode=confirmed_retcode)
+            if receipt and receipt["state"] == "REJECTED" and self._history_covers(command):
+                return OrderEvidence("ABSENT", detail=f"Broker rejected: {receipt['retcode_name']}")
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            return OrderEvidence("UNKNOWN", detail="Broker book or deal history malformed")
+        return OrderEvidence(
+            "UNKNOWN", detail="No matching position or deal; outcome remains unknown"
+        )
+
+    def _history_covers(self, command: dict) -> bool:
+        try:
+            start = datetime.fromisoformat(self._data["history_from_utc"])
+            end = datetime.fromisoformat(self._data["history_through_utc"])
+            return (start.tzinfo is not None and end.tzinfo is not None and
+                    start <= datetime.fromisoformat(command["created_utc"]) <= end)
+        except (KeyError, TypeError, ValueError):
+            return False
+
+    def positions(self) -> tuple[BrokerPosition, ...]:
+        positions = super().positions()
+        for raw, position in zip(self._data["positions"], positions, strict=True):
+            if raw.get("direction") not in ("BUY", "SELL") or (
+                raw.get("intent_id") and
+                raw.get("intent_comment") != intent_comment(raw["intent_id"])
+            ) or not position.lot.is_finite() or position.lot <= 0:
+                raise BrokerUnavailable("invalid Demo position identity or volume")
+        return positions

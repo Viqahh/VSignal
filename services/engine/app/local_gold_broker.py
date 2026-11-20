@@ -21,7 +21,7 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -38,6 +38,13 @@ class BrokerUnavailable(RuntimeError):
     """Raised when the local broker source cannot be read."""
 
 
+def settled_commission(lot: Decimal, per_lot: Decimal, round_per_side: bool = False) -> Decimal:
+    if round_per_side:
+        side = (per_lot * lot / 2).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return side * 2
+    return per_lot * lot
+
+
 @dataclass(frozen=True)
 class SymbolSpec:
     symbol: str
@@ -48,6 +55,10 @@ class SymbolSpec:
     digits: int
     commission_per_lot: Decimal
     trade_allowed: bool
+    commission_round_per_side: bool = False
+
+    def settled_commission(self, lot: Decimal) -> Decimal:
+        return settled_commission(lot, self.commission_per_lot, self.commission_round_per_side)
 
     def as_dict(self) -> dict:
         return {
@@ -59,6 +70,7 @@ class SymbolSpec:
             "digits": self.digits,
             "commission_per_lot": str(self.commission_per_lot),
             "trade_allowed": self.trade_allowed,
+            "commission_round_per_side": self.commission_round_per_side,
         }
 
 
@@ -72,7 +84,7 @@ class AccountSnapshot:
     equity: Decimal
     free_margin: Decimal
     leverage: int
-    provenance: Literal["SIMULATED", "MT5_LOCAL_READ_ONLY"]
+    provenance: Literal["SIMULATED", "MT5_LOCAL_READ_ONLY", "MT5_DEMO"]
     read_at_utc: datetime
 
     def as_dict(self) -> dict:
@@ -134,7 +146,7 @@ class BrokerDeal:
     ticket: str
     intent_id: str
     exit_price: Decimal
-    exit_reason: Literal["TP", "SL", "AMBIGUOUS_SL_ASSUMED"]
+    exit_reason: Literal["TP", "SL", "AMBIGUOUS_SL_ASSUMED", "TIME_LIMIT", "OTHER"]
     closed_utc: datetime
     gross: Decimal
     fees: Decimal
@@ -154,6 +166,7 @@ class OrderEvidence:
     position: BrokerPosition | None = None
     deal: BrokerDeal | None = None
     detail: str = ""
+    retcode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -427,6 +440,24 @@ class SimulatedBroker:
                 deals.append(deal)
                 break
         return tuple(deals)
+
+    def close_owned(self, intent_id: str, now: datetime) -> BrokerDeal | None:
+        """Close only an open position with the ledger's exact intent identity."""
+        position = next((p for p in self.positions() if p.intent_id == intent_id), None)
+        if position is None:
+            return None
+        quote = self.quote()
+        exit_price = quote.bid if position.direction == "BUY" else quote.ask
+        sign = Decimal(1) if position.direction == "BUY" else Decimal(-1)
+        deal = BrokerDeal(
+            ticket=position.ticket, intent_id=intent_id, exit_price=exit_price,
+            exit_reason="TIME_LIMIT", closed_utc=now,
+            gross=((exit_price - position.entry) * sign * position.lot * self.spec().contract_size)
+                  .quantize(Decimal("0.01")),
+            fees=self.spec().settled_commission(position.lot),
+        )
+        self.store.close(deal)
+        return deal
 
     def order_evidence(self, intent_id: str) -> OrderEvidence:
         """What this broker can definitively say about one intent.

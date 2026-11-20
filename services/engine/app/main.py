@@ -84,6 +84,7 @@ from app.api.history import router as history_router
 from app.api.local_gold import router as local_gold_router
 from app.api.local_gold_exec import router as local_gold_exec_router
 from app.api.market_data import router as market_data_router
+from app.api.platform import router as platform_router
 from app.api.scanner import router as scanner_router
 from app.api.snapshot_explanations import router as snapshot_explanations_router
 from app.config import SERVICE_NAME
@@ -114,6 +115,12 @@ app.include_router(cross_asset_analysis_router)
 # enforces loopback and its role-specific bearer token.
 app.include_router(local_gold_router)
 app.include_router(local_gold_exec_router)
+
+# The multi-user platform. Mounted always and inert unless explicitly enabled:
+# every handler checks the enable flag first, then refuses anything but
+# loopback unless the deployment says otherwise, then authenticates the
+# principal. It adds no route to the public surface by being imported.
+app.include_router(platform_router)
 
 # A12B: availability gate, NOT authentication. Never read from shared .env.
 # A13 must approve both access and publication before a public enablement.

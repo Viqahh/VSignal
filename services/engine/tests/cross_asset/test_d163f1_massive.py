@@ -17,6 +17,7 @@ from app.cross_asset.capability import (
     D163F1_PROBE_PLAN,
     FORBIDDEN_INDEX_SUBSTITUTES,
     MASSIVE_CANDIDATES,
+    NEVER_IMPLICIT_PROVIDERS,
     VERIFIED_CAPABILITIES,
     CapabilityEvidence,
     CapabilityStatus,
@@ -298,18 +299,30 @@ def test_d163f1_one_provider_per_ohlc_cell() -> None:
             (record.data_kind, record.timeframe)
             for record in records
             if record.data_kind in ohlc
+            and record.provider not in NEVER_IMPLICIT_PROVIDERS
         ]
         assert len(cells) == len(set(cells)), instrument
 
     by_cell = {
         (record.timeframe): record.provider
         for record in VERIFIED_CAPABILITIES["XAUUSD"]
-        if record.data_kind in ohlc
+        if record.data_kind in ohlc and record.provider not in NEVER_IMPLICIT_PROVIDERS
     }
     assert by_cell["D1"] == "MASSIVE"
     assert {by_cell[tf] for tf in ("M1", "M5", "M15", "M30", "H1", "H4")} == {
         "TWELVE_DATA"
     }
+    # The owner's own terminal is verified for Gold M15/H1 as well, and is
+    # never resolved implicitly -- which is why it cannot make a cell
+    # ambiguous above. Broker-first monitoring names it; nothing else can
+    # land on it.
+    broker = {
+        record.timeframe
+        for record in VERIFIED_CAPABILITIES["XAUUSD"]
+        if record.provider == "MT5_BROKER"
+    }
+    assert broker == {"M15", "H1"}
+    assert "MT5_BROKER" in NEVER_IMPLICIT_PROVIDERS
 
 
 @pytest.mark.parametrize(

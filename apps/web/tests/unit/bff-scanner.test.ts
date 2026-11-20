@@ -97,7 +97,7 @@ describe("GET /api/scanner", () => {
       ),
     );
     const requestedUrl = fetchMock.mock.calls[0][0] as string;
-    expect(requestedUrl).toBe("http://127.0.0.1:8000/api/v1/scanner?timeframe=H1");
+    expect(requestedUrl).toBe("http://127.0.0.1:8018/api/v1/scanner?timeframe=H1");
   });
 
   it("calls upstream with cache: no-store", async () => {

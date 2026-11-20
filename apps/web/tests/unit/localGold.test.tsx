@@ -125,11 +125,11 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText("23 Sep 2026, 07:11:32 UTC")).toBeInTheDocument();
   });
 
-  it.each(["BID", "LAST", null] as const)("shows broker basis %s separately from MID and signed residuals", async (basis) => {
+  it.each(["BID", "LAST", null] as const)("shows broker basis %s separately from unspecified reference and signed residuals", async (basis) => {
     const result = { ...view,
       broker: { server: "Monex-Demo", symbol: "XAUUSD.m", bid: "2500.20", ask: "2500.40",
         chart_price_basis: basis, closed_open_server: "2026-09-23T09:45:00" },
-      reference: { provider: "TWELVE_DATA", symbol: "XAUUSD", price_basis: "MID",
+      reference: { provider: "TWELVE_DATA", symbol: "XAUUSD", price_basis: "UNSPECIFIED",
         open_utc: "2026-09-23T06:45:00Z", close: "2500.60" },
       differences: { close: "0.60" }, signed_differences: { close: "-0.60" },
     };
@@ -142,10 +142,25 @@ describe("owner-local Gold BFF", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
     expect(await screen.findByText(basis ?? "UNKNOWN / UNVERIFIED")).toBeInTheDocument();
-    expect(screen.getByText("MID")).toBeInTheDocument();
+    expect(screen.getByText("UNSPECIFIED")).toBeInTheDocument();
     expect(screen.getByText("close: -0.60")).toBeInTheDocument();
     expect(screen.getByText("close: 0.60")).toBeInTheDocument();
-    expect(screen.getByText(/No price or half-spread correction is applied/)).toBeInTheDocument();
+    expect(screen.getByText(/tidak ada penyesuaian spread/)).toBeInTheDocument();
+  });
+
+  it("shows valid broker evidence and reference mismatch without implying trade eligibility", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ ...view,
+      verification: "MISMATCH", broker_evidence_status: "BROKER_EVIDENCE_VALID",
+      reference_status: "REFERENCE_MISMATCH", trade_eligible: false,
+    }), { status: 200 }));
+    render(<GoldMonitor />);
+    fireEvent.change(screen.getByLabelText("Local owner key"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
+    await openMonitoringTab();
+    expect(screen.getAllByText("MISMATCH").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Bukti broker: BROKER_EVIDENCE_VALID/)).toHaveTextContent("Referensi: REFERENCE_MISMATCH");
+    expect(screen.getByText(/Bukti broker: BROKER_EVIDENCE_VALID/)).toHaveTextContent("Kelayakan Demo: BLOCKED");
+    expect(screen.getByRole("button", { name: "Start M15 monitoring" })).toBeDisabled();
   });
 
   it("warns when an exported alert file could not be taken back", async () => {

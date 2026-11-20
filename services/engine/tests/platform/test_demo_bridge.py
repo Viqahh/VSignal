@@ -1,0 +1,919 @@
+"""Offline terminal protocol and platform lifecycle; never connects to MT5."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+import pytest
+from mt5 import demo_terminal
+
+from app.api import platform as platform_api
+from app.local_gold import ApprovedPolicy, completed_bar, policy_fingerprint
+from app.local_gold_broker import BrokerUnavailable, ExecutionNotAuthorized
+from app.local_gold_exec import ExecSettings, ExecSignal, ExecStore, performance, plan_entry, reconcile, submit
+from app import local_gold_exec
+from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
+from app.platform import config, demo_bridge, pipeline
+from app.platform.alerts import mobile_id_record
+from app.platform.demo_bridge import (
+    BrokerFirstExecutionApproval, DemoCommands, DemoSpec, DemoUatApproval,
+    Mt5DemoBroker, uat_planned_max_loss,
+)
+from app.platform.identity import Store
+from app.platform.workspace import Workspace
+
+BINDING = "a" * 32
+def NOW() -> datetime:
+    return datetime.now(UTC)
+
+
+def state(now: datetime, **changes) -> dict:
+    result = {
+        "account_binding": BINDING, "broker_utc_offset_seconds": 7200,
+        "is_demo": True, "server": "Monex-Demo", "login_masked": "****123",
+        "currency": "USD", "balance": "10000", "equity": "10000", "free_margin": "10000",
+        "leverage": 100, "read_at_utc": now.isoformat(), "tick_at_utc": now.isoformat(),
+        "bid": "2700.00", "ask": "2700.20",
+        "symbol_spec": {"symbol": "XAUUSD.m", "volume_min": "0.01",
+                        "volume_step": "0.01", "volume_max": "20", "contract_size": "100",
+                        "digits": 2, "point": "0.01", "commission_per_lot": "0",
+                        "tick_size": "0.01", "execution_mode": 2,
+                        "trade_allowed": True, "filling_flags": 3,
+                        "stop_level_points": 1},
+        "positions_total": 0, "positions": [], "pending_orders_total": 0,
+        "history_complete": True,
+        "history_from_utc": (now-timedelta(days=1)).isoformat(),
+        "history_through_utc": now.isoformat(), "closed_deals": [],
+    }
+    return {**result, **changes}
+
+
+def setup(account, deployment, monkeypatch):
+    account.enroll_agent()
+    account.heartbeat()
+    monkeypatch.delenv(config.SYNTHETIC_ENV)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    store = Store(config.database())
+    principal = store.session_principal(account.session, NOW())
+    workspace = Workspace.of(principal)
+    approval = demo_bridge.DemoApproval(
+        user_id=principal.user_id, device_id=account.device, account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-test-review",
+        valid_until_utc=NOW()+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    workspace.demo_approval_path().write_text(approval.model_dump_json())
+    workspace.store().set_killed(False)
+    return store, workspace, approval
+
+
+def receipt(command_id: str, code: int, now: datetime, **ids):
+    name, outcome = demo_bridge.classify_retcode(code)
+    return {"command_id": command_id, "state": outcome, "retcode": code,
+            "retcode_name": name, "order_ticket": ids.get("order_ticket"),
+            "deal_ticket": ids.get("deal_ticket"), "position_id": ids.get("position_id"),
+            "observed_utc": now.isoformat()}
+
+
+def test_demo_order_rules_fail_closed_without_broker_capabilities():
+    spec = state(NOW())["symbol_spec"]
+    assert demo_bridge.demo_order_rules(spec | {"filling_flags": 1})[0] == "ORDER_FILLING_FOK"
+    assert demo_bridge.demo_order_rules(spec | {"filling_flags": 2})[0] == "ORDER_FILLING_IOC"
+    with pytest.raises(BrokerUnavailable):
+        demo_bridge.demo_order_rules(spec | {"filling_flags": 0})
+    with pytest.raises(BrokerUnavailable):
+        demo_bridge.demo_order_rules({key: value for key, value in spec.items()
+                                      if key != "filling_flags"})
+    for wrong in ({"execution_mode": 3}, {"tick_size": "0.015"},
+                  {"tick_size": "0.001"}):
+        with pytest.raises(BrokerUnavailable):
+            demo_bridge.demo_order_rules(spec | wrong)
+
+
+def test_new_owner_review_can_follow_expired_resolved_claim_but_never_replay(tmp_path):
+    platform = Store(tmp_path / "platform.sqlite")
+    commands = DemoCommands(platform.open, "a" * 32)
+    now = NOW()
+    request = {"uat_only": "1"}
+    commands.queue("old-intent", request, now - timedelta(minutes=2),
+                   review_id="old-review")
+    with pytest.raises(BrokerUnavailable):
+        commands.queue("replay", request, now, review_id="old-review")
+    commands.queue("new-intent", request, now, review_id="fresh-review")
+    with pytest.raises(BrokerUnavailable, match="in flight"):
+        commands.queue("another-intent", request, now, review_id="another-review")
+
+
+def test_legacy_owner_claim_is_preserved_when_new_review_is_allowed(tmp_path):
+    platform = Store(tmp_path / "platform.sqlite")
+    DemoCommands(platform.open, "a" * 32)
+    with platform.open() as db:
+        db.execute("INSERT INTO demo_uat_claims VALUES (?, ?, ?)",
+                   ("a" * 32, "legacy-review", "resolved-intent"))
+    commands = DemoCommands(platform.open, "a" * 32)
+    with pytest.raises(BrokerUnavailable):
+        commands.queue("replay", {"uat_only": "1"}, NOW(), review_id="legacy-review")
+    commands.queue("fresh-intent", {"uat_only": "1"}, NOW(), review_id="fresh-review")
+
+
+def test_standard_demo_commission_is_rounded_per_settled_side():
+    spec = DemoSpec.model_validate(state(NOW())["symbol_spec"] | {
+        "commission_per_lot": "1.00",
+    })
+    assert uat_planned_max_loss("BUY", Decimal("0.01"), Decimal("2700.20"),
+                                Decimal("2696.20"), spec) == Decimal("4.22")
+    assert uat_planned_max_loss("BUY", Decimal("0.05"), Decimal("2700.20"),
+                                Decimal("2696.20"), spec) == Decimal("21.06")
+
+
+def test_demo_routes_are_closed_by_default(account):
+    account.enroll_agent()
+    assert account.post("/exec/settings", {**account.dashboard()["execution"]["settings"],
+                                           "mode": "MT5_DEMO"}).status_code == 403
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).status_code == 403
+    assert account.post("/exec/demo-uat/submit", {}).status_code == 403
+    assert account.post("/exec/demo-smoke/submit", {}).status_code == 403
+
+
+def test_disabled_execution_still_reads_bound_demo_account(account, deployment, monkeypatch):
+    store, workspace, _ = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", False)
+    ledger = workspace.store()
+    ledger.set_connection({"kind": "MT5_LOCAL"})
+    workspace.demo_state_path().write_text(json.dumps(state(NOW())))
+    broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+    assert broker.account().login_masked == "****123"
+    assert ledger.settings().mode == "DISABLED"
+    assert account.dashboard()["execution"]["account"]["login_masked"] == "****123"
+    assert account.dashboard()["execution"]["connected_account"]["login_masked"] == "****123"
+    with store.open() as db:
+        db.execute("UPDATE agents SET last_seen=NULL WHERE user_id=?", (workspace.user_id,))
+    with pytest.raises(BrokerUnavailable, match="not reporting"):
+        pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+
+
+def test_broker_first_paper_controls_bind_account_and_revoke(account, second_account, deployment,
+                                                             monkeypatch):
+    store, workspace, _ = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", False)
+    monkeypatch.setenv(pipeline.MARKET_DATA_ENV, pipeline.BROKER)
+    assert account.post("/exec/connect", {"kind": "MT5_LOCAL"}).status_code == 200
+    workspace.demo_state_path().write_text(json.dumps(state(NOW())))
+    body = {**account.dashboard()["execution"]["settings"], "mode": "SIMULATED",
+            "auto_timeframes": ["M15", "H1"]}
+    assert account.post("/exec/settings", body).status_code == 200
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
+    approved = BrokerFirstExecutionApproval(
+        user_id=workspace.user_id, device_id=account.device, account_masked="****123",
+        server="Monex-Demo", symbol="XAUUSD.m", timeframes=("M15", "H1"),
+        target="SIMULATED", review_id="phase3-offline-review",
+        valid_from_utc=NOW()-timedelta(minutes=1),
+        valid_until_utc=NOW()+timedelta(hours=1),
+        max_lot=Decimal("0.10"), max_concurrent=2,
+    )
+    workspace.broker_first_execution_path().write_text(approved.model_dump_json())
+    assert account.post("/exec/control", {"action": "START"}).json()["execution"]["settings"]["auto_execute"]
+    own = account.dashboard()["execution"]
+    assert own["account"]["provenance"] == "SIMULATED"
+    assert own["connected_account"]["login_masked"] == "****123"
+    assert second_account.dashboard()["execution"]["connected_account"] is None
+    assert account.post("/exec/control", {"action": "PAUSE"}).json()["execution"]["settings"]["auto_execute"] is False
+    assert account.post("/exec/control", {"action": "STOP"}).json()["execution"]["settings"]["mode"] == "DISABLED"
+    workspace.broker_first_execution_path().write_text(approved.model_copy(update={
+        "valid_from_utc": NOW()-timedelta(hours=2),
+        "valid_until_utc": NOW()-timedelta(hours=1),
+    }).model_dump_json())
+    assert account.post("/exec/settings", body).status_code == 200
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
+    assert account.post("/exec/kill", {"engaged": True}).status_code == 200
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
+
+
+def test_smoke_preview_and_one_use_transport_stay_separate_from_ai(
+    account, second_account, deployment, monkeypatch, tmp_path,
+):
+    store, workspace, base = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", False)
+    monkeypatch.setattr(local_gold_exec, "in_session", lambda *_: True)
+    now = NOW()
+    book = state(now)
+    book["symbol_spec"]["commission_per_lot"] = "1.00"
+    book["symbol_spec"]["filling_flags"] = 1
+    workspace.demo_state_path().write_text(json.dumps(book))
+    ledger = workspace.store()
+    ledger.set_connection({"kind": "MT5_LOCAL"})
+    ledger.save_settings(ExecSettings(mode="DISABLED", auto_execute=False,
+                                      lot_mode="MANUAL", manual_lot=Decimal("0.01"),
+                                      max_exposure_lots=Decimal("0.01"),
+                                      max_spread=Decimal("0.30"), max_trades_per_day=1))
+    preview = account.post("/exec/demo-smoke/preview", {"side": "BUY"})
+    assert preview.status_code == 200, preview.text
+    payload = preview.json()
+    assert payload["origin"] == "DEMO_TRANSPORT_SMOKE" and payload["ai_generated"] is False
+    assert payload["ready"] is True and payload["lot"] == "0.01"
+    assert payload["commission"] == "0.02" and payload["max_cash_loss"] == "4.42"
+    assert payload["reference_status"] == "NOT_APPLICABLE_TRANSPORT_SMOKE"
+    assert second_account.post("/exec/demo-smoke/preview", {"side": "BUY"}).status_code == 409
+    assert account.post("/exec/demo-smoke/submit").status_code == 403
+    approval = demo_bridge.DemoSmokeApproval(
+        user_id=workspace.user_id, device_id=account.device, account_binding=BINDING,
+        account_masked=payload["account_masked"], server="Monex-Demo", symbol="XAUUSD.m",
+        review_id="owner-smoke-offline-001", preview_nonce=payload["preview_nonce"],
+        side="BUY", entry_quote=Decimal(payload["entry_quote"]),
+        lot=Decimal(payload["lot"]), sl=Decimal(payload["sl"]), tp=Decimal(payload["tp"]),
+        commission=Decimal(payload["commission"]),
+        max_cash_loss=Decimal(payload["max_cash_loss"]), max_spread=Decimal("0.30"),
+        max_deviation_points=payload["max_deviation_points"],
+        preview_issued_at_utc=datetime.fromisoformat(payload["preview_issued_at_utc"]),
+        issued_at_utc=NOW(), valid_until_utc=NOW()+timedelta(seconds=45),
+    )
+    workspace.demo_smoke_approval_path().write_text(approval.model_dump_json())
+    workspace.demo_smoke_approval_path().chmod(0o600)
+    monkeypatch.setattr(demo_bridge, "DEMO_SMOKE_SEND_REVIEW_ID", approval.review_id)
+    ledger.set_killed(True)
+    assert account.post("/exec/demo-smoke/submit").status_code == 409
+    assert ledger.orders() == []
+    ledger.set_killed(False)
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.21", ask="2700.41", symbol_spec=book["symbol_spec"])))
+    assert account.post("/exec/demo-smoke/submit").status_code == 409
+    assert ledger.orders() == []
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.15", ask="2700.35", symbol_spec=book["symbol_spec"])))
+    sent = account.post("/exec/demo-smoke/submit")
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["outcome"]["status"] == "UNCERTAIN"
+    assert ledger.orders()[0]["origin"] == "DEMO_TRANSPORT_SMOKE"
+    assert performance(ledger) == {}
+    commands = DemoCommands(store.open, workspace.user_id)
+    pending = commands.pending(NOW())
+    assert len(pending) == 1 and pending[0]["request"]["smoke_only"] == "1"
+    assert pending[0]["request"]["type_filling"] == "ORDER_FILLING_FOK"
+    assert pending[0]["request"]["price"] == "2700.35"
+    assert pending[0]["request"]["deviation"] == 20
+    assert pending[0]["request"]["max_cash_loss"] == "4.42"
+    assert datetime.fromisoformat(pending[0]["expires_utc"]) <= approval.valid_until_utc
+    ledger.set_killed(True)
+    assert not account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()["commands"]
+    ledger.set_killed(False)
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), tick_at_utc=(NOW()-timedelta(seconds=2)).isoformat(),
+        symbol_spec=book["symbol_spec"])))
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), tick_at_utc=(NOW()-timedelta(seconds=7)).isoformat(),
+        symbol_spec=book["symbol_spec"])))
+    assert not account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.01", ask="2700.21", symbol_spec=book["symbol_spec"])))
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.34", ask="2700.54", symbol_spec=book["symbol_spec"])))
+    assert account.client.get("/api/platform/agent/demo/commands",
+                              headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(state(
+        NOW(), bid="2700.36", ask="2700.56", symbol_spec=book["symbol_spec"])))
+    assert not account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()["commands"]
+    workspace.demo_state_path().write_text(json.dumps(book))
+    with pytest.raises(PermissionError):
+        demo_terminal.write_command(tmp_path, pending[0], binding=BINDING, login="1234")
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_SMOKE_REVIEW_ID", approval.review_id)
+    command_file = demo_terminal.write_command(tmp_path, pending[0], binding=BINDING,
+                                               login="1234")
+    assert b"smoke_only=1" in command_file.read_bytes()
+    assert b"type_filling=ORDER_FILLING_FOK" in command_file.read_bytes()
+    again = account.post("/exec/demo-smoke/submit")
+    assert again.status_code == 409
+    assert len(commands.pending(NOW())) == 1
+    commands.receipt(pending[0]["command_id"], receipt(pending[0]["command_id"], 10012, NOW()))
+    workspace.demo_state_path().write_text(json.dumps(state(NOW(), symbol_spec=book["symbol_spec"])))
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, base, account.device, NOW(),
+                           smoke_approval=approval)
+    assert broker.order_evidence(ledger.orders()[0]["intent_id"]).state == "UNKNOWN"
+    assert len(commands.pending(NOW())) == 0
+    ledger.mark(ledger.orders()[0]["intent_id"], status="CLOSED", net="2.00")
+    assert performance(ledger) == {}
+    assert platform_api._performance(workspace)["by_timeframe"]["M15"]["closed_trades"] == 0
+
+
+def test_smoke_refuses_stale_book_unreviewed_fee_or_pending_order(
+    account, deployment, monkeypatch,
+):
+    _, workspace, _ = setup(account, deployment, monkeypatch)
+    workspace.store().set_connection({"kind": "MT5_LOCAL"})
+    for document in (
+        state(NOW()-timedelta(minutes=1)),
+        state(NOW()),
+        state(NOW(), pending_orders_total=1),
+    ):
+        if document["pending_orders_total"]:
+            document["symbol_spec"]["commission_per_lot"] = "1.00"
+        workspace.demo_state_path().write_text(json.dumps(document))
+        assert account.post("/exec/demo-smoke/preview", {"side": "SELL"}).status_code == 409
+
+
+def test_stale_demo_quote_cannot_queue_order(account, deployment, monkeypatch):
+    store, workspace, approval = setup(account, deployment, monkeypatch)
+    now = NOW()
+    workspace.demo_state_path().write_text(json.dumps(state(
+        now, tick_at_utc=(now - timedelta(seconds=6)).isoformat()
+    )))
+    commands = DemoCommands(store.open, workspace.user_id)
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, approval,
+                           account.device, now)
+    intent = "MT5_DEMO:M15:BUY:stale-quote"
+    with pytest.raises(ExecutionNotAuthorized, match="older than five seconds"):
+        broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.01"),
+                          sl=Decimal("2696"), tp=Decimal("2706"))
+    assert commands.for_intent(intent) is None
+
+
+def test_relayed_moving_quote_passes_only_within_approved_bound(
+    account, deployment, monkeypatch, tmp_path,
+):
+    store, workspace, approval = setup(account, deployment, monkeypatch)
+
+    class Backend:
+        def demo_state(self, raw):
+            workspace.demo_state_path().write_bytes(raw)
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    state_file = tmp_path / demo_terminal.STATE_FILE
+    state_file.write_text(json.dumps(state(NOW(), bid="2700.00", ask="2700.20")))
+    bridge.refresh_state()
+    # The next EA publication moves the bid, while the plan reference stays fixed.
+    state_file.write_text(json.dumps(state(NOW(), bid="2700.80", ask="2701.00")))
+    bridge.refresh_state()
+    commands = DemoCommands(store.open, workspace.user_id)
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, approval,
+                           account.device, NOW())
+    with pytest.raises(ExecutionNotAuthorized, match="price movement"):
+        broker.order_send(intent_id="too-far", direction="SELL", lot=Decimal("0.01"),
+                          sl=Decimal("2704.80"), tp=Decimal("2694.80"),
+                          reference_price=Decimal("2700.00"))
+    assert commands.for_intent("too-far") is None
+    # A plan whose reference remains within its own broker-point allowance queues once.
+    ack = broker.order_send(intent_id="within-bound", direction="SELL",
+                            lot=Decimal("0.01"), sl=Decimal("2704.80"),
+                            tp=Decimal("2694.80"), reference_price=Decimal("2700.70"))
+    assert ack.retcode == "QUEUED_UNCONFIRMED"
+    assert commands.for_intent("within-bound") is not None
+
+
+def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, monkeypatch, tmp_path):
+    store, workspace, base = setup(account, deployment, monkeypatch)
+    now = NOW()
+    workspace.demo_state_path().write_text(json.dumps(state(now)))
+    commands = DemoCommands(store.open, workspace.user_id)
+    bar = completed_bar(now, "M15")
+    approved = DemoUatApproval(
+        user_id=workspace.user_id, device_id=account.device, account_binding=BINDING,
+        account_masked="****123", server="Monex-Demo", symbol="XAUUSD.m",
+        review_id="one-order-offline-test", timeframe="M15", bar_open_utc=bar,
+        evidence_nonce="a" * 32, policy_fingerprint="b" * 64,
+        side="BUY", canonical_entry=Decimal("2700.10"),
+        entry_quote=Decimal("2700.20"), lot=Decimal("0.01"),
+        sl=Decimal("2696"), tp=Decimal("2706"), max_cash_loss=Decimal("5"),
+        max_exposure_lots=Decimal("0.01"), max_spread=Decimal("0.30"),
+        issued_at_utc=now-timedelta(seconds=1),
+        valid_until_utc=now+timedelta(minutes=1),
+    )
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, base, account.device,
+                           now, approved)
+    intent = f"MT5_DEMO:M15:BUY:{bar.isoformat()}"
+    signal = ExecSignal("BUY", bar, Decimal("2700.10"), "MISMATCH", "a" * 32)
+    settings = ExecSettings(mode="MT5_DEMO", lot_mode="MANUAL", manual_lot=Decimal("0.01"))
+    ordinary = plan_entry(store=workspace.store(), broker=broker, settings=settings,
+                          signal=signal, now=now, positions=())
+    uat_plan = plan_entry(store=workspace.store(), broker=broker, settings=settings,
+                          signal=signal, now=now, positions=(), demo_uat=True)
+    assert next(g.state for g in ordinary.gates if g.name == "Execution eligibility") == "BLOCK"
+    assert next(g.state for g in uat_plan.gates if g.name == "Demo-only UAT evidence") == "PASS"
+    ack = broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.01"),
+                            sl=Decimal("2696"), tp=Decimal("2706"))
+    assert ack.retcode == "QUEUED_UNCONFIRMED"
+    assert commands.for_intent(intent)["request"]["uat_only"] == "1"
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    path = demo_terminal.write_command(tmp_path, commands.pending(NOW())[0],
+                                       binding=BINDING, login="1234")
+    assert b"uat_only=1" in path.read_bytes()
+    policy = ApprovedPolicy(
+        approval_id="offline-uat-policy", source_rights_id="offline-only",
+        utc_dst_proof_id="offline-only", chart_price_basis="BID",
+        reference_price_basis="BID", reference_basis_proof_id="offline-only",
+        broker_utc_offset_seconds=7200,
+        valid_from_utc=now-timedelta(hours=1), valid_until_utc=now+timedelta(hours=1),
+        max_bridge_lag_seconds=1, max_quote_age_seconds=5,
+        max_bar_age_seconds=120, max_reference_age_seconds=120,
+        max_price_delta=Decimal("0.50"), alert_expiry_seconds=60,
+        cooldown_seconds=0, max_monitor_gap_seconds=1200,
+    )
+    workspace.policy_path("M15").write_text(policy.model_dump_json())
+    approved = approved.model_copy(update={"policy_fingerprint": policy_fingerprint(policy)})
+    workspace.demo_uat_approval_path().write_text(approved.model_dump_json())
+    workspace.demo_uat_approval_path().chmod(0o600)
+    ledger = workspace.store()
+    ledger.set_connection({"kind": "MT5_LOCAL"})
+    ledger.save_settings(settings)
+    delivered = account.client.get("/api/platform/agent/demo/commands",
+                                   headers=account.agent_headers()).json()
+    assert delivered["state"] == "READY" and len(delivered["commands"]) == 1
+    workspace.demo_state_path().write_text(json.dumps(state(NOW(), pending_orders_total=1)))
+    occupied = account.client.get("/api/platform/agent/demo/commands",
+                                  headers=account.agent_headers()).json()
+    assert occupied["commands"] == []
+    workspace.demo_state_path().write_text(json.dumps(state(NOW())))
+    workspace.demo_uat_approval_path().unlink()
+    revoked = account.client.get("/api/platform/agent/demo/commands",
+                                 headers=account.agent_headers()).json()
+    assert revoked["commands"] == []
+    with pytest.raises(BrokerUnavailable, match="already exists"):
+        Mt5DemoBroker(workspace.demo_state_path(), DemoCommands(store.open, workspace.user_id),
+                      base, account.device, NOW(), approved).order_send(
+            intent_id=intent, direction="BUY", lot=Decimal("0.01"),
+            sl=Decimal("2696"), tp=Decimal("2706"))
+    with pytest.raises(BrokerUnavailable, match="in flight"):
+        DemoCommands(store.open, workspace.user_id).queue(
+            "MT5_DEMO:H1:BUY:another-bar", {"uat_only": "1"}, NOW(),
+            review_id="different-offline-review",
+        )
+    with pytest.raises(ExecutionNotAuthorized):
+        broker.order_send(intent_id=intent, direction="SELL", lot=Decimal("0.01"),
+                          sl=Decimal("2704"), tp=Decimal("2694"))
+    with pytest.raises(ExecutionNotAuthorized, match="not bound and flat"):
+        Mt5DemoBroker(workspace.demo_state_path(), commands, base, account.device,
+                      NOW(), approved.model_copy(update={"user_id": "f" * 32}))
+    workspace.demo_state_path().write_text(json.dumps(state(NOW(), pending_orders_total=1)))
+    with pytest.raises(ExecutionNotAuthorized, match="not bound and flat"):
+        Mt5DemoBroker(workspace.demo_state_path(), commands, base, account.device,
+                      NOW(), approved)
+
+
+def test_owner_uat_submit_queues_once_without_broker_fill(account, deployment, monkeypatch):
+    store, workspace, base = setup(account, deployment, monkeypatch)
+    now = NOW()
+    workspace.demo_state_path().write_text(json.dumps(state(now)))
+    ledger = workspace.store()
+    ledger.set_connection({"kind": "MT5_LOCAL"})
+    settings = ExecSettings(mode="MT5_DEMO", lot_mode="MANUAL", manual_lot=Decimal("0.01"),
+                            sl_distance=Decimal("4.20"), tp_distance=Decimal("5.80"),
+                            max_spread=Decimal("0.30"), max_trades_per_day=1)
+    ledger.save_settings(settings)
+    broker = Mt5DemoBroker(workspace.demo_state_path(), DemoCommands(store.open, workspace.user_id),
+                           base, account.device, now)
+    bar = completed_bar(now, "M15")
+    signal = ExecSignal("BUY", bar, Decimal("2700.10"), "MISMATCH", "c" * 32)
+    plan = plan_entry(store=ledger, broker=broker, settings=settings, signal=signal,
+                      now=now, positions=(), demo_uat=True)
+    assert plan.allowed and plan.lot == Decimal("0.01")
+    with pytest.raises(ExecutionNotAuthorized, match="one-order Demo UAT approval"):
+        submit(store=ledger, broker=broker, settings=settings, signal=signal,
+               now=now, demo_uat=True)
+    assert ledger.orders() == []
+    approved = DemoUatApproval(
+        user_id=workspace.user_id, device_id=account.device, account_binding=BINDING,
+        account_masked="****123", server="Monex-Demo", symbol="XAUUSD.m",
+        review_id="one-order-route-test", timeframe="M15", bar_open_utc=bar,
+        evidence_nonce="c" * 32, policy_fingerprint="d" * 64,
+        side="BUY", canonical_entry=Decimal("2700.10"),
+        entry_quote=Decimal("2700.20"), lot=plan.lot, sl=plan.sl, tp=plan.tp,
+        max_cash_loss=uat_planned_max_loss(
+            "BUY", plan.lot, Decimal("2700.20"), plan.sl,
+            DemoSpec.model_validate(state(now)["symbol_spec"]),
+        ),
+        max_exposure_lots=plan.lot, max_spread=Decimal("0.30"),
+        issued_at_utc=now-timedelta(seconds=1), valid_until_utc=now+timedelta(minutes=1),
+    )
+    workspace.demo_uat_approval_path().write_text(approved.model_dump_json())
+    workspace.demo_uat_approval_path().chmod(0o600)
+    payload = {key: value.isoformat() if isinstance(value, datetime) else str(value)
+               for key, value in approved.model_dump(mode="python").items()
+               if key not in ("review_id", "issued_at_utc", "valid_until_utc")}
+    monkeypatch.setattr(platform_api, "_demo_uat_preview",
+                        lambda *_args: (ledger, broker, signal, plan, payload))
+    ledger.set_killed(True)
+    blocked = account.post("/exec/demo-uat/submit", {})
+    assert blocked.status_code == 200 and blocked.json()["outcome"]["status"] == "BLOCKED"
+    assert DemoCommands(store.open, workspace.user_id).pending(NOW()) == []
+    ledger.set_killed(False)
+    first = account.post("/exec/demo-uat/submit", {})
+    assert first.status_code == 200, first.text
+    assert first.json()["outcome"]["status"] == "UNCERTAIN"
+    assert len(DemoCommands(store.open, workspace.user_id).pending(NOW())) == 1
+    second = account.post("/exec/demo-uat/submit", {})
+    assert second.status_code == 200
+    assert len(DemoCommands(store.open, workspace.user_id).pending(NOW())) == 1
+
+
+def test_command_receipt_book_and_two_user_isolation(client, account, deployment, monkeypatch):
+    from conftest import Account
+
+    other = Account(client, "other-demo@example.test")
+    other.enroll_agent()
+    store, workspace, approval = setup(account, deployment, monkeypatch)
+    assert account.post("/exec/connect", {"kind": "MT5_LOCAL"}).status_code == 200
+    current = NOW()
+    agent = "/api/platform/agent/demo"
+    uploaded = client.post(f"{agent}/state", json=state(current),
+                           headers=account.agent_headers())
+    assert uploaded.status_code == 200, uploaded.text
+    stale = client.post(f"{agent}/state",
+                        json=state(NOW(), tick_at_utc=(NOW()-timedelta(minutes=2)).isoformat()),
+                        headers=account.agent_headers())
+    assert stale.status_code == 422
+    read_only = state(NOW())
+    read_only["symbol_spec"]["trade_allowed"] = False
+    assert client.post(f"{agent}/state", json=read_only,
+                       headers=account.agent_headers()).json()["state"] == "READ_ONLY_OBSERVED"
+    assert account.post("/exec/settings", {**account.dashboard()["execution"]["settings"],
+                                           "mode": "MT5_DEMO"}).status_code == 409
+    assert client.post(f"{agent}/state", json=state(NOW()),
+                       headers=account.agent_headers()).status_code == 200
+    assert other.dashboard()["execution"]["account"] is None
+    commands = DemoCommands(store.open, workspace.user_id)
+    broker = Mt5DemoBroker(workspace.demo_state_path(), commands, approval,
+                           account.device, NOW())
+    intent = "MT5_DEMO:M15:BUY:2026-11-12T03:15:00+00:00"
+    ack = broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.02"),
+                            sl=Decimal("2696.00"), tp=Decimal("2706.00"))
+    assert ack.retcode == "QUEUED_UNCONFIRMED"
+    assert broker.order_evidence(intent).state == "UNKNOWN"
+    with pytest.raises(BrokerUnavailable, match="already exists"):
+        broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.02"),
+                          sl=Decimal("2696.00"), tp=Decimal("2706.00"))
+    pending = client.get(f"{agent}/commands", headers=account.agent_headers())
+    assert pending.status_code == 200
+    # Mode is still off, so no command reaches even the approved device.
+    assert pending.json()["commands"] == []
+    settings = account.dashboard()["execution"]["settings"]
+    assert account.post("/exec/settings", {**settings, "mode": "MT5_DEMO",
+                                           "auto_execute": True}).status_code == 200
+    pending = client.get(f"{agent}/commands", headers=account.agent_headers()).json()
+    # A command queued outside the execution ledger never reaches the host.
+    assert pending["commands"] == []
+    assert client.get(f"{agent}/commands", headers=other.agent_headers()).status_code == 403
+    unknown = receipt(ack.ticket, 10012, NOW())
+    assert client.post(f"{agent}/receipt", json=unknown,
+                       headers=other.agent_headers()).status_code == 403
+    assert client.post(f"{agent}/receipt", json=unknown,
+                       headers=account.agent_headers()).status_code == 200
+    assert broker.order_evidence(intent).state == "UNKNOWN"
+    position = {"ticket": "9001", "intent_comment": intent_comment(intent),
+                "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.01",
+                "entry": "2700.20", "sl": "2696.00", "tp": "2706.00",
+                "opened_utc": NOW().isoformat()}
+    confirmed = client.post(f"{agent}/state",
+                            json=state(NOW(), positions_total=1, positions=[position]),
+                            headers=account.agent_headers())
+    assert confirmed.status_code == 200, confirmed.text
+    fresh = Mt5DemoBroker(workspace.demo_state_path(), commands, approval,
+                          account.device, NOW())
+    evidence = fresh.order_evidence(intent)
+    assert evidence.state == "OPEN" and evidence.position.lot == Decimal("0.01")
+    assert account.dashboard()["execution"]["positions"][0]["ticket"] == "9001"
+    assert other.dashboard()["execution"]["positions"] == []
+    assert account.post("/exec/kill", {"engaged": True}).status_code == 200
+    assert client.get(f"{agent}/commands", headers=account.agent_headers()).json()["commands"] == []
+
+
+def test_rejected_and_unknown_outcomes_never_become_a_phantom_fill(tmp_path):
+    from app.platform.identity import Store
+
+    now = NOW()
+    commands = DemoCommands(Store(tmp_path / "db.sqlite").open, "b" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="b" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-test-review",
+        valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps(state(now)))
+    broker = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW())
+    intent = "MT5_DEMO:H1:SELL:2026-11-12T03:00:00+00:00"
+    key = commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    assert broker.order_evidence(intent).state == "UNKNOWN"
+    commands.receipt(key, receipt(key, 10006, NOW()))
+    assert broker.order_evidence(intent).state == "ABSENT"
+    with pytest.raises(ValueError, match="conflicting"):
+        commands.receipt(key, receipt(key, 10009, NOW()))
+
+
+def test_owned_position_manual_close_reconciles_without_false_sl_reentry(tmp_path):
+    now = NOW()
+    commands = DemoCommands(Store(tmp_path / "platform.sqlite").open, "b" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="b" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="manual-close-review",
+        valid_until_utc=now + timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    intent = "MT5_DEMO:SMOKE:SELL:2026-11-19T05:13:00+00:00"
+    commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    path = tmp_path / "book.json"
+    path.write_text(json.dumps(state(now, closed_deals=[{
+        "position_id": "110963412", "intent_comment": intent_comment(intent),
+        "magic": VSIGNAL_MAGIC, "exit_price": "3729.05", "volume": "0.01",
+        "exit_reason": "OTHER", "closed_utc": now.isoformat(),
+        "gross": "-0.25", "fees": "0.01",
+    }])))
+    evidence = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW()).order_evidence(intent)
+    assert evidence.state == "CLOSED" and evidence.deal is not None
+    assert evidence.deal.exit_reason == "OTHER" and evidence.deal.ticket == "110963412"
+    restarted_intent = "MT5_DEMO:M15:BUY:2026-11-12T03:15:00+00:00"
+    commands.queue(restarted_intent, {"comment": intent_comment(restarted_intent)}, NOW())
+    recovered = {"ticket": "9012", "intent_comment": intent_comment(restarted_intent),
+                 "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02",
+                 "entry": "2700.20", "sl": "2696.00", "tp": "2706.00",
+                 "opened_utc": NOW().isoformat()}
+    path.write_text(json.dumps(state(NOW(), positions_total=1, positions=[recovered])))
+    after_restart = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW())
+    assert after_restart.order_evidence(restarted_intent).state == "OPEN"
+
+
+def test_terminal_files_are_one_use_and_never_sent_by_default(tmp_path, monkeypatch):
+    key = "c" * 64
+    command = {"command_id": key, "expires_utc": (NOW()+timedelta(seconds=30)).isoformat(),
+               "request": {"action": "TRADE_ACTION_DEAL", "symbol": "XAUUSD.m",
+                           "volume": "0.02", "type": "ORDER_TYPE_BUY", "price": "2700.20",
+                           "sl": "2696.00", "tp": "2706.00", "deviation": 20,
+                           "max_spread": "0.30", "max_cash_loss": "4.42",
+                           "execution_mode": "2", "tick_size": "0.01",
+                           "magic": VSIGNAL_MAGIC, "comment": intent_comment("test"),
+                           "type_filling": "ORDER_FILLING_IOC", "type_time": "ORDER_TIME_GTC"}}
+    with pytest.raises(PermissionError):
+        demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456")
+    (tmp_path / f"VSignalDemoCommand_{key}.part").write_text("abandoned partial")
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    path = demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456")
+    assert path.read_text().count("command_id=") == 1
+    with pytest.raises(FileExistsError):
+        demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456")
+    receipt_file = tmp_path / f"{demo_terminal.RECEIPT_PREFIX}{key}.txt"
+    receipt_file.write_text(f"command_id={key}\nretcode=10010\norder_ticket=123\n"
+                            "deal_ticket=456\nposition_id=789\n")
+    parsed = demo_terminal.receipt_from_file(receipt_file, NOW())
+    assert parsed["state"] == "PARTIAL" and parsed["deal_ticket"] == "456"
+
+
+def test_existing_risk_ledger_queues_once_and_recovers_after_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    now = NOW()
+    platform = Store(tmp_path / "platform.sqlite")
+    user_id = "d" * 32
+    commands = DemoCommands(platform.open, user_id)
+    approval = demo_bridge.DemoApproval(
+        user_id=user_id, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-test-review",
+        valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    book = tmp_path / "book.json"
+    book.write_text(json.dumps(state(now)))
+    broker = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
+    from app.local_gold import Journal
+
+    ledger = ExecStore(Journal(tmp_path / "journal.db", "M15").open)
+    ledger.set_killed(False)
+    settings = ExecSettings(mode="MT5_DEMO", manual_lot=Decimal("0.02"),
+                            lot_mode="MANUAL", max_spread=Decimal("0.50"))
+    ledger.save_settings(settings)
+    signal = ExecSignal(direction="BUY", bar_open_utc=completed_bar(now, "M15"),
+                        entry=None, verification="VERIFIED", nonce="unique-demo-nonce")
+    first = submit(store=ledger, broker=broker, settings=settings, signal=signal,
+                   now=now, origin="AUTO")
+    assert first["status"] == "UNCERTAIN", first
+    assert len(commands.pending(NOW())) == 1
+    repeated = submit(store=ledger, broker=broker, settings=settings, signal=signal,
+                      now=now, origin="AUTO")
+    assert repeated["status"] in ("BLOCKED", "DUPLICATE")
+    assert len(commands.pending(NOW())) == 1
+    intent = first["intent_id"]
+    position = {"ticket": "98765", "intent_comment": intent_comment(intent),
+                "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02",
+                "entry": "2700.20", "sl": "2696.20", "tp": "2706.20",
+                "opened_utc": NOW().isoformat()}
+    book.write_text(json.dumps(state(NOW(), positions_total=1, positions=[position])))
+    restarted = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
+    notes = reconcile(store=ledger, broker=restarted, now=NOW())
+    assert any("confirmed open" in note for note in notes)
+    assert ledger.orders(1)[0]["ticket"] == "98765"
+
+    closed = {"position_id": "98765", "intent_comment": intent_comment(intent),
+              "magic": VSIGNAL_MAGIC, "exit_price": "2706.20", "volume": "0.02",
+              "exit_reason": "TIME_LIMIT", "closed_utc": NOW().isoformat(),
+              "gross": "12.00", "fees": "0.10"}
+    book.write_text(json.dumps(state(NOW(), closed_deals=[closed])))
+    settled = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
+    reconcile(store=ledger, broker=settled, now=NOW())
+    assert ledger.orders(1)[0]["status"] == "CLOSED"
+    assert ledger.orders(1)[0]["exit_reason"] == "TIME_LIMIT"
+    assert performance(ledger)["MT5_DEMO"]["net"] == "11.90"
+
+
+def test_timed_close_command_targets_only_its_owned_demo_ticket(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    now = NOW()
+    commands = DemoCommands(Store(tmp_path / "platform.sqlite").open, "d" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="d" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-timed-close",
+        valid_until_utc=now+timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    intent = "MT5_DEMO:M15:BUY:2026-11-17T01:00:00+00:00"
+    commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    own = {"ticket": "98765", "intent_comment": intent_comment(intent),
+           "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02",
+           "entry": "2700.20", "sl": "2696.20", "tp": "2706.20",
+           "opened_utc": (now-timedelta(hours=25)).isoformat()}
+    foreign = {**own, "ticket": "12345", "magic": 12345,
+               "intent_comment": "VSG:0000000000000000"}
+    book = tmp_path / "book.json"
+    book.write_text(json.dumps(state(now, positions_total=2, positions=[own, foreign])))
+    broker = Mt5DemoBroker(book, commands, approval, approval.device_id, now)
+    with pytest.raises(BrokerUnavailable, match="no eligible"):
+        broker.close_owned("foreign-intent", now)
+    broker.close_owned(intent, now)
+    broker.close_owned(intent, now)
+    pending = commands.pending(now)
+    assert len(pending) == 2  # entry identity plus exactly one timed close
+    close = next(row for row in pending if row["request"].get("close_only") == "1")
+    assert close["request"]["position"] == "98765"
+    assert close["request"]["comment"] == intent_comment(intent)
+    path = demo_terminal.write_command(tmp_path, close, binding=BINDING, login="1234")
+    assert b"close_only=1" in path.read_bytes()
+    assert b"position=98765" in path.read_bytes()
+
+
+def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monkeypatch):
+    digest, _ = mobile_id_record("ABCD1234")
+
+    class Backend:
+        def demo_state(self, _raw):
+            pass
+
+        def mobile_pending(self):
+            return {"state": "READY", "id_hash": digest,
+                    "alerts": [{"alert_id": 7, "message": "VSignal · M15 BUY verified"}]}
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
+                                          mobile_id="ABCD1234")
+    (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
+    bridge.tick()
+    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", True)
+    bridge._mobile()
+    assert "alert_id=7" in (tmp_path / demo_terminal.MOBILE_FILE).read_text()
+    other = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
+                                         mobile_id="WRONG123")
+    with pytest.raises(ValueError, match="differs"):
+        other._mobile()
+
+
+def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):
+    seen = []
+
+    class Backend:
+        def demo_state(self, raw):
+            seen.append(json.loads(raw)["bid"])
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.STATE_FILE
+    first = state(NOW(), bid="2700.00")
+    path.write_text(json.dumps(first))
+    bridge.refresh_state()
+    bridge.refresh_state()
+    second = state(NOW(), bid="2701.00")
+    path.write_text(json.dumps(second))
+    bridge.refresh_state()
+    assert seen == ["2700.00", "2701.00"]
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
+    path.write_text(json.dumps(state(NOW(), account_binding="wrong")))
+    with pytest.raises(ValueError, match="binding mismatch"):
+        bridge.refresh_state()
+
+
+def test_disconnected_book_is_not_relayed_and_fresh_reconnect_is(tmp_path):
+    seen = []
+
+    class Backend:
+        def demo_state(self, raw):
+            seen.append(json.loads(raw)["tick_at_utc"])
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.STATE_FILE
+    path.write_text(json.dumps(state(NOW(), tick_at_utc=(NOW()-timedelta(seconds=31)).isoformat())))
+    with pytest.raises(ValueError, match="tick_at_utc stale"):
+        bridge.refresh_state()
+    assert seen == [] and bridge._state_mtime == 0
+    path.write_text(json.dumps(state(NOW())))
+    bridge.refresh_state()
+    bridge.refresh_state()
+    assert len(seen) == 1
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
+
+
+def test_confirmed_receipt_replaces_queued_retcode_after_tp_and_restart(tmp_path):
+    user = "b" * 32
+    db = tmp_path / "platform.sqlite"
+    commands = DemoCommands(Store(db).open, user)
+    ledger_db = tmp_path / "ledger.sqlite"
+    ledger = ExecStore(lambda: sqlite3.connect(ledger_db))
+    now = NOW()
+    approval = demo_bridge.DemoApproval(
+        user_id=user, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="receipt-recovery",
+        valid_until_utc=now + timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"),
+    )
+    intent = "MT5_DEMO:M15:SELL:2026-11-19T14:00:00+00:00"
+    key = commands.queue(intent, {"comment": intent_comment(intent)}, now)
+    with sqlite3.connect(ledger_db) as db_conn:
+        db_conn.execute(
+            "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction, "
+            "lot, status, retcode, gross, fees, net) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (intent, now.isoformat(), "2026-11-19", "MT5_DEMO", "SELL", "0.01",
+             "CLOSED", "QUEUED_UNCONFIRMED", "6.26", "0.10", "6.16"),
+        )
+    path = tmp_path / "book.json"
+    deal = {"position_id": "111092384", "intent_comment": intent_comment(intent),
+            "magic": VSIGNAL_MAGIC, "exit_price": "3707.37", "volume": "0.01",
+            "exit_reason": "TP", "closed_utc": now.isoformat(),
+            "gross": "6.26", "fees": "0.10"}
+    path.write_text(json.dumps(state(now, closed_deals=[deal])))
+    broker = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW())
+    reconcile(store=ledger, broker=broker)
+    assert ledger.orders()[0]["retcode"] == "QUEUED_UNCONFIRMED"
+    commands.receipt(key, receipt(key, 10009, NOW(), position_id="111092384"))
+    restarted = Mt5DemoBroker(path, commands, approval, approval.device_id, NOW())
+    reconcile(store=ledger, broker=restarted)
+    row = ledger.orders()[0]
+    assert (row["status"], row["retcode"], row["gross"], row["fees"], row["net"]) == (
+        "CLOSED", "DONE 10009", "6.26", "0.10", "6.16")
+    assert commands.for_intent(intent)["receipt"]["retcode"] == 10009
+    reconcile(store=ledger, broker=restarted)
+    assert ledger.orders()[0] == row
+
+
+def test_startup_wait_requires_fresh_quote_and_times_out_closed(tmp_path):
+    relayed = []
+
+    class Backend:
+        def demo_state(self, raw):
+            relayed.append(json.loads(raw)["tick_at_utc"])
+
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.STATE_FILE
+    path.write_text(json.dumps(state(NOW(), tick_at_utc=(NOW()-timedelta(seconds=8)).isoformat())))
+    with pytest.raises(TimeoutError, match="120-second startup bound"):
+        bridge.wait_for_fresh_quote(0.02)
+    assert relayed == []
+    with pytest.raises(ValueError, match="120 seconds"):
+        bridge.wait_for_fresh_quote(121)
+    timer = threading.Timer(0.05, lambda: path.write_text(json.dumps(state(NOW()))))
+    timer.start()
+    try:
+        assert bridge.wait_for_fresh_quote(0.5)["account_binding"] == BINDING
+    finally:
+        timer.join()
+    assert len(relayed) == 1
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
+
+
+def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkeypatch):
+    calls = []
+
+    class Backend:
+        def demo_state(self, _raw):
+            pass
+
+        def demo_commands(self):
+            calls.append(1)
+            return {"state": "NOT_AUTHORIZED"}
+
+    clock = [100.0]
+    monkeypatch.setattr(demo_terminal.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456")
+    (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
+    bridge.tick()
+    clock[0] += 1
+    bridge.tick()
+    assert len(calls) == 1
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_SMOKE_REVIEW_ID", "review")
+    bridge.tick()
+    assert len(calls) == 2

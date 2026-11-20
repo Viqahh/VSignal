@@ -54,7 +54,9 @@ def journals(tmp_path: Path) -> dict[str, Journal]:
 @pytest.fixture
 def store(journals) -> ExecStore:
     # The execution ledger lives in the M15 journal, exactly as the API keeps it.
-    return ExecStore(journals["M15"].open)
+    ledger = ExecStore(journals["M15"].open)
+    ledger.set_killed(False)
+    return ledger
 
 
 @pytest.fixture
@@ -70,6 +72,7 @@ def approval(timeframe: str = "M15", **overrides) -> ApprovedPolicy:
         "approval_id": "SYNTHETIC-ONLY", "source_rights_id": "SYNTHETIC-ONLY",
         "utc_dst_proof_id": "SYNTHETIC-ONLY", "timeframe": timeframe,
         "chart_price_basis": "BID", "broker_utc_offset_seconds": 0,
+        "reference_price_basis": "BID", "reference_basis_proof_id": "SYNTHETIC-ONLY",
         "valid_from_utc": NOW - timedelta(hours=1), "valid_until_utc": NOW + timedelta(hours=1),
         "max_bridge_lag_seconds": 10, "max_quote_age_seconds": 600,
         "max_bar_age_seconds": 900, "max_reference_age_seconds": 900,
@@ -204,7 +207,7 @@ def test_a_verified_m15_cycle_opens_one_simulated_position(store, broker, journa
 
 
 def test_the_same_completed_bar_is_never_executed_twice(store, broker, journals):
-    store.save_settings(on(max_concurrent=3, max_trades_per_day=5))
+    store.save_settings(on(max_concurrent=2, max_trades_per_day=5))
     record(journals["M15"], bar=M15_BAR)
     tick(store, broker, journals)
     again = tick(store, broker, journals)
@@ -215,7 +218,7 @@ def test_the_same_completed_bar_is_never_executed_twice(store, broker, journals)
 
 
 def test_restart_resumes_without_a_second_entry(store, broker, journals, tmp_path):
-    store.save_settings(on(max_concurrent=3))
+    store.save_settings(on(max_concurrent=2))
     record(journals["M15"], bar=M15_BAR)
     tick(store, broker, journals)
     # A new process: fresh objects over the same files.
@@ -243,7 +246,7 @@ def test_an_interrupted_attempt_is_not_retried_and_its_intent_is_reconciled(
 
 
 def test_concurrent_loops_produce_exactly_one_entry(store, broker, journals, tmp_path):
-    store.save_settings(on(max_concurrent=5, max_trades_per_day=10))
+    store.save_settings(on(max_concurrent=2, max_trades_per_day=10))
     record(journals["M15"], bar=M15_BAR)
     results: list[dict] = []
     errors: list[BaseException] = []
@@ -299,6 +302,17 @@ def test_the_view_must_be_the_decision_the_cycle_verified(store, broker, journal
     record(journals["M15"], bar=M15_BAR, **change)
     assert tick(store, broker, journals)["timeframes"]["M15"]["state"] == "VIEW_MISMATCH"
     assert store.orders() == []
+
+
+def test_a_reference_basis_refusal_reaches_no_order(store, broker, journals):
+    """G3: an undeclared or unlike reference basis is UNAVAILABLE, so it is
+    never executable. Monitoring being approved and running is not an
+    execution authorization -- only a VERIFIED cycle is a candidate at all."""
+    store.save_settings(on())
+    record(journals["M15"], bar=M15_BAR, verification="UNAVAILABLE")
+    result = tick(store, broker, journals)
+    assert result["timeframes"]["M15"]["state"] == "NOT_VERIFIED"
+    assert store.orders() == [] and store.auto_attempts() == []
 
 
 def test_a_journal_of_another_timeframe_is_never_read_as_this_one(journals):
@@ -551,13 +565,13 @@ def test_a_broker_position_outside_the_ledger_takes_a_slot(store, broker):
     store.save_settings(on())
     plan = plan_entry(store=store, broker=broker, settings=on(),
                       signal=ExecSignal("BUY", M15_BAR, None, "VERIFIED", "z"), now=NOW,
-                      positions=(_position(),))
+                      positions=(_position(), _position(ticket="EXT-2")))
     assert next(g for g in plan.gates if g.name == "Concurrent positions").state == "BLOCK"
 
 
 def test_a_broker_position_without_a_stop_makes_exposure_unknown(store, broker):
-    store.save_settings(on(max_concurrent=3))
-    plan = plan_entry(store=store, broker=broker, settings=on(max_concurrent=3),
+    store.save_settings(on(max_concurrent=2))
+    plan = plan_entry(store=store, broker=broker, settings=on(max_concurrent=2),
                       signal=ExecSignal("BUY", M15_BAR, None, "VERIFIED", "z"), now=NOW,
                       positions=(_position(sl=Decimal("0")),))
     assert next(g for g in plan.gates if g.name == "Account exposure known").state == "BLOCK"
@@ -703,6 +717,7 @@ def test_a_real_check_and_cycle_drive_one_automatic_simulated_entry(
             pytest.skip("candle boundary crossed mid-test")
         assert cycle["verification"] == "VERIFIED", cycle
         client.post("/api/local/gold/exec/connect", headers=owner, json={"kind": "SIMULATED"})
+        client.post("/api/local/gold/exec/kill", headers=owner, json={"engaged": False})
         client.post("/api/local/gold/exec/settings", headers=owner, json={
             "mode": "SIMULATED", "auto_execute": True, "session_mode": "CUSTOM",
             "session_start": "00:00", "session_end": "23:59",

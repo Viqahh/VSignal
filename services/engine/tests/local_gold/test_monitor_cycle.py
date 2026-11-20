@@ -705,10 +705,34 @@ def test_the_clock_cannot_be_reached_from_the_http_surface(monkeypatch, tmp_path
         inspect.signature(run_cycle).parameters["clock"].kind
         is inspect.Parameter.KEYWORD_ONLY
     )
-    # Check Now keeps exactly the MVP 1 signature: no clock, no cycle coupling.
-    assert set(inspect.signature(gold_api.check).parameters) == {
-        "journal",
-        "new_candle_event",
+    # Check Now still carries no clock and no cycle coupling. It accepts the
+    # approval, the market-data gateway and the label naming that data's
+    # provenance, so the multi-user platform — where none of them comes from
+    # this process's environment — reuses this exact comparison instead of a
+    # second copy of it. All are keyword-only, and none can carry a clock, a
+    # bar or a watermark: the comparison still reads `datetime.now(UTC)` itself.
+    check_parameters = inspect.signature(gold_api.check).parameters
+    optional = ("new_candle_event", "policy_source", "gateway", "market_data_provenance",
+                "broker_first")
+    assert set(check_parameters) == {"journal", *optional}
+    assert all(
+        check_parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
+        for name in optional
+    )
+    # `market_data_provenance` is a label the caller states about its own data,
+    # never a value the comparison derives anything from. A plain string cannot
+    # carry a clock, a bar or a watermark; anything richer could.
+    # `from __future__ import annotations` keeps annotations as strings.
+    assert check_parameters["market_data_provenance"].annotation in (str, "str")
+    # `broker_first` only chooses which market data is read. A bool cannot
+    # carry a clock, a bar or a watermark either.
+    assert check_parameters["broker_first"].annotation in (bool, "bool | None")
+    # The guarantee this test exists for, stated by name rather than by the
+    # shape of the allow-list above: no parameter may name time or cycle state,
+    # so adding one is a failure here and not a silently widened signature.
+    assert not {
+        name for name in check_parameters
+        if any(word in name for word in ("clock", "now", "time", "bar", "watermark"))
     }
 
     monkeypatch.setattr(gold_api, "_policy", lambda: None)

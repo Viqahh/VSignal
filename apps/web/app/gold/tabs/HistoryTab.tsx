@@ -82,7 +82,7 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
                   <th scope="col" className="py-2 pr-3">Source</th>
                   <th scope="col" className="py-2 pr-3">Direction</th>
                   <th scope="col" className="py-2 pr-3">Lot</th>
-                  <th scope="col" className="py-2 pr-3">Entry</th>
+                  <th scope="col" className="py-2 pr-3">Broker entry / planned quote</th>
                   <th scope="col" className="py-2 pr-3">Exit</th>
                   <th scope="col" className="py-2 pr-3">Net</th>
                   <th scope="col" className="py-2 pr-3">Status</th>
@@ -100,7 +100,10 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
                   <td className="py-2 pr-3">{`${order.timeframe ?? "M15"} · ${order.origin ?? "MANUAL"}`}</td>
                   <td className="py-2 pr-3">{order.direction}</td>
                   <td className="py-2 pr-3 tabular-nums">{order.lot}</td>
-                  <td className="py-2 pr-3 tabular-nums">{order.entry ?? "—"}</td>
+                  <td className="py-2 pr-3 tabular-nums">{
+                    order.ticket ? order.entry ?? "—"
+                      : order.planned_entry ?? (order.account_mode === "MT5_DEMO" ? "—" : order.entry ?? "—")
+                  }</td>
                   <td className="py-2 pr-3 tabular-nums">{order.exit_price ?? "—"}</td>
                   <td className={`py-2 pr-3 tabular-nums ${order.net
                     ? Number(order.net) >= 0 ? "text-positive" : "text-negative" : ""}`}>
@@ -135,6 +138,12 @@ export function HistoryTab({ exec }: { exec: ExecView | null }) {
               <dd className="font-mono text-xs">{chosen.ticket ?? "NONE"}</dd></div>
             <div className="flex justify-between gap-3"><dt>Broker retcode</dt>
               <dd className="font-mono text-xs">{chosen.retcode ?? "—"}</dd></div>
+            <div className="flex justify-between gap-3"><dt>Planned broker quote</dt>
+              <dd className="tabular-nums">{chosen.planned_entry ?? "—"}</dd></div>
+            {!chosen.ticket && chosen.account_mode === "MT5_DEMO" && (
+              <div className="flex justify-between gap-3"><dt>Worst-case risk entry, no fill</dt>
+                <dd className="tabular-nums">{chosen.entry ?? "—"}</dd></div>
+            )}
             <div className="flex justify-between gap-3"><dt>Stop / target</dt>
               <dd className="tabular-nums">{chosen.sl ?? "—"} / {chosen.tp ?? "—"}</dd></div>
             <div className="flex justify-between gap-3"><dt>Exit reason</dt>

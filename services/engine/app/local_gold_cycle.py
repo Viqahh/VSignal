@@ -36,6 +36,7 @@ from app.local_gold import (
     period,
     policy_fingerprint,
     reference_freshness,
+    utc,
 )
 
 Clock = Callable[[], datetime]
@@ -186,11 +187,23 @@ def offline_verdict(
     ).replace(tzinfo=UTC)
     if broker_bar != bar_open:
         return "UNAVAILABLE", CANDLE_MISMATCH_REASON, "NONE"
-    stale = broker_freshness(evidence, policy, now)
+    if not policy.valid_from_utc <= now <= policy.valid_until_utc:
+        return "UNAVAILABLE", "Broker approval window inactive", "NONE"
+    view = journal.last_view() or {}
+    try:
+        capture_checked_at = utc(datetime.fromisoformat(view["capture_checked_at_utc"]))
+        checked_at = utc(datetime.fromisoformat(view["checked_at_utc"]))
+        if capture_checked_at > checked_at or checked_at > now:
+            return "STALE", "Comparison timing invalid", "NONE"
+    except KeyError:
+        # Views from before capture-time separation keep their stricter rule.
+        capture_checked_at = now
+    except (TypeError, ValueError):
+        return "UNAVAILABLE", "Comparison timing invalid", "NONE"
+    stale = broker_freshness(evidence, policy, capture_checked_at)
     if stale:
         state = "UNAVAILABLE" if stale in UNAVAILABLE_BROKER_REASONS else "STALE"
         return state, stale, "NONE"
-    view = journal.last_view() or {}
     decision = view.get("decision") or {}
     if (
         view.get("evidence_nonce") != evidence.nonce
@@ -208,6 +221,8 @@ def offline_verdict(
     reference_stale = reference_freshness(generated, bar_open, policy, now)
     if reference_stale:
         return "STALE", reference_stale, direction
+    if view.get("verification") == "BROKER_VERIFIED" and view.get("market_data_provenance") == "MT5_BROKER":
+        return "BROKER_VERIFIED", str(view.get("reason")), direction
     if view.get("verification") != "VERIFIED":
         return (
             str(view.get("verification") or "UNAVAILABLE"),
