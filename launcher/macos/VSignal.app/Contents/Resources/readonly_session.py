@@ -1,0 +1,413 @@
+"""Owner-local, bounded, read-only M15/H1 monitoring sessions (Phase 4B-1C).
+
+Run by the VSignal.app launcher, never by the website, with the runtime's
+python and the platform environment:
+
+    readonly_session.py start [--minutes N] | end [--reason R] | watch | status
+
+Trust boundary (unchanged): a real approval is placed by the operator, here the
+owner at this Mac through the native app. The proofs come from an owner-placed
+policy template; this module only opens a time window over them. It writes no
+execution approval, touches no order path and never releases the kill switch.
+
+Order on start: preflight -> session record -> launchd cutoff verified -> grants.
+A cutoff that cannot be verified means nothing is granted (fail closed). The
+cutoff job (`watch`, every 60 s) ends the session at its deadline or on any
+safety failure, without the app, Claude or Codex running.
+
+Session length: 24 h is the product target, but this phase enforces 90 min
+(`DEFAULT_MAX_MINUTES`). The READ_ONLY_FULL_BOOK grant is capped at 8 h by its
+accepted contract, so a session longer than that is refused here until the
+rolling full-book design is approved.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import shutil
+import signal
+import sqlite3
+import stat
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+DEFAULT_MAX_MINUTES = 90           # enforced for initial UAT
+FULL_BOOK_MAX = timedelta(hours=8)  # accepted ReadOnlyFullBookApproval contract
+TIMEFRAMES = ("M15", "H1")
+LABEL = "com.vsignal.readonly-session"
+GRANTS = ("approval-M15.json", "approval-H1.json", "read-only-full-book-approval.json")
+EXECUTION_APPROVALS = (
+    "demo-execution-approval.json", "broker-first-execution-approval.json",
+    "demo-one-order-approval.json", "demo-transport-smoke-approval.json",
+)
+# Owner-placed proofs and bounds; the window and identifiers are minted per session.
+WINDOW_FIELDS = ("approval_id", "timeframe", "valid_from_utc", "valid_until_utc",
+                 "host_clock_proof_id")
+
+run = subprocess.run  # replaced in tests
+
+
+class Refused(RuntimeError):
+    pass
+
+
+# --- paths -------------------------------------------------------------------
+
+def support() -> Path:
+    return Path(os.environ.get("VSIGNAL_SUPPORT")
+                or Path.home() / "Library/Application Support/VSignal")
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("VSIGNAL_STATE_DIR") or support() / "state")
+
+
+def session_path() -> Path:
+    return support() / "readonly-session.json"
+
+
+def ledger_path() -> Path:
+    return support() / "readonly-sessions.jsonl"
+
+
+def template_path() -> Path:
+    return support() / "readonly-policy-template.json"
+
+
+def plist_path() -> Path:
+    return Path(os.environ.get("VSIGNAL_LAUNCH_AGENTS")
+                or Path.home() / "Library/LaunchAgents") / f"{LABEL}.plist"
+
+
+def log_path() -> Path:
+    return state_dir() / "logs/readonly-session.log"
+
+
+def workspace(user: str) -> Path:
+    return state_dir() / "workspaces" / user
+
+
+def now_utc() -> datetime:
+    return datetime.now(UTC)
+
+
+def log(**record) -> None:
+    line = json.dumps({"at_utc": now_utc().isoformat(), **record})
+    print(line, flush=True)
+
+
+def write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_EXCL if exclusive else os.O_TRUNC)
+    fd = os.open(path, flags, 0o600)
+    try:
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+
+
+def ledger(record: dict) -> None:
+    with open(ledger_path(), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+    os.chmod(ledger_path(), 0o600)
+
+
+def used_session_ids() -> set[str]:
+    if not ledger_path().exists():
+        return set()
+    return {json.loads(line).get("session_id") for line in ledger_path().read_text().splitlines()
+            if line.strip()}
+
+
+# --- identity and safety -----------------------------------------------------
+
+def bound_user() -> tuple[str, str]:
+    """The one account this enrolled device is bound to."""
+    auth = state_dir() / "agent-auth.json"
+    if not auth.is_file():
+        raise Refused("this Mac is not enrolled")
+    device = json.loads(auth.read_text()).get("device", "")
+    with sqlite3.connect(state_dir() / "platform.db") as db:
+        rows = db.execute("SELECT user_id FROM agents WHERE device_id=? AND revoked=0",
+                          (device,)).fetchall()
+    if len(rows) != 1:
+        raise Refused("this device is not bound to exactly one account")
+    return rows[0][0], device
+
+
+def ledger_store(user: str):
+    from app.platform.identity import Principal
+    from app.platform.workspace import Workspace
+
+    return Workspace.of(Principal(user_id=user, kind="SESSION", email="")).store()
+
+
+def unsafe(user: str) -> str:
+    store = ledger_store(user)
+    settings = store.settings()
+    if not store.killed() or settings.mode != "DISABLED" or settings.auto_execute:
+        return "KILL_OR_MODE_CHANGED"
+    for name in EXECUTION_APPROVALS:
+        if (workspace(user) / name).exists():
+            return f"EXECUTION_GRANT_PRESENT:{name}"
+    if os.environ.get("VSIGNAL_EXECUTION_AUTHORIZATION", "").strip():
+        return "EXECUTION_AUTHORIZATION_CONFIGURED"
+    config = support() / "config.env"
+    if config.exists() and re.search(
+        r'^VSIGNAL_EXECUTION_AUTHORIZATION="?[^"\s]', config.read_text(), re.M
+    ):
+        return "EXECUTION_AUTHORIZATION_CONFIGURED"
+    return ""
+
+
+def ntp_offset() -> float:
+    out = run(["sntp", "time.apple.com"], capture_output=True, text=True, timeout=20).stdout
+    return abs(float(out.strip().splitlines()[-1].split()[0]))
+
+
+def fresh_book(now: datetime) -> dict:
+    files = Path(os.environ.get("VSIGNAL_MT5_FILES", ""))
+    if not files.is_dir():
+        raise Refused("VSIGNAL_MT5_FILES is not a directory")
+    if any(files.glob("VSignalDemoCommand*")) or any(files.glob("VSignal_MT5_2A*challenge.txt")):
+        raise Refused("a pending command or stale challenge exists in the terminal folder")
+    book = json.loads((files / "VSignalDemoState.json").read_text())
+    login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
+    age = (now - datetime.fromisoformat(book["tick_at_utc"])).total_seconds()
+    if not (book.get("is_demo") is True and book.get("server") == "Monex-Demo"
+            and book.get("account_binding") == os.environ.get("VSIGNAL_MT5_DEMO_BINDING")
+            and len(login) >= 3 and book.get("login_masked", "").endswith(login[-3:])
+            and book.get("symbol_spec", {}).get("symbol") == "XAUUSD.m"
+            and book.get("positions_total") == 0 and book.get("pending_orders_total") == 0
+            and -5 <= age <= 30):  # the tick may lead a whole-second clock
+        raise Refused("the isolated terminal book is not a fresh, flat, bound Monex-Demo XAUUSD.m")
+    return book
+
+
+def max_minutes() -> int:
+    configured = int(os.environ.get("VSIGNAL_SESSION_MAX_MINUTES") or DEFAULT_MAX_MINUTES)
+    return min(configured, DEFAULT_MAX_MINUTES)  # 4B-1C: 90 min until 24 h is approved
+
+
+# --- cutoff job --------------------------------------------------------------
+
+def install_watcher() -> None:
+    """Copy this module beside the state and register it with launchd."""
+    copy = support() / "readonly_session.py"
+    shutil.copyfile(__file__, copy)
+    os.chmod(copy, 0o600)
+    env = {k: os.environ[k] for k in (
+        "PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
+        "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
+    ) if k in os.environ}
+    log_path().parent.mkdir(parents=True, exist_ok=True)
+    plist_path().parent.mkdir(parents=True, exist_ok=True)
+    with open(plist_path(), "wb") as fh:
+        plistlib.dump({
+            "Label": LABEL, "ProgramArguments": [sys.executable, str(copy), "watch"],
+            "WorkingDirectory": os.getcwd(), "EnvironmentVariables": env,
+            "StartInterval": 60, "RunAtLoad": True,
+            "StandardOutPath": str(log_path()), "StandardErrorPath": str(log_path()),
+        }, fh)
+    mark = log_path().stat().st_size if log_path().exists() else 0
+    run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist_path())],
+        capture_output=True, check=True)
+    for _ in range(20):
+        if log_path().exists() and '"event": "OK"' in log_path().read_text()[mark:]:
+            return
+        time.sleep(1)
+    raise Refused("the cutoff job did not report OK")
+
+
+def remove_watcher() -> None:
+    plist_path().unlink(missing_ok=True)
+    run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
+
+
+# --- commands ----------------------------------------------------------------
+
+def start(minutes: int) -> dict:
+    from app.local_gold import ApprovedPolicy
+    from app.platform.demo_bridge import ReadOnlyFullBookApproval
+
+    if not 1 <= minutes <= max_minutes():
+        raise Refused(f"session length must be 1-{max_minutes()} minutes")
+    if timedelta(minutes=minutes) > FULL_BOOK_MAX:
+        raise Refused("sessions beyond eight hours need the rolling full-book design")
+    user, device = bound_user()
+    ws = workspace(user)
+    if session_path().exists() or plist_path().exists():
+        raise Refused("a session or cutoff job already exists; end it first")
+    for name in GRANTS:
+        if (ws / name).exists():
+            raise Refused(f"{name} already present")
+    reason = unsafe(user)
+    if reason:
+        raise Refused(reason)
+    with sqlite3.connect(state_dir() / "platform.db") as db:
+        if db.execute("SELECT 1 FROM user_settings WHERE user_id=? AND key LIKE 'monitoring:%' "
+                      "AND value!='OFF'", (user,)).fetchone():
+            raise Refused("monitoring must be OFF before a new session")
+    try:
+        info = os.lstat(template_path())
+    except OSError:
+        raise Refused("no owner-placed policy template") from None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077):
+        raise Refused("the policy template must be an owner-only regular file (0600)")
+    template = json.loads(template_path().read_text())
+    if any(field in template for field in WINDOW_FIELDS):
+        raise Refused("the policy template must not carry a window or identifiers")
+    now = now_utc().replace(microsecond=0)
+    book = fresh_book(now)
+    drift = ntp_offset()
+    if drift >= float(template.get("max_host_clock_drift_seconds", 0)):
+        raise Refused(f"host clock drift {drift:.3f}s exceeds the approved bound")
+    end = now + timedelta(minutes=minutes)
+    session_id = now.strftime("%Y%m%dT%H%M%SZ")
+    if session_id in used_session_ids():
+        raise Refused("session identifier already used")
+    policies = {tf: ApprovedPolicy.model_validate({
+        **template, "approval_id": f"owner-session-{session_id}-{tf}", "timeframe": tf,
+        "valid_from_utc": now, "valid_until_utc": end,
+        "host_clock_proof_id": f"ntp-time.apple.com-{session_id}",
+    }) for tf in TIMEFRAMES}
+    full_book = ReadOnlyFullBookApproval(
+        scope="READ_ONLY_FULL_BOOK", user_id=user, device_id=device,
+        account_binding=book["account_binding"], account_masked=book["login_masked"],
+        server="Monex-Demo", symbol="XAUUSD.m",
+        broker_utc_offset_seconds=book["broker_utc_offset_seconds"],
+        review_id=f"P4B1C_{session_id}", valid_from_utc=now, valid_until_utc=end,
+    )
+    record = {"scope": "READ_ONLY_MONITORING", "session_id": session_id, "user_id": user,
+              "device_id": device, "valid_from_utc": now.isoformat(),
+              "deadline_utc": end.isoformat(), "clock_drift_s": round(drift, 3)}
+    write_private(session_path(), json.dumps(record), exclusive=True)
+    try:
+        install_watcher()
+    except Exception as failure:
+        remove_watcher()
+        session_path().unlink(missing_ok=True)
+        raise Refused(f"cutoff not verified ({failure}); nothing was granted") from failure
+    for tf, policy in policies.items():
+        write_private(ws / f"approval-{tf}.json", policy.model_dump_json(), exclusive=True)
+    write_private(ws / "read-only-full-book-approval.json", full_book.model_dump_json(),
+                  exclusive=True)
+    ledger({"event": "STARTED", **record})
+    return record
+
+
+def stop_agent() -> int | None:
+    pidfile = state_dir() / "run/agent.pid"
+    try:
+        pid = int(pidfile.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    command = run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True).stdout
+    if "mt5.vsignal_agent" not in command:
+        return None
+    os.kill(pid, signal.SIGTERM)
+    for _ in range(15):
+        time.sleep(1)
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return pid
+    os.kill(pid, signal.SIGKILL)
+    return pid
+
+
+def end(reason: str) -> dict:
+    """Revoke: grants removed, monitoring OFF, kill ON, agent stopped, job removed."""
+    record = json.loads(session_path().read_text()) if session_path().exists() else {}
+    user = record.get("user_id") or bound_user()[0]
+    removed = []
+    for path in [workspace(user) / name for name in GRANTS] + [
+        state_dir() / "approvals" / f"approval-{tf}.json" for tf in TIMEFRAMES
+    ]:
+        if path.exists():
+            path.unlink()
+            removed.append(path.name)
+    with sqlite3.connect(state_dir() / "platform.db") as db:
+        db.execute("UPDATE user_settings SET value='OFF' WHERE user_id=? AND key LIKE "
+                   "'monitoring:%'", (user,))
+    store = ledger_store(user)
+    if not store.killed():
+        store.set_killed(True)
+    stopped = stop_agent()
+    result = {"event": "ENDED", **record, "reason": reason, "ended_utc": now_utc().isoformat(),
+              "grants_removed": removed, "agent_pid_stopped": stopped,
+              "kill": store.killed(), "mode": store.settings().mode}
+    ledger(result)
+    session_path().unlink(missing_ok=True)
+    log(**result)
+    remove_watcher()  # last: from inside the launchd job this ends the job itself
+    return result
+
+
+def watch() -> None:
+    if not session_path().exists():
+        log(event="NO_SESSION")
+        remove_watcher()
+        return
+    record = json.loads(session_path().read_text())
+    try:
+        if now_utc() >= datetime.fromisoformat(record["deadline_utc"]):
+            reason = "DEADLINE"
+        else:
+            reason = unsafe(record["user_id"])
+    except Exception as failure:  # an unverifiable state is a failure
+        reason = f"CHECK_FAILED:{type(failure).__name__}"
+    if reason:
+        end(reason)
+    else:
+        log(event="OK", deadline_utc=record["deadline_utc"])
+
+
+def status() -> dict:
+    if not session_path().exists():
+        return {"active": False, "line": "none"}
+    record = json.loads(session_path().read_text())
+    deadline = datetime.fromisoformat(record["deadline_utc"])
+    left = max(0, int((deadline - now_utc()).total_seconds() // 60))
+    local = deadline.astimezone().strftime("%H:%M")
+    return {"active": True, "deadline_utc": record["deadline_utc"], "minutes_left": left,
+            "line": f"active until {local} ({left} min left)"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="readonly_session")
+    sub = parser.add_subparsers(dest="command", required=True)
+    begin = sub.add_parser("start")
+    begin.add_argument("--minutes", type=int, default=DEFAULT_MAX_MINUTES)
+    stop = sub.add_parser("end")
+    stop.add_argument("--reason", default="OWNER_ENDED")
+    sub.add_parser("watch")
+    sub.add_parser("status")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "start":
+            print(json.dumps(start(args.minutes)))
+        elif args.command == "end":
+            if not session_path().exists():
+                print(json.dumps({"active": False}))
+            else:
+                end(args.reason)
+        elif args.command == "watch":
+            watch()
+        else:
+            print(json.dumps(status()))
+    except Refused as refusal:
+        print(json.dumps({"refused": str(refusal)}))
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

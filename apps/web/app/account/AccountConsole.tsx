@@ -322,7 +322,15 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           <Tile
             label="Persetujuan"
             value={monitoring.approval?.active ? "Aktif" : "Tidak ada"}
-            note={monitoring.approval?.approval_id ?? "Belum ada persetujuan untuk timeframe ini"}
+            note={
+              monitoring.approval?.approval_id
+                ? `${monitoring.approval.approval_id}${
+                    monitoring.approval.valid_until_utc
+                      ? ` · berakhir ${new Date(monitoring.approval.valid_until_utc).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" })} WIB`
+                      : ""
+                  }`
+                : "Belum ada persetujuan untuk timeframe ini"
+            }
             tone={monitoring.approval?.active ? "positive" : "warning"}
           />
           <Tile
