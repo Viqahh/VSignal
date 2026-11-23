@@ -938,11 +938,12 @@ async def agent_account_readonly(request: Request) -> dict:
     return {"state": "READ_ONLY_OBSERVED", "read_at_utc": document["read_at_utc"]}
 
 
-def _demo_agent(request: Request, *, sending: bool = False):
+def _demo_agent(request: Request, *, sending: bool = False,
+                authenticated: tuple[Store, Principal] | None = None):
     """A real, bound device may relay broker facts; only the operator can arm sends."""
     from app.platform import demo_bridge
 
-    store, principal = _agent(request)
+    store, principal = authenticated if authenticated is not None else _agent(request)
     if config.synthetic() or (sending and not (
         demo_bridge.DEMO_SEND_AUTHORIZED or bool(demo_bridge.DEMO_SMOKE_SEND_REVIEW_ID)
     )):
@@ -1164,22 +1165,38 @@ async def agent_demo_receipt(request: Request) -> dict:
 async def agent_demo_state(request: Request) -> dict:
     from app.platform.demo_bridge import DemoState
 
-    store, _, workspace, approval = _demo_agent(request)
-    if not approval.current(_now()):
-        raise HTTPException(403, "Demo terminal observation approval expired")
+    store, principal = _agent(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    read_only = (ledger.settings().mode == "DISABLED"
+                 and workspace.read_only_full_book_path().exists())
+    if read_only:
+        approval = workspace.read_only_full_book_approval()
+        if (config.synthetic() or approval is None or approval.device_id != principal.device_id
+            or not approval.current(_now()) or not ledger.killed()
+            or ledger.settings().mode != "DISABLED"):
+            raise HTTPException(403, "read-only full-book authorization required")
+    else:
+        store, _, workspace, approval = _demo_agent(request, authenticated=(store, principal))
+        if not approval.current(_now()):
+            raise HTTPException(403, "Demo terminal observation approval expired")
     raw = await request.body()
     if len(raw) > 65536:
         raise HTTPException(413, "oversized terminal book")
     try:
         state = DemoState.model_validate_json(raw)
-        if (state.account_binding != approval.account_binding
-            or state.broker_utc_offset_seconds != approval.broker_utc_offset_seconds
-            or not timedelta(0) <= _now() - state.read_at_utc <= timedelta(seconds=30)
-            or not timedelta(0) <= _now() - state.tick_at_utc <= timedelta(seconds=30)):
+        valid = (approval.permits(state, principal.device_id, _now()) if read_only else
+                 state.account_binding == approval.account_binding
+                 and state.broker_utc_offset_seconds == approval.broker_utc_offset_seconds
+                 and timedelta(0) <= _now() - state.read_at_utc <= timedelta(seconds=30)
+                 and timedelta(0) <= _now() - state.tick_at_utc <= timedelta(seconds=30))
+        if not valid:
             raise ValueError("stale or wrong Demo terminal book")
     except (ValidationError, ValueError, TypeError) as exc:
         raise HTTPException(422, "invalid terminal book") from exc
     workspace.write_demo_state(state.model_dump(mode="json"))
+    if read_only:
+        return {"state": "READ_ONLY_OBSERVED", "notes": []}
     if not state.symbol_spec.trade_allowed:
         return {"state": "READ_ONLY_OBSERVED", "notes": []}
     from app.local_gold_exec import close_expired_positions, reconcile, settle_closures
@@ -1475,23 +1492,13 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         capture = (journal.latest() if _candle_uat()
                    else None)
         approved = policy is not None and policy.valid_from_utc <= now <= policy.valid_until_utc
-        if not enabled:
+        if not approved:
+            state, detail = "BLOCKED", (
+                "Authorization required for this timeframe; no broker observation is active. "
+                "UTC/DST, source rights, freshness and price policy are unapproved."
+            )
+        elif not enabled:
             state, detail = "STOPPED", "Automatic monitoring is switched off."
-        elif not approved and capture is not None and now >= _uat_until():
-            state, detail = "BLOCKED", (
-                "Jendela uji baca lokal berakhir. Candle terakhir tetap belum terverifikasi; "
-                "tidak ada keputusan atau order."
-            )
-        elif not approved and capture is not None:
-            state, detail = "DEGRADED", (
-                "Candle broker diterima secara lokal; UTC/DST dan data pembanding belum "
-                "terverifikasi. Tidak ada keputusan atau order yang diizinkan."
-            )
-        elif not approved:
-            state, detail = "BLOCKED", (
-                "No current approval for this timeframe. UTC/DST, source rights, freshness "
-                "and price policy are unapproved."
-            )
         elif not any(agent["state"] == "LIVE" for agent in agents):
             state, detail = "DEGRADED", (
                 "No agent is reporting for this account, so nothing is observing."
@@ -1574,17 +1581,27 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
     connected_positions: list[dict] = []
     if connection.get("kind") == "MT5_LOCAL":
         try:
-            from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+            from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker, ReadOnlyFullBookBroker
 
             approval = workspace.demo_approval()
-            observed = (
-                Mt5DemoBroker(
+            read_only = (workspace.read_only_full_book_approval()
+                         if ledger.settings().mode == "DISABLED" else None)
+            if (ledger.settings().mode == "DISABLED"
+                and workspace.read_only_full_book_path().exists() and read_only is None):
+                raise BrokerUnavailable("read-only full-book authorization unavailable")
+            if read_only:
+                if not ledger.killed() or not store.agent_bound(principal.user_id, read_only.device_id, now):
+                    raise BrokerUnavailable("read-only full-book host unavailable")
+                observed = ReadOnlyFullBookBroker(
+                    workspace.demo_state_path(), read_only, read_only.device_id, now,
+                )
+            elif approval and store.agent_bound(principal.user_id, approval.device_id, now) and workspace.demo_state_path().exists():
+                observed = Mt5DemoBroker(
                     workspace.demo_state_path(), DemoCommands(store.open, principal.user_id),
                     approval, approval.device_id, now,
-                ) if approval and store.agent_bound(principal.user_id, approval.device_id, now)
-                and workspace.demo_state_path().exists()
-                else Mt5LocalReadOnlyBroker(workspace.mt5_account_path())
-            )
+                )
+            else:
+                observed = Mt5LocalReadOnlyBroker(workspace.mt5_account_path())
             connected_account = observed.account().as_dict()
             connected_positions = [
                 {"ticket": item.ticket, "direction": item.direction,

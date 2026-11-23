@@ -148,6 +148,17 @@ def broker_for(
             # Paper fills use the existing simulator and account-wide ledger;
             # the MT5 connection remains read-only and supplies identity only.
             return SimulatedBroker(SimulatedBook(journal.open))
+        if store.settings().mode == "DISABLED" and workspace.read_only_full_book_path().exists():
+            from app.platform.demo_bridge import ReadOnlyFullBookBroker
+
+            approval = workspace.read_only_full_book_approval()
+            now = datetime.now(UTC)
+            if (platform is None or approval is None or not store.killed()
+                or not platform.agent_bound(workspace.user_id, approval.device_id, now)):
+                raise BrokerUnavailable("read-only full-book authorization unavailable")
+            return ReadOnlyFullBookBroker(
+                workspace.demo_state_path(), approval, approval.device_id, now,
+            )
         approval = workspace.demo_approval()
         if store.settings().mode == "MT5_DEMO" or (
             approval is not None and workspace.demo_state_path().exists()

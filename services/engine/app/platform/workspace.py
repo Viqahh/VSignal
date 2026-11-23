@@ -157,6 +157,26 @@ class Workspace:
     def demo_approval_path(self) -> Path:
         return self.root / "demo-execution-approval.json"
 
+    def read_only_full_book_path(self) -> Path:
+        return self.root / "read-only-full-book-approval.json"
+
+    def read_only_full_book_approval(self):
+        from app.platform.demo_bridge import ReadOnlyFullBookApproval
+
+        try:
+            fd = os.open(self.read_only_full_book_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2048):
+                    return None
+                approval = ReadOnlyFullBookApproval.model_validate_json(os.read(fd, 2049))
+            finally:
+                os.close(fd)
+        except (OSError, ValidationError, ValueError):
+            return None
+        return approval if approval.user_id == self.user_id else None
+
     def broker_first_execution_path(self) -> Path:
         return self.root / "broker-first-execution-approval.json"
 

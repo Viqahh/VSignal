@@ -174,6 +174,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     });
 
   const monitoring = dashboard.monitoring[timeframe];
+  const approvalRequired = monitoring.approval?.active !== true;
   const execution = dashboard.execution;
 
   return (
@@ -240,9 +241,13 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
 
       {!accountOnly && <><Card
         title={`Pemantauan ${timeframe}`}
-        aside={<Badge kind={badge(monitoring.state)}>{monitoring.state}</Badge>}
+        aside={<Badge kind={badge(approvalRequired ? "BLOCKED" : monitoring.state)}>
+          {approvalRequired ? "BLOCKED" : monitoring.state}
+        </Badge>}
       >
-        <p className="text-sm text-muted-foreground">{monitoring.detail}</p>
+        <p className="text-sm text-muted-foreground">
+          {approvalRequired ? `Authorization required for ${timeframe}; monitoring is not active.` : monitoring.detail}
+        </p>
         <p className="mt-2 text-sm text-muted-foreground">
           Host: {dashboard.agents.some((agent) => agent.state === "LIVE") ? "melapor" : "tidak melapor"}.
         </p>
@@ -271,7 +276,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           <button
             type="button"
             className={`${control} border border-border`}
-            disabled={busy || monitoring.enabled}
+            disabled={busy || monitoring.enabled || approvalRequired}
             onClick={() =>
               void act(
                 "monitoring",
