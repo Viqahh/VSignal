@@ -42,3 +42,40 @@ is bound, kill is ON and execution mode is DISABLED. It does not authorize
 removed at teardown. M15 and H1 need their own fresh monitoring approvals.
 
 Online registration needs a separate design and owner approval for public identity, deployment, rate limits, and production data handling. Phase 4A does not change Vercel authentication or deploy anything. Demo Auto Trading needs separate authorization, approved broker and MT5 readiness checks, and a new UAT runbook. This launcher leaves execution disabled and does not launch MT5.
+
+## Phase 4B-1C — owner read-only monitoring sessions (launcher-native)
+
+Double-click VSignal.app while it runs and choose **Start read-only monitoring
+session** or **End monitoring session now**. From a shell:
+`vsignal-launcher session-start [minutes] | session-end | session-status`.
+
+- **Trust boundary unchanged.** Approvals are still placed by the operator: the
+  owner at this Mac, through the native app. No website route writes an
+  approval or runs a command; the website only switches M15/H1 monitoring on
+  and off inside a session and shows its status, expiry and reason.
+- **Owner-placed template.** `readonly-policy-template.json` in the support
+  folder carries the approved proofs and bounds (`ApprovedPolicy` fields
+  without `approval_id`, `timeframe`, window or `host_clock_proof_id`). It is
+  owner-local and never in Git. A session only opens a time window over it.
+- **Order.** Preflight (enrolled device bound to one account, kill ON, mode
+  DISABLED, no execution approval or authorization, monitoring OFF, fresh flat
+  bound Monex-Demo XAUUSD.m book, NTP drift within the template bound) ->
+  session record -> launchd cutoff `com.vsignal.readonly-session` verified ->
+  M15/H1 + READ_ONLY_FULL_BOOK grants. An unverified cutoff grants nothing.
+- **Cutoff.** The job runs every 60 s without the app, Claude or Codex and ends
+  the session at its deadline or on kill/mode change, an execution approval or
+  authorization, or an unverifiable check: grants removed, monitoring OFF, kill
+  re-asserted, agent stopped, job unloaded, `readonly-sessions.jsonl` updated.
+  Session identifiers are never reused.
+- **Agent.** While a session is active the launcher runs the device-bound agent
+  with the read-only Demo bridge even if `VSIGNAL_AGENT_ENABLED=false`.
+- **Duration.** 90 minutes is enforced for initial UAT. 24 h is the product
+  target; it is not enabled. READ_ONLY_FULL_BOOK grants are capped at 8 h by
+  their accepted contract, so sessions over 8 h need an approved rolling
+  full-book design first.
+- **Missed bars.** Candles that close while monitoring is off, unapproved or
+  expired are not counted against `max_missed_bars`; a new approval starts its
+  bounds from zero (history kept); a gap inside an active session still counts.
+- **Restart race fixed.** A shell or editor that mentions `mt5.vsignal_agent`
+  is no longer mistaken for a running agent; an agent that is shutting down
+  gets 15 s; only one launcher may start, stop or change a session at a time.

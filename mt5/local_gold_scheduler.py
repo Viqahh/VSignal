@@ -106,6 +106,10 @@ MISSED_BARS = "MISSED_BARS"
 INTERRUPTED = "INTERRUPTED"
 WAITING_FOR_BOUNDARY = "WAITING_FOR_BOUNDARY"
 BAR_ALREADY_HANDLED = "BAR_ALREADY_HANDLED"
+# A session that starts this long after its first completed candle closed
+# skips that candle: it can no longer be captured fresh, and it was never
+# due inside the session.
+SESSION_START_FRESH_SECONDS = 60
 NO_BAR_YET = "NO_BAR_YET"
 SHUTDOWN_SIGNAL = "SHUTDOWN_SIGNAL"
 HEARTBEAT_STALE = "HEARTBEAT_STALE"
@@ -166,6 +170,7 @@ EVENT_HALTED = "CRASH_LOOP_HALTED"
 EVENT_RECOVERED = "RECOVERED"
 EVENT_STOPPED = "STOPPED"
 EVENT_LOG_TRIMMED = "LOG_TRIMMED"
+EVENT_SESSION = "SESSION_STARTED"
 
 # Reasons that mean "nothing is due", which is the steady state of a healthy
 # scheduler and not a transition. Without this the ring would fill with the
@@ -772,16 +777,22 @@ class Scheduler:
                 self._policies[timeframe], timeframe, broker_only=self._broker
             )
         except CycleUnavailable as refusal:
+            # No approval window (monitoring switched off withdraws it too):
+            # the active session, if any, has ended here.
+            frame["session_anchor_utc"] = None
             self._set(frame, BLOCKED, f"{refusal.reason}: {refusal.detail}".strip(": "))
             return {"action": "BLOCKED", "reason": refusal.reason}
         if now < policy.valid_from_utc:
+            frame["session_anchor_utc"] = None
             self._set(frame, BLOCKED, POLICY_NOT_YET_VALID)
             return {"action": "BLOCKED", "reason": POLICY_NOT_YET_VALID}
         if now > policy.valid_until_utc:
             # The G2 diagnostic policy expired; an expired approval is no
             # approval, and nothing here extends, renews or reuses one.
+            frame["session_anchor_utc"] = None
             self._set(frame, BLOCKED, POLICY_EXPIRED)
             return {"action": "BLOCKED", "reason": POLICY_EXPIRED}
+        anchor = self._session(timeframe, frame, policy.approval_id, bar, now)
         spent = self._exhausted(frame)
         if spent:
             # Checked before anything is claimed, so a bound once reached stays
@@ -795,6 +806,10 @@ class Scheduler:
             # an early wake never asks twice for the same candle.
             self._set(frame, *self._idle(frame, BAR_ALREADY_HANDLED))
             return {"action": "SKIPPED", "reason": BAR_ALREADY_HANDLED}
+        if bar <= anchor:
+            # Closed before this session could capture it fresh: never due here.
+            self._set(frame, *self._idle(frame, WAITING_FOR_BOUNDARY))
+            return {"action": "WAITING", "reason": WAITING_FOR_BOUNDARY}
         due_at = bar + period(timeframe) + timedelta(seconds=self.limits.grace_seconds)
         if now < due_at:
             self._set(frame, *self._idle(frame, WAITING_FOR_BOUNDARY))
@@ -822,7 +837,9 @@ class Scheduler:
             )
             self._set(frame, health, f"{refusal.reason}: {refusal.detail}".strip(": "))
             return {"action": health, "reason": refusal.reason}
-        missed = self._account_missed(frame, timeframe, bar, handled)
+        missed = self._account_missed(
+            frame, timeframe, bar, anchor if handled is None else max(handled, anchor)
+        )
         outcome = self._attempt(timeframe, frame, bar)
         if interrupted or missed:
             # A recovered interruption or a missed candle is still a gap in
@@ -896,6 +913,38 @@ class Scheduler:
             self._set(frame, BLOCKED, f"{BOUNDS_EXHAUSTED}:{spent}")
             outcome["blocked"] = spent
         return outcome
+
+    def _session(
+        self, timeframe: str, frame: dict, approval_id: str, bar: datetime, now: datetime
+    ) -> datetime:
+        """The candle this active session counts missed bars from.
+
+        Candles that closed while there was no active session -- monitoring
+        off, approval absent, not yet valid or expired -- were never due, so
+        they are not missed. A new owner approval is a new session and starts
+        its bounds from zero; the old counts stay in the history. Re-entering
+        the same approval only re-anchors, so a genuine gap inside an active
+        session (agent down, backend unreachable) is still counted.
+        """
+        anchor = _parse(frame.get("session_anchor_utc"))
+        if frame.get("session_approval_id") != approval_id:
+            frame["session_approval_id"] = approval_id
+            frame["missed_bars"] = 0
+            frame["consecutive_unhealthy"] = 0
+            anchor = None
+        if anchor is None:
+            # Broker evidence must be captured fresh; synthetic captures need not.
+            fresh = not self._broker or now <= (
+                bar + period(timeframe)
+                + timedelta(seconds=self.limits.grace_seconds + SESSION_START_FRESH_SECONDS)
+            )
+            anchor = bar - period(timeframe) if fresh else bar
+            frame["session_anchor_utc"] = anchor.isoformat()
+            record(
+                self.state.document, now, EVENT_SESSION, timeframe=timeframe,
+                reason=f"FROM:{anchor.isoformat()}",
+            )
+        return anchor
 
     def _exhausted(self, frame: dict) -> str:
         """Which owner bound, if any, this timeframe has just reached.

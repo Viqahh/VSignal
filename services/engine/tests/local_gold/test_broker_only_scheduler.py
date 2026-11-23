@@ -227,7 +227,10 @@ def test_an_owner_bound_reached_blocks_the_timeframe(monkeypatch, tmp_path):
     """D5 is enforced, not recorded: a spent bound asks for no further cycle."""
     _journal, local = monitoring(monkeypatch, tmp_path)
     loop = scheduler(local, tmp_path)
-    loop.state.document["timeframes"]["M15"]["missed_bars"] = BOUNDS.max_missed_bars
+    spent = loop.state.document["timeframes"]["M15"]
+    spent["missed_bars"] = BOUNDS.max_missed_bars
+    # Spent inside the session this approval opened, not carried from another.
+    spent["session_approval_id"] = "SYNTHETIC-ONLY"
 
     frame = loop.tick()["M15"]
 

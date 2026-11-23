@@ -316,16 +316,35 @@ refuse_foreign_runtime() {
   # reconfigured or signalled: the start is refused and nothing is touched.
   local pid
   # Ports decide ownership conflicts; another local UAT can use different ports.
-  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] && { pid=$(foreign_agent) && [[ -n "$pid" ]] && fail "A device-bound agent is already running (pid $pid) that this launcher did not start. It is left untouched and nothing was started."; }
+  if agent_wanted; then
+    local tries
+    for tries in {1..15}; do  # one that is shutting down gets 15 s to finish
+      pid=$(foreign_agent); [[ -z "$pid" ]] && break; sleep 1
+    done
+    [[ -n "$pid" ]] && fail "A device-bound agent is already running (pid $pid) that this launcher did not start. It is left untouched and nothing was started."
+  fi
   port_busy "$VSIGNAL_ENGINE_PORT" && fail "Port $VSIGNAL_ENGINE_PORT is already in use. Nothing was started and nothing on that port was contacted."
   port_busy "$VSIGNAL_WEB_PORT" && fail "Port $VSIGNAL_WEB_PORT is already in use. Nothing was started and nothing on that port was contacted."
+  return 0
+}
+
+agent_pids() {  # genuine agents only: a python process running `-m mt5.vsignal_agent`
+  local pid comm
+  for pid in ${(f)"$(pgrep -f -- '-m mt5\.vsignal_agent' 2>/dev/null)"}; do
+    comm=$(ps -p "$pid" -o comm= 2>/dev/null) || continue
+    [[ "${comm:l}" == *python* ]] && print -r -- "$pid"
+  done
   return 0
 }
 
 foreign_agent() {  # an agent this launcher did not start
   local mine=""
   running agent && mine=$(<$(pidfile agent))
-  pgrep -f 'vsignal_agent' 2>/dev/null | grep -v -x "${mine:-__none__}" | head -1
+  agent_pids | grep -v -x "${mine:-__none__}" | head -1
+}
+
+agent_wanted() {  # by config, or for the duration of an owner session
+  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || session_active
 }
 
 start_bg() {  # start_bg <name> <logfile> <command...>
@@ -454,7 +473,8 @@ enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
 }
 
 start_agent() {
-  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || { log "agent: off by config"; return 0 }
+  agent_wanted || { log "agent: off by config"; return 0 }
+  session_active && VSIGNAL_MT5_DEMO_BRIDGE=readonly
   local other=$(foreign_agent)
   [[ -n "$other" ]] && { log "agent: another vsignal_agent is already running (pid $other); leaving it alone"; return 0 }
   running agent && { log "agent: already running"; return 0 }
@@ -566,6 +586,7 @@ cmd_status() {
   print -r -- "mt5     isolated read-only     $mt5"
   print -r -- "agent   device-bound           $agent"
   print -r -- "bridge  demo book publication  $VSIGNAL_MT5_DEMO_BRIDGE"
+  print -r -- "session read-only monitoring   $(session_line)"
   print -r -- "exec    ${VSIGNAL_EXECUTION_AUTHORIZATION:-OFF (no authorization configured)}"
   print -r -- "logs    $LOGDIR"
   print -r -- "note    'not ours' means this launcher did not start it; stop only ever"
@@ -652,6 +673,69 @@ cmd_check() {  # offline validation: touches nothing, starts nothing
   return $rc
 }
 
+# --- owner read-only monitoring sessions (4B-1C) -----------------------------
+
+session_active() { [[ -f "$SUPPORT/readonly-session.json" ]] }
+
+session_py() {  # the session module, with the runtime and platform environment
+  env $SCRUB -C "$RUNTIME" \
+    PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    VSIGNAL_PLATFORM_ENABLED=true \
+    VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+    VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+    VSIGNAL_STATE_DIR="$STATE" VSIGNAL_SUPPORT="$SUPPORT" \
+    VSIGNAL_MT5_FILES="$VSIGNAL_MT5_FILES" \
+    VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
+    VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
+    VSIGNAL_EXECUTION_AUTHORIZATION="$VSIGNAL_EXECUTION_AUTHORIZATION" \
+    "$PY" "$RES/readonly_session.py" "$@"
+}
+
+session_line() {
+  session_active || { print -r -- "none"; return 0 }
+  session_py status 2>/dev/null | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["line"])' 2>/dev/null \
+    || print -r -- "unknown"
+}
+
+cmd_session_start() {
+  running engine && running web || fail "Start VSignal first; a session needs the engine and website running."
+  local out
+  out=$(session_py start ${1:+--minutes "$1"} 2>&1) || {
+    log "session refused: $out"
+    (( GUI )) && osascript -e "display alert \"Monitoring session not started\" message \"${out//\"/'}\"" >/dev/null 2>&1
+    return 1
+  }
+  log "session: $out"
+  stop_one agent
+  start_agent
+  if ! running agent; then
+    session_py end --reason AGENT_START_FAILED >/dev/null 2>&1
+    fail "The agent did not start, so the session was ended and its permissions removed."
+  fi
+  note "Read-only monitoring session active: $(session_line). Press Start for M15/H1 on the Gold page."
+}
+
+cmd_session_end() {
+  session_py end --reason OWNER_ENDED >/dev/null 2>&1
+  note "Monitoring session ended: permissions removed, monitoring off, agent stopped."
+}
+
+acquire_lock() {  # one launcher at a time may start, stop or change a session
+  local lock="$RUNDIR/launcher.lock" holder
+  mkdir -p "$RUNDIR"
+  if ! mkdir "$lock" 2>/dev/null; then
+    holder=$(<"$lock/pid") 2>/dev/null
+    # A live holder refuses; only a dead holder's lock is stale. A reused pid
+    # can at worst refuse once, never let two launchers run together.
+    if [[ "$holder" == <-> ]] && kill -0 "$holder" 2>/dev/null; then
+      fail "VSignal is already starting or stopping (pid $holder). Try again in a moment."
+    fi
+    rm -rf "$lock"; mkdir "$lock" || fail "cannot take the launcher lock"
+  fi
+  print -r -- "$$" >"$lock/pid"
+  zshexit() { rm -rf "$RUNDIR/launcher.lock" }  # a function-level EXIT trap would fire on return
+}
+
 cmd_gui() {  # what double-clicking VSignal.app does
   GUI=1
   umask 077
@@ -660,23 +744,32 @@ cmd_gui() {  # what double-clicking VSignal.app does
   log "app opened at $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
     local choice
-    choice=$(osascript -e 'button returned of (display dialog "VSignal is already running." buttons {"Stop VSignal", "Open Gold page", "Cancel"} default button "Open Gold page" with title "VSignal")' 2>/dev/null) || exit 0
+    local choice prompt="VSignal is running. Read-only monitoring session: $(session_line)."
+    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
     case "$choice" in
-      "Stop VSignal") cmd_stop; exit 0 ;;
-      "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH"; exit 0 ;;
-      *) exit 0 ;;
+      "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+      "Start read-only monitoring session") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+      "End monitoring session now") cmd_session_end ;;
+      "Stop VSignal") cmd_stop ;;
     esac
+    exit 0
   fi
   cmd_start
 }
 
 load_config
 case "${1:-start}" in
+  start|stop|gui|session-start|session-end) acquire_lock ;;
+esac
+case "${1:-start}" in
   start)  cmd_start ;;
   stop)   cmd_stop ;;
   status) cmd_status ;;
   check)  cmd_check ;;
   gui)    cmd_gui ;;
+  session-start)  cmd_session_start "${2:-}" ;;
+  session-end)    cmd_session_end ;;
+  session-status) session_line ;;
   config) print -r -- "$CONFIG" ;;
-  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config]"; exit 2 ;;
+  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status]"; exit 2 ;;
 esac

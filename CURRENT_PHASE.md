@@ -1,5 +1,7 @@
 # Current Phase
 
+**Phase 4B-1C — Self-Service Monitoring & Session Reliability = `IMPLEMENTED / SELF-SERVICE UAT PENDING` (owner authorization, 23 Nov 2026).** Phase prompt: `prompts/PHASE_4B1C_SELF_SERVICE_MONITORING_PROMPT.md`. Baseline: Phase 4B-1B final read-only UAT PASS on 23 Nov 2026 (M15 and H1 `BROKER_VERIFIED` through the backend, direct-read MT5 under 1 s, zero orders, kill ON, execution DISABLED, independent cutoff 16:30:20 WIB). The owner chose **launcher-native sessions**: VSignal.app starts and ends bounded read-only M15/H1 sessions (cutoff verified before grants, fail closed, no execution grants); approvals stay operator-placed and no website route mints grants or runs commands. MAX_MISSED_BARS now counts only candles due inside an active session. 90 minutes is enforced; the 24-hour product target is not enabled, and sessions over 8 h need an approved rolling READ_ONLY_FULL_BOOK design. Not owner-ready until a separately authorized self-service UAT passes.
+
 **VSignal Phase 2 LIVE PASS and Phase 3 Gate 4C LIVE PASS (20 Nov 2026).**
 The accepted 19 Nov autonomous Monex-Demo session produced two natural AUTO
 M15 SELL fills, both closed at broker TP: tickets 111092384 and 111097691,
