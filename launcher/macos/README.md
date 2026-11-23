@@ -79,3 +79,12 @@ session** or **End monitoring session now**. From a shell:
 - **Restart race fixed.** A shell or editor that mentions `mt5.vsignal_agent`
   is no longer mistaken for a running agent; an agent that is shutting down
   gets 15 s; only one launcher may start, stop or change a session at a time.
+- **Install location.** Install VSignal.app in `~/Applications`, not in an
+  iCloud-synced folder such as `~/Documents`: with "Optimize Mac Storage" the
+  bundle's files can be evicted, and a double-click then has nothing to run.
+  Every double-click is logged (`app opened`) before config and lock checks,
+  so a refused launch is never silent. Background services no longer inherit
+  the app's `__CFBundleIdentifier`.
+- **EA challenge timing (4B-1C fix).** `VSigGoldAutoSnapshot` arms a capture
+  challenge on a 500 ms timer (was 5 s), so the post-nonce tick lands well
+  inside the approved 5 s quote-age bound; idle refusals print once per candle.

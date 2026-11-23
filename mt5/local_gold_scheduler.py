@@ -837,8 +837,10 @@ class Scheduler:
             )
             self._set(frame, health, f"{refusal.reason}: {refusal.detail}".strip(": "))
             return {"action": health, "reason": refusal.reason}
+        # Nothing handled yet counts nothing, as before; an old handled candle
+        # from an earlier session counts only from this session's anchor.
         missed = self._account_missed(
-            frame, timeframe, bar, anchor if handled is None else max(handled, anchor)
+            frame, timeframe, bar, None if handled is None else max(handled, anchor)
         )
         outcome = self._attempt(timeframe, frame, bar)
         if interrupted or missed:

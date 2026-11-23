@@ -76,5 +76,35 @@ class LauncherLock(unittest.TestCase):
             self.assertIn("acquired", again.stdout)
 
 
+
+class NativeLaunch(unittest.TestCase):
+    def test_services_do_not_inherit_the_app_identity(self):
+        text = LAUNCHER.read_text()
+        gates = re.search(r"typeset -ga SEND_GATES=\(.*?\)\n", text, re.S).group(0)
+        scrub = re.search(r"typeset -ga SCRUB=\(\).*?SCRUB\+=\(-u __CFBundleIdentifier\)\n",
+                          text, re.S).group(0)
+        script = gates + scrub + 'env $SCRUB /usr/bin/printenv __CFBundleIdentifier; print "rc=$?"'
+        out = subprocess.run(["zsh", "-c", script], capture_output=True, text=True,
+                             env={"PATH": "/usr/bin:/bin",
+                                  "__CFBundleIdentifier": "local.vsignal.launcher"})
+        self.assertNotIn("local.vsignal.launcher", out.stdout, out.stderr)
+        self.assertIn("rc=1", out.stdout, out.stderr)
+
+    def test_a_refused_double_click_is_logged_before_config_and_lock(self):
+        with tempfile.TemporaryDirectory() as home:
+            stub = Path(home) / "bin"
+            stub.mkdir()
+            (stub / "osascript").write_text("#!/bin/sh\nexit 0\n")
+            (stub / "osascript").chmod(0o755)
+            support = Path(home) / "Library/Application Support/VSignal"
+            support.mkdir(parents=True)
+            (support / "config.env").write_text('VSIGNAL_RUNTIME_DIR=""\n')
+            subprocess.run(["zsh", str(LAUNCHER), "gui"], capture_output=True, text=True,
+                           timeout=30,
+                           env={"HOME": home, "PATH": f"{stub}:/usr/bin:/bin"})
+            log = (support / "launcher.log").read_text()
+            self.assertIn("app opened at", log)
+            self.assertIn("ERROR: Set VSIGNAL_RUNTIME_DIR", log)
+
 if __name__ == "__main__":
     unittest.main()

@@ -260,6 +260,10 @@ check_runtime_sending_off() {
 typeset -ga SCRUB=()
 local_gate=""
 for local_gate in $SEND_GATES; do SCRUB+=(-u "$local_gate"); done
+# Services must not carry the app's identity: macOS would otherwise register a
+# background child (next-server) as a running VSignal.app, and a later
+# double-click could reopen that faceless instance instead of this launcher.
+SCRUB+=(-u __CFBundleIdentifier)
 unset local_gate
 
 # --- process bookkeeping ----------------------------------------------------
@@ -736,14 +740,8 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
   zshexit() { rm -rf "$RUNDIR/launcher.lock" }  # a function-level EXIT trap would fire on return
 }
 
-cmd_gui() {  # what double-clicking VSignal.app does
-  GUI=1
-  umask 077
-  exec >>"$SUPPORT/launcher.log" 2>&1
-  chmod 600 "$SUPPORT/launcher.log"
-  log "app opened at $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher.log)
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
-    local choice
     local choice prompt="VSignal is running. Read-only monitoring session: $(session_line)."
     choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
     case "$choice" in
@@ -757,6 +755,15 @@ cmd_gui() {  # what double-clicking VSignal.app does
   cmd_start
 }
 
+if [[ "${1:-start}" == "gui" ]]; then
+  # Logged before config and lock, so a refused double-click is never silent.
+  GUI=1
+  umask 077
+  mkdir -p "$SUPPORT"
+  exec >>"$SUPPORT/launcher.log" 2>&1
+  chmod 600 "$SUPPORT/launcher.log"
+  log "app opened at $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+fi
 load_config
 case "${1:-start}" in
   start|stop|gui|session-start|session-end) acquire_lock ;;
