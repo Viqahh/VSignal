@@ -30,4 +30,15 @@ To update the **app bundle source** after this PR is approved, stop VSignal, cop
 
 ## Phase 4B prerequisites
 
+For a separately approved read-only Demo session, the operator may place
+`read-only-full-book-approval.json` (0600, owner-owned) in the personal account's
+workspace. It requires `scope=READ_ONLY_FULL_BOOK`, the exact user ID, enrolled
+device ID, 32-hex Demo account binding, masked login, `Monex-Demo`, `XAUUSD.m`,
+broker UTC offset, review ID, and UTC `valid_from_utc` / `valid_until_utc`
+(at most eight hours apart). The backend accepts full balance, equity,
+positions and closed-deal history only while that grant is current, the agent
+is bound, kill is ON and execution mode is DISABLED. It does not authorize
+`demo-execution-approval.json`, order commands or any send gate. The grant is
+removed at teardown. M15 and H1 need their own fresh monitoring approvals.
+
 Online registration needs a separate design and owner approval for public identity, deployment, rate limits, and production data handling. Phase 4A does not change Vercel authentication or deploy anything. Demo Auto Trading needs separate authorization, approved broker and MT5 readiness checks, and a new UAT runbook. This launcher leaves execution disabled and does not launch MT5.

@@ -58,6 +58,45 @@ class DemoApproval(BaseModel):
         return self.valid_until_utc.tzinfo is not None and now <= self.valid_until_utc
 
 
+class ReadOnlyFullBookApproval(BaseModel):
+    """Account-bound observation only; never passed to a command adapter."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["READ_ONLY_FULL_BOOK"]
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= timedelta(hours=8)):
+            raise ValueError("invalid read-only full-book window")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_from_utc <= now <= self.valid_until_utc
+
+    def permits(self, state: DemoState, device_id: str, now: datetime) -> bool:
+        return (self.current(now) and self.device_id == device_id
+                and state.account_binding == self.account_binding
+                and state.login_masked == self.account_masked
+                and state.server == self.server
+                and state.symbol_spec.symbol == self.symbol
+                and state.broker_utc_offset_seconds == self.broker_utc_offset_seconds
+                and timedelta(0) <= now - state.read_at_utc <= MAX_STATE_AGE
+                and timedelta(0) <= now - state.tick_at_utc <= MAX_STATE_AGE
+                and timedelta(0) <= now - state.history_through_utc <= MAX_STATE_AGE)
+
+
 class BrokerFirstExecutionApproval(BaseModel):
     """Separate operator approval to act on broker-first Demo decisions."""
 
@@ -430,6 +469,23 @@ class DemoCommands:
             ).rowcount
         if changed != 1 and self.row(command_id)["receipt"] != document:
             raise ValueError("conflicting Demo receipt")
+
+
+class ReadOnlyFullBookBroker(Mt5LocalReadOnlyBroker):
+    provenance = "MT5_LOCAL_READ_ONLY_FULL_BOOK"
+
+    def __init__(self, path: Path, approval: ReadOnlyFullBookApproval,
+                 device_id: str, now: datetime) -> None:
+        super().__init__(path)
+        try:
+            state = DemoState.model_validate(self._data)
+        except ValueError as exc:
+            raise BrokerUnavailable("invalid read-only Demo book") from exc
+        if not approval.permits(state, device_id, now):
+            raise BrokerUnavailable("read-only Demo book is unapproved or stale")
+
+    def spec(self) -> SymbolSpec:
+        return replace(super().spec(), trade_allowed=False)
 
 
 @dataclass

@@ -136,8 +136,8 @@ describe("account console", () => {
   it("starts monitoring for the timeframe on screen, and the host does the observing", async () => {
     fetchMock.mockImplementation((url: string) =>
       url.endsWith("/monitoring")
-        ? answer(dashboard({ monitoring: { M15: monitoring(), H1: monitoring({ enabled: true, state: "RUNNING", detail: "on" }) } }))
-        : answer(dashboard()),
+        ? answer(dashboard({ monitoring: { M15: monitoring(), H1: monitoring({ enabled: true, state: "RUNNING", detail: "on", approval: { approval_id: "approved", valid_until_utc: "later", active: true } }) } }))
+        : answer(dashboard({ monitoring: { M15: monitoring(), H1: monitoring({ approval: { approval_id: "approved", valid_until_utc: "later", active: true } }) } })),
     );
     render(<AccountConsole />);
     await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
@@ -147,6 +147,23 @@ describe("account console", () => {
     await waitFor(() => expect(screen.getByText("RUNNING")).toBeTruthy());
     expect(bodyOf("/api/platform/monitoring")).toEqual({ timeframe: "H1", enabled: true });
     expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
+  });
+
+  it.each(["M15", "H1"] as const)("shows %s as BLOCKED without a current approval", async (frame) => {
+    fetchMock.mockImplementation(() => answer(dashboard({
+      synthetic_deployment: false,
+      monitoring: {
+        M15: monitoring({ enabled: true, state: "RUNNING", detail: "on" }),
+        H1: monitoring({ enabled: true, state: "RUNNING", detail: "on" }),
+      },
+    })));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    fireEvent.click(screen.getByRole("button", { name: frame }));
+    expect(screen.getByText("BLOCKED")).toBeTruthy();
+    expect(screen.getByText(`Authorization required for ${frame}; monitoring is not active.`)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mulai pemantauan otomatis" })).toBeDisabled();
+    expect(urls()).not.toContain("/api/platform/monitoring");
   });
 
   it("shows the enrollment command without ever showing an agent token", async () => {
