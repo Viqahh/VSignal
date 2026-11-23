@@ -81,9 +81,11 @@ require '!ReadChallenge(challenge)'
 require 'StringLen(value) != 32'
 require 'quote_freshness=UNVERIFIED'
 require 'UTC offset and DST UNVERIFIED'
-# D2 as approved: a 5 second timer, one file per completed bar, no overwrite.
-require 'const int TIMER_SECONDS = 5;'
-require 'EventSetTimer(TIMER_SECONDS)'
+# D2: one file per completed bar, no overwrite. 4B-1C: a 500 ms timer arms a
+# new challenge well inside the approved 5 s quote-age bound.
+require 'const int TIMER_MILLISECONDS = 500;'
+require 'EventSetMillisecondTimer(TIMER_MILLISECONDS)'
+forbid 'EventSetTimer\('
 require 'EventKillTimer()'
 require 'if(FileIsExist(filename))'
 require 'MQLInfoInteger(MQL_TESTER)'
@@ -139,7 +141,7 @@ require 'if(ARMED_CHALLENGE == "") return;'
 require 'tick.time_msc > ARMED_TICK_MSC'
 forbid 'OnTrade[A-Za-z]*|OnTester[A-Za-z]*|OnBookEvent'
 
-timer_line=$(grep -nF 'EventSetTimer(TIMER_SECONDS)' "$source_file" | cut -d: -f1)
+timer_line=$(grep -nF 'EventSetMillisecondTimer(TIMER_MILLISECONDS)' "$source_file" | cut -d: -f1)
 file_line=$(grep -nF 'FileOpen(SNAPSHOT_PART_FILE' "$source_file" | cut -d: -f1)
 for guard in 'MQLInfoInteger(MQL_TESTER)'; do
   guard_line=$(grep -nF "$guard" "$source_file" | head -1 | cut -d: -f1)

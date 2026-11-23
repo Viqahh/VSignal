@@ -17,7 +17,9 @@ input string SYMBOL_NAME = "XAUUSD.m";
 input string EXPECTED_SERVER = "Monex-Demo";
 // M15 or H1 only; OnInit refuses anything else. Use the chart period for each instance.
 ENUM_TIMEFRAMES SNAPSHOT_PERIOD;
-const int TIMER_SECONDS = 5;
+// 500 ms: a new capture challenge is armed within half a second, so the
+// post-nonce tick still lands well inside the approved quote-age bound.
+const int TIMER_MILLISECONDS = 500;
 // M15 keeps the accepted MT5-2A names; OnInit switches all four for H1.
 string TIMEFRAME_LABEL = "M15";
 string SNAPSHOT_PREFIX = "VSignal_MT5_2A_XAUUSD_m_";
@@ -208,12 +210,12 @@ int OnInit()
       Print("VSignal auto snapshot refused: this observer never runs in the tester");
       return INIT_FAILED;
    }
-   if(!EventSetTimer(TIMER_SECONDS))
+   if(!EventSetMillisecondTimer(TIMER_MILLISECONDS))
    {
       Print("VSignal auto snapshot refused: timer could not be set");
       return INIT_FAILED;
    }
-   Print("VSignal auto snapshot observing ", SYMBOL_NAME, " ", TIMEFRAME_LABEL, " every ", TIMER_SECONDS, " seconds");
+   Print("VSignal auto snapshot observing ", SYMBOL_NAME, " ", TIMEFRAME_LABEL, " every ", TIMER_MILLISECONDS, " ms");
    return INIT_SUCCEEDED;
 }
 
@@ -231,7 +233,13 @@ void OnTimer()
       || _Symbol != SYMBOL_NAME || _Period != SNAPSHOT_PERIOD
       || !TerminalInfoInteger(TERMINAL_CONNECTED))
    {
-      Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
+      // At most once a minute: a disconnect must not print twice a second.
+      static datetime last_identity_refusal = 0;
+      if(TimeLocal() - last_identity_refusal >= 60)
+      {
+         Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
+         last_identity_refusal = TimeLocal();
+      }
       return;
    }
 
@@ -331,8 +339,14 @@ void OnTimer()
    {
       ARMED_CHALLENGE = "";
       // An automatic capture with no challenge could never be bound to a
-      // request, so it is never written at all.
-      Print("VSignal auto snapshot refused: no capture challenge to echo");
+      // request, so it is never written at all. Said once per candle: the
+      // 500 ms timer would otherwise repeat it twice a second while idle.
+      static datetime unrequested_bar = 0;
+      if(unrequested_bar != bar.time)
+      {
+         Print("VSignal auto snapshot refused: no capture challenge to echo");
+         unrequested_bar = bar.time;
+      }
       return;
    }
 
