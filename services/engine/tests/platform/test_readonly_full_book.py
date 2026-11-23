@@ -44,7 +44,8 @@ def test_full_book_is_visible_to_owner_but_cannot_authorize_orders(
 ):
     store, workspace, _ = prepared(account, monkeypatch)
     now = datetime.now(UTC)
-    book = state(now, positions_total=1, positions=[{
+    book = state(now, history_through_utc=(now+timedelta(seconds=60)).isoformat(),
+                 positions_total=1, positions=[{
         "ticket": "123456", "intent_id": "", "intent_comment": "", "magic": 0,
         "direction": "BUY", "lot": "0.01", "entry": "2700", "sl": "0", "tp": "0",
         "opened_utc": now.isoformat(),
@@ -77,7 +78,8 @@ def test_full_book_is_visible_to_owner_but_cannot_authorize_orders(
 
 
 @pytest.mark.parametrize("invalid", ["expired", "wrong_user", "wrong_device", "wrong_binding",
-                                     "wrong_account", "wrong_server", "wrong_symbol", "stale_history"])
+                                     "wrong_account", "wrong_server", "wrong_symbol",
+                                     "stale_history", "future_history", "stale_read", "stale_tick"])
 def test_full_book_grant_fails_closed(account, deployment, monkeypatch, invalid):
     _, workspace, grant = prepared(account, monkeypatch)
     book = state(datetime.now(UTC))
@@ -98,6 +100,12 @@ def test_full_book_grant_fails_closed(account, deployment, monkeypatch, invalid)
         book["symbol_spec"]["symbol"] = "EURUSD"
     elif invalid == "stale_history":
         book["history_through_utc"] = (datetime.now(UTC)-timedelta(minutes=1)).isoformat()
+    elif invalid == "future_history":
+        book["history_through_utc"] = (datetime.now(UTC)+timedelta(seconds=120)).isoformat()
+    elif invalid == "stale_read":
+        book["read_at_utc"] = (datetime.now(UTC)-timedelta(seconds=31)).isoformat()
+    elif invalid == "stale_tick":
+        book["tick_at_utc"] = (datetime.now(UTC)-timedelta(seconds=31)).isoformat()
     workspace.read_only_full_book_path().write_text(grant.model_dump_json())
     assert relay(account, book).status_code in (403, 422)
     assert not workspace.demo_state_path().exists()

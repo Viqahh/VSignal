@@ -94,7 +94,7 @@ class ReadOnlyFullBookApproval(BaseModel):
                 and state.broker_utc_offset_seconds == self.broker_utc_offset_seconds
                 and timedelta(0) <= now - state.read_at_utc <= MAX_STATE_AGE
                 and timedelta(0) <= now - state.tick_at_utc <= MAX_STATE_AGE
-                and timedelta(0) <= now - state.history_through_utc <= MAX_STATE_AGE)
+                and -timedelta(seconds=60) <= now - state.history_through_utc <= MAX_STATE_AGE)
 
 
 class BrokerFirstExecutionApproval(BaseModel):
