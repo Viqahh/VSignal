@@ -109,7 +109,7 @@ def test_start_registers_the_cutoff_before_granting_and_end_revokes(session):
     assert grants(session) == []
     assert not session.session_path().exists() and not session.plist_path().exists()
     assert result["kill"] is True and result["mode"] == "DISABLED"
-    events = [json.loads(l)["event"] for l in session.ledger_path().read_text().splitlines()]
+    events = [json.loads(line)["event"] for line in session.ledger_path().read_text().splitlines()]
     assert events == ["STARTED", "ENDED"]
 
 
