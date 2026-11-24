@@ -46,6 +46,11 @@ export function effective(s: ExecSettings, frame: Timeframe): ExecSettings {
   return { ...s, ...own };
 }
 
+// The engine's DYNAMIC rule (plan_entry in local_gold_exec.py): a simple 14-bar ATR of that
+// timeframe's closed broker candles, with a floor of twice the current spread on the stop.
+export const DYNAMIC_SHORT = "SL terbesar dari 1,5 × ATR(14) atau 2 × spread; TP 2 × SL";
+export const DYNAMIC_NOTE = "ATR sederhana dari 15 candle broker tertutup berurutan pada timeframe itu; bila tidak lengkap, entri ditolak. Jarak Manual tidak dipakai. Belum tervalidasi.";
+
 /** Text of what one timeframe sizes its order with. */
 export function lotText(s: ExecSettings): string {
   return s.lot_mode === "MANUAL" ? `${s.manual_lot} lot`
@@ -110,8 +115,10 @@ export function validate(s: ExecSettings): Record<string, string> {
       const problem = outOfBounds(own[key], BOUNDS[key]);
       if (problem) found[`${frameKey(frame)}.${key}`] = `${frame} ${label}: ${problem}`;
     }
-    if (wide(own.sl_distance ?? s.sl_distance, own.tp_distance ?? s.tp_distance)) {
-      found[`${frameKey(frame)}.sl_distance`] ??= `${frame} stop loss: harus kurang dari 5 × take profit`;
+    // Named on a value this timeframe owns: an inherited one is corrected under Umum.
+    const key = own.sl_distance !== null ? "sl_distance" : own.tp_distance !== null ? "tp_distance" : null;
+    if (key && wide(own.sl_distance ?? s.sl_distance, own.tp_distance ?? s.tp_distance)) {
+      found[`${frameKey(frame)}.${key}`] ??= `${frame}: stop loss harus kurang dari 5 × take profit`;
     }
   }
   if (s.auto_timeframes.length === 0) found.auto_timeframes = "Timeframe aktif: pilih minimal satu";

@@ -5,7 +5,7 @@ import { Badge } from "../../gold/ui";
 import { TIMEFRAMES, type Dashboard } from "../types";
 import { BOUND_LABEL, badge, gate, label, text, wib } from "./labels";
 import { Disclosure, Figure, Panel } from "./parts";
-import { lotText } from "./settings";
+import { DYNAMIC_SHORT, lotText } from "./settings";
 import type { ExecSettings } from "../types";
 
 type Execution = Dashboard["execution"];
@@ -14,10 +14,24 @@ export const executionState = (execution: Execution): string =>
   execution.status?.state ?? (execution.settings.mode === "DISABLED" ? "OFF"
     : execution.kill_switch ? "BLOCKED" : "READY");
 
+/** Which rules the engine's limit figures were computed under. It applies the owner policy in MT5 Demo only. */
+export function limitBasis(execution: Execution): { name: string; detail: string; demo: boolean } {
+  const { settings: { mode }, owner_policy: policy } = execution;
+  const ceilings = policy ? ` Batas pemilik di MT5 Demo terpisah: rugi harian $${policy.max_daily_loss}, ${policy.max_concurrent} posisi, ${policy.max_exposure_lots} lot.` : "";
+  if (mode === "MT5_DEMO") return policy
+    ? { name: "Batas efektif MT5 Demo", demo: true,
+      detail: `Yang lebih ketat dari pengaturan Anda dan kebijakan pemilik${policy.current ? "" : " (kebijakan sedang tidak berlaku; entri ditolak)"}.` }
+    : { name: "Pengaturan MT5 Demo", demo: false, detail: "Kebijakan pemilik tidak tersedia; ini bukan izin atau kapasitas Demo." };
+  return mode === "SIMULATED"
+    ? { name: "Kapasitas simulasi", demo: false, detail: `Hanya dari pengaturan Anda; kebijakan pemilik tidak diterapkan pada angka ini.${ceilings}` }
+    : { name: "Pratinjau pengaturan", demo: false, detail: `Mode nonaktif. Hanya dari pengaturan Anda; kebijakan pemilik tidak diterapkan pada angka ini.${ceilings}` };
+}
+
 export function RiskToday({ execution }: { execution: Execution }) {
   const limits = execution.limits;
   // Loss budget, positions and exposure are account-wide: both timeframes report the same figure.
   const row = limits?.available ? limits.timeframes.M15 ?? limits.timeframes.H1 : undefined;
+  const basis = limitBasis(execution);
   const left = row?.daily_risk_remaining;
   const known = row && left != null;
   const share = known && Number(row.daily_loss_limit) > 0
@@ -30,6 +44,7 @@ export function RiskToday({ execution }: { execution: Execution }) {
         {text(limits?.detail) || "Batas efektif belum tersedia. Hubungkan akun untuk menghitungnya."}
       </p>}
       {row && <>
+        <p className="mb-3 text-xs text-secondary-foreground"><strong className={basis.demo ? "text-primary" : "text-foreground"}>{basis.name}.</strong> {basis.detail}</p>
         {known && <div role="progressbar" aria-label="Anggaran risiko harian terpakai" aria-valuemin={0}
           aria-valuemax={100} aria-valuenow={Math.round(share * 100)}
           className="h-2.5 overflow-hidden rounded-full bg-secondary">
@@ -58,7 +73,7 @@ export function OwnerPolicy({ execution }: { execution: Execution }) {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <ShieldCheck size={18} aria-hidden="true" className="text-primary" />Kebijakan Pemilik
-          <span className="text-sm font-normal text-secondary-foreground">(selalu menang)</span>
+          <span className="text-sm font-normal text-secondary-foreground">(MT5 Demo)</span>
         </h2>
         {policy && <Badge kind={policy.current ? "good" : "bad"}>{policy.current ? "Berlaku" : "Tidak berlaku"}</Badge>}
       </div>
@@ -76,6 +91,7 @@ export function OwnerPolicy({ execution }: { execution: Execution }) {
           ))}
         </dl>
         <p className="mt-3 text-xs text-secondary-foreground">
+          {execution.settings.mode === "MT5_DEMO" ? "Selalu menang atas pengaturan Anda." : "Tidak diterapkan pada simulasi; selalu menang di MT5 Demo."}{" "}
           Maks. {policy.max_trades_per_day} entri/hari · {policy.max_concurrent} posisi · {policy.max_exposure_lots} lot total
           {until ? ` · s.d. ${wib(until)} WIB` : ""}
         </p>
@@ -113,7 +129,7 @@ export function StateChain({ execution, wide }: { execution: Execution; wide?: b
 }
 
 const exitText = (eff: Pick<ExecSettings, "exit_mode" | "sl_distance" | "tp_distance">) =>
-  eff.exit_mode === "DYNAMIC" ? "Dinamis (1,5 ATR / 2R)" : `SL ${eff.sl_distance} / TP ${eff.tp_distance}`;
+  eff.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : `SL ${eff.sl_distance} / TP ${eff.tp_distance}`;
 
 export function LimitsPanel({ execution }: { execution: Execution }) {
   const limits = execution.limits;
@@ -127,7 +143,7 @@ export function LimitsPanel({ execution }: { execution: Execution }) {
         {!limits?.available && <p className="text-secondary-foreground">{text(limits?.detail) || "Belum tersedia."}</p>}
         {limits?.available && <>
           <p className="text-secondary-foreground">
-            Nilai tersimpan yang dipakai mesin sekarang. Profil {label(limits.profile)} · ekuitas awal hari ${limits.day_open_equity} ·
+            <strong className="text-foreground">{limitBasis(execution).name}.</strong> {limitBasis(execution).detail} Nilai tersimpan yang dipakai mesin sekarang. Profil {label(limits.profile)} · ekuitas awal hari ${limits.day_open_equity} ·
             realisasi untuk batas risiko ${limits.realized_today} (semua kelas pada akun ini, bukan kinerja).
           </p>
           <div className="mt-4 grid gap-4 lg:grid-cols-2">

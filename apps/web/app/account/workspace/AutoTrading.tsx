@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Clock, Pause, Play, Plug, RotateCcw, Save, Scale, ShieldCheck, SlidersHorizontal, Square, TestTube } from "lucide-react";
 import { Badge } from "../../gold/ui";
 import {
@@ -13,7 +14,7 @@ import {
 } from "./parts";
 import { executionState, LimitsPanel, OwnerPolicy, RiskToday, StateChain } from "./Risk";
 import {
-  changed, effective, EMPTY_FRAME, FRAME_NUMBERS, frameKey, lotText, PRESETS, profileOf, rebase, riskReward, validate,
+  BOUNDS, changed, DYNAMIC_NOTE, DYNAMIC_SHORT, effective, EMPTY_FRAME, FRAME_NUMBERS, frameKey, lotText, PRESETS, profileOf, rebase, riskReward, validate,
   type FrameNumberKey, type NumberKey, type Profile,
 } from "./settings";
 
@@ -55,6 +56,34 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
   const set = <K extends keyof ExecSettings>(key: K, value: ExecSettings[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
 
+  const form = useRef<HTMLFormElement>(null);
+  // Invalid fields the current mode or profile hides, opened for correction on request.
+  const [fixing, setFixing] = useState<string[]>([]);
+  const at = (path: string) => {
+    const [frame, key] = path.includes(".") ? path.split(".") as ["m15" | "h1", FrameNumberKey] : [null, path as keyof ExecSettings];
+    return frame ? { frame, key: key as FrameNumberKey, value: draft[frame]?.[key as FrameNumberKey] }
+      : { frame: null, key: key as keyof ExecSettings, value: draft[key as keyof ExecSettings] };
+  };
+  const edit = (path: string, raw: string) => {
+    const field = at(path);
+    const whole = (BOUNDS as Record<string, { whole?: boolean }>)[field.key]?.whole;
+    const value = whole ? raw === "" ? NaN : Number(raw) : raw;
+    setDraft((current) => field.frame
+      ? { ...current, [field.frame]: { ...(current[field.frame] ?? EMPTY_FRAME), [field.key]: value } }
+      : { ...current, [field.key]: value });
+  };
+  /** Take the owner to one field, changing no setting: its own control if shown, else a correction box. */
+  const reveal = (path: string) => {
+    const find = () => form.current?.querySelector<HTMLElement>(`[data-field="${path}"]`);
+    const frame = TIMEFRAMES.find((item) => path.startsWith(`${frameKey(item)}.`));
+    if (!find()) flushSync(() => setScope(frame ?? "general"));
+    if (!find()) flushSync(() => setFixing((list) => [...list, path]));
+    const field = find();
+    const section = field?.closest("details");
+    if (section) section.open = true;
+    field?.focus();
+    field?.scrollIntoView?.({ block: "center" });
+  };
   const errors = validate(draft);
   const invalid = Object.keys(errors).length > 0;
   const dirty = changed(settings, draft);
@@ -71,7 +100,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
   const number = (key: NumberKey, name: string, step: string, extra: { hint?: string; warn?: string; tone?: string } = {}) => (
     <Field label={name} error={errors[key]} warn={extra.warn}
       hint={extra.hint && <p className={`text-xs ${extra.hint.startsWith("Risk :") ? "font-semibold text-primary" : "text-secondary-foreground"}`}>{extra.hint}</p>}>
-      <input type="number" inputMode="decimal" aria-label={name} step={step} className={`${input} ${extra.tone ?? ""}`} aria-invalid={Boolean(errors[key])}
+      <input type="number" inputMode="decimal" data-field={key} aria-label={name} step={step} className={`${input} ${extra.tone ?? ""}`} aria-invalid={Boolean(errors[key])}
         value={typeof draft[key] === "number" && Number.isNaN(draft[key]) ? "" : String(draft[key] ?? "")}
         onChange={(event) => set(key, (typeof settings[key] === "number"
           ? event.target.value === "" ? NaN : Number(event.target.value)
@@ -118,7 +147,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
             <strong className="text-foreground">Penghentian darurat {execution.kill_switch ? "aktif" : "siaga"}.</strong>{" "}
             {execution.kill_switch
               ? "Tidak ada entri baru; posisi terbuka tidak ditutup."
-              : "Tombolnya selalu ada di bagian atas halaman; menolak semua entri baru tanpa menutup posisi."}
+              : "Tombolnya selalu terlihat di bilah atas; menolak semua entri baru tanpa menutup posisi."}
           </p>
           {execution.kill_switch && <button type="button" className={secondary} disabled={busy}
             onClick={() => act("exec-kill", { engaged: false },
@@ -130,8 +159,9 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
 
       <Connection dashboard={dashboard} busy={busy} act={act} />
 
-      <form id={formId} noValidate className="flex min-w-0 flex-col gap-4" onSubmit={(event) => {
+      <form ref={form} id={formId} noValidate className="flex min-w-0 flex-col gap-4" onSubmit={(event) => {
         event.preventDefault();
+        if (!invalid) setFixing([]);
         if (!invalid) act("exec-settings", draft, "Pengaturan eksekusi disimpan.");
       }}>
         <div className="grid min-w-0 gap-4 xl:grid-cols-[3fr_2fr]">
@@ -170,7 +200,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                   const on = draft.auto_timeframes.includes(frame);
                   return (
                     <label key={frame} className={`flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border px-3 ${on ? "border-primary bg-primary/10" : "border-border bg-background"}`}>
-                      <input type="checkbox" aria-label={frame} className="size-5 shrink-0 accent-primary" checked={on}
+                      <input type="checkbox" data-field={frame === "M15" ? "auto_timeframes" : undefined} aria-label={frame} className="size-5 shrink-0 accent-primary" checked={on}
                         onChange={(event) => set("auto_timeframes", event.target.checked
                           ? TIMEFRAMES.filter((item) => item === frame || draft.auto_timeframes.includes(item))
                           : draft.auto_timeframes.filter((item) => item !== frame))} />
@@ -184,6 +214,28 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
             </div>
           </Panel>
         </div>
+
+        {fixing.length > 0 && <Panel title="Perbaiki nilai tersembunyi"
+          aside={<button type="button" className={`${secondary} !px-3`} disabled={fixing.some((path) => errors[path])}
+            onClick={() => setFixing([])}>Tutup</button>}>
+          <p className="mb-4 text-sm text-secondary-foreground">
+            Tidak dipakai pada mode atau profil yang dipilih, tetapi ikut tersimpan. Hanya nilai ini yang berubah.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {fixing.map((path) => {
+              const field = at(path);
+              const frame = field.frame ? `${field.frame.toUpperCase()} ` : "";
+              const name = field.key === "session_start" ? "Mulai sesi" : field.key === "session_end" ? "Akhir sesi"
+                : `${frame}${BOUNDS[field.key as NumberKey].label}`;
+              return <Field key={path} label={name} error={errors[path]}>
+                <input type={String(field.key).startsWith("session_") ? "time" : "number"} step="any" data-field={path} aria-label={`${name} (tersembunyi)`}
+                  className={input} aria-invalid={Boolean(errors[path])}
+                  value={Number.isNaN(field.value) ? "" : String(field.value ?? "")}
+                  onChange={(event) => edit(path, event.target.value)} />
+              </Field>;
+            })}
+          </div>
+        </Panel>}
 
         <Panel title="3. Pengaturan trading">
           <Tabs label="Cakupan pengaturan" prefix="scope" value={scope} onChange={setScope} className="max-w-md"
@@ -214,8 +266,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                     hint: riskReward(draft.sl_distance, draft.tp_distance)
                       ? `Risk : Reward — ${riskReward(draft.sl_distance, draft.tp_distance)}` : undefined })}
                 </>}
-                {!preset && draft.exit_mode === "DYNAMIC" && <Derived label="SL / TP" value="1,5 ATR / 2R"
-                  note="Jarak mengikuti ATR; belum tervalidasi." />}
+                {!preset && draft.exit_mode === "DYNAMIC" && <Derived label="SL / TP" value={DYNAMIC_SHORT} note={DYNAMIC_NOTE} />}
               </div>
               {preset && <PresetSummary draft={draft} />}
               {!preset && draft.lot_mode === "AUTO_COMPOUND" && <LotPreview disabled={busy} post={post} />}
@@ -259,7 +310,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               options={[{ value: "BROKER_HOURS", label: "Jam broker" }, { value: "CUSTOM", label: "Jendela waktu sendiri" }]} />
             {draft.session_mode === "CUSTOM" && (["session_start", "session_end"] as const).map((key) => (
               <Field key={key} label={key === "session_start" ? "Mulai sesi (WIB)" : "Akhir sesi (WIB)"} error={errors[key]}>
-                <input type="time" aria-label={key === "session_start" ? "Mulai sesi" : "Akhir sesi"} value={draft[key]}
+                <input type="time" data-field={key} aria-label={key === "session_start" ? "Mulai sesi" : "Akhir sesi"} value={draft[key]}
                   className={input} aria-invalid={Boolean(errors[key])} onChange={(event) => set(key, event.target.value)} />
               </Field>
             ))}
@@ -290,8 +341,10 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               : settings.auto_execute ? `Entri otomatis: ${label(state)}. Semua perubahan tersimpan.`
                 : `Semua perubahan tersimpan.${startBlock ? ` Mulai belum tersedia: ${startBlock}` : ""}`}
         </p>
+        {invalid && <button type="button" className={`${secondary} mb-2 !px-3 max-sm:w-full`}
+          onClick={() => reveal(Object.keys(errors)[0])}>Tampilkan &amp; perbaiki</button>}
         <div className="grid grid-cols-6 gap-2 sm:flex sm:flex-wrap">
-          <button type="button" className={`${secondary} col-span-3 !px-3 ${dirty ? "" : "max-sm:hidden"}`} disabled={busy || !dirty} onClick={() => setDraft(settings)}
+          <button type="button" className={`${secondary} col-span-3 !px-3 ${dirty ? "" : "max-sm:hidden"}`} disabled={busy || !dirty} onClick={() => { setDraft(settings); setFixing([]); }}
             title="Kembalikan formulir ke pengaturan tersimpan"><RotateCcw size={16} aria-hidden="true" />Reset</button>
           <button type="submit" form={formId} className={`${secondary} col-span-3 !px-3 ${dirty ? "" : "max-sm:hidden"}`} aria-label="Simpan pengaturan eksekusi"
             disabled={busy || !dirty || Boolean(saveBlock)} title={saveBlock || undefined}><Save size={16} aria-hidden="true" />Simpan</button>
@@ -333,7 +386,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
 }
 
 const frameText = (e: ExecSettings) =>
-  `${e.exit_mode === "DYNAMIC" ? "SL/TP dinamis" : `TP ${e.tp_distance} | SL ${e.sl_distance}`} | ${lotText(e)} | ${label(e.direction)}`;
+  `${e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : `TP ${e.tp_distance} | SL ${e.sl_distance}`} | ${lotText(e)} | ${label(e.direction)}`;
 
 function Derived({ label: name, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -438,7 +491,7 @@ function FrameFields({ frame, draft, errors, onChange }: {
                     : key === "max_trades_per_day" ? draft.max_trades_per_day : draft[key] })} />
                 {inherited ? `Ikuti umum (${follow(key)}${key === "max_trades_per_day" ? " gabungan" : ""})` : "Ikuti umum"}
               </label>}>
-              <input type="number" inputMode="decimal" step={step} aria-label={`${frame} ${name}`} disabled={inherited} className={input}
+              <input type="number" inputMode="decimal" data-field={`${frameKey(frame)}.${key}`} step={step} aria-label={`${frame} ${name}`} disabled={inherited} className={input}
                 aria-invalid={Boolean(error)}
                 value={inherited ? follow(key) : typeof value === "number" && Number.isNaN(value) ? "" : String(value)}
                 onChange={(event) => put({ [key]: key === "max_trades_per_day"

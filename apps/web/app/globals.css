@@ -1635,4 +1635,4 @@ label[for="chart-file-input"]:active {
   .gm-table td::before { content: attr(data-label); flex-shrink: 0; color: var(--color-secondary-foreground); }
 }
 /* Focus must not land behind the sticky header or the action bar. */
-html:has(.gm) { scroll-padding: 72px 0 150px; }
+html:has(.gm) { scroll-padding: 190px 0 170px; }

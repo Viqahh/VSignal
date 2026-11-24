@@ -302,7 +302,7 @@ describe("account console", () => {
     await screen.findByRole("heading", { name: "Gold Monitor" });
     fireEvent.click(screen.getByRole("button", { name: "Aktifkan penghentian darurat" }));
 
-    await screen.findByText("Penghentian darurat aktif");
+    await screen.findByText("Darurat aktif");
     open("Auto Trading");
     expect(screen.getByRole("button", { name: "Lepas penghentian darurat" })).toBeTruthy();
     expect(bodyOf("/api/platform/exec-kill")).toEqual({ engaged: true });
@@ -627,6 +627,84 @@ describe("account console", () => {
     put("Batas posisi bersamaan", "");
     expect(screen.getByLabelText("Status formulir").textContent).toContain("isi angka");
     expect(urls()).not.toContain("/api/platform/exec-settings");
+  });
+
+  it.each([
+    ["a mode", () => { put("Jarak stop loss", "0"); put("Aturan keluar", "DYNAMIC"); }, "Stop loss (tersembunyi)", "sl_distance"],
+    ["a profile", () => { put("Lot manual", "0"); pick("Profil strategi", "Balanced"); }, "Lot manual (tersembunyi)", "manual_lot"],
+    ["the limit unit", () => { put("Batas rugi harian %", ""); pick("Satuan batas harian", "USD"); }, "Batas rugi harian % (tersembunyi)", "daily_loss_limit_pct"],
+  ])("reveals and corrects exactly the value hidden by %s", async (_name, hide, label, key) => {
+    const board = ready();
+    await loaded(board);
+    hide();
+    expect(screen.getByLabelText("Simpan pengaturan eksekusi")).toBeDisabled();
+    expect(shown(label)).toBe(false);
+    fireEvent.click(screen.getByText("Tampilkan & perbaiki"));
+    expect(screen.getByLabelText(label)).toHaveFocus();
+    put(label, "1.5");
+    // It stays open while typing, and nothing else changed.
+    expect(screen.getByLabelText(label)).toBeTruthy();
+    const sent = await saveForm();
+    expect(sent[key]).toBe("1.5");
+    const saved = board.execution.settings as unknown as Record<string, unknown>;
+    const other = Object.keys(sent).filter((name) => name !== key && sent[name] !== null && sent[name] !== saved[name]
+      && typeof sent[name] !== "object");
+    expect(other).toHaveLength(1); // only the mode, profile or unit the owner chose
+  });
+
+  it("reveals a value inside a collapsed section or another timeframe tab", async () => {
+    await loaded(ready());
+    put("Batas spread", "0");
+    fireEvent.click(screen.getByText("Tampilkan & perbaiki"));
+    expect(screen.getByLabelText("Batas spread")).toHaveFocus();
+    expect(screen.getByLabelText("Batas spread").closest("details")).toHaveProperty("open", true);
+    put("Batas spread", "0.4");
+    open("H1");
+    fireEvent.click(screen.getByLabelText("H1 gunakan pengaturan umum"));
+    fireEvent.click(screen.getByLabelText("H1 stop loss ikuti umum"));
+    put("H1 stop loss", "0");
+    open("M15");
+    fireEvent.click(screen.getByText("Tampilkan & perbaiki"));
+    expect(screen.getByLabelText("H1 stop loss")).toHaveFocus();
+    expect(screen.queryByText("Perbaiki nilai tersembunyi")).toBeNull();
+    pick("Profil strategi", "Conservative");
+    fireEvent.click(screen.getByText("Tampilkan & perbaiki"));
+    put("H1 Stop loss (tersembunyi)", "7");
+    expect(await saveForm()).toMatchObject({ strategy_profile: "CONSERVATIVE", max_spread: "0.4", h1: { sl_distance: "7", tp_distance: null } });
+  });
+
+  it("describes Dynamic as the engine computes it", async () => {
+    await loaded(ready());
+    put("Aturan keluar", "DYNAMIC");
+    const body = document.body.textContent ?? "";
+    expect(body).toContain("SL terbesar dari 1,5 × ATR(14) atau 2 × spread; TP 2 × SL");
+    expect(body).toContain("15 candle broker tertutup berurutan");
+  });
+
+  it.each([
+    ["SIMULATED" as const, "Kapasitas simulasi", "kebijakan pemilik tidak diterapkan pada angka ini"],
+    ["DISABLED" as const, "Pratinjau pengaturan", "kebijakan pemilik tidak diterapkan pada angka ini"],
+    ["MT5_DEMO" as const, "Batas efektif MT5 Demo", "Yang lebih ketat dari pengaturan Anda dan kebijakan pemilik"],
+  ])("names what the %s limits were computed under", async (mode, name, detail) => {
+    const board = ready();
+    board.execution.settings = { ...board.execution.settings, mode };
+    board.execution.owner_policy = {
+      max_cash_loss_per_order: "10", max_daily_loss: "30", max_trades_per_day: 3,
+      max_exposure_lots: "0.02", max_lot: "0.01", max_concurrent: 1, current: true,
+    };
+    board.execution.limits = { available: true, profile: "CUSTOM", day_open_equity: "1000", realized_today: "0",
+      timeframes: { M15: {
+        enabled: true, effective: { ...board.execution.settings }, timeframe_trades_cap: null, owner_policy_binds: [],
+        daily_loss_limit: "20", daily_profit_target: "30", daily_risk_used: "0", daily_risk_remaining: "20",
+        trades_remaining: 2, positions_remaining: 2, exposure_lots_remaining: "1", blocks: [],
+        sides: { BUY: { blocked: false, lot: "0.01", sl: null, tp: null }, SELL: { blocked: false, lot: "0.01", sl: null, tp: null } },
+      } } };
+    await loaded(board);
+    const card = screen.getByRole("region", { name: "Status Risiko Hari Ini" }).textContent!;
+    expect(card).toContain(name);
+    expect(card).toContain(detail);
+    expect(card.includes("Batas pemilik di MT5 Demo terpisah: rugi harian $30")).toBe(mode !== "MT5_DEMO");
+    expect(screen.getByLabelText("Batas risiko efektif").textContent).toContain(name);
   });
 
   it("warns where the owner policy is stricter than the form", async () => {

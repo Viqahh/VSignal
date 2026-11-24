@@ -548,6 +548,21 @@ test("the workspace fits every supported width and works from the keyboard", asy
   await page.keyboard.press("ArrowRight");
   await expect(page.getByRole("tab", { name: "Monitoring" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  // The emergency control stays on screen on every tab, scrolled to the end.
+  for (const width of [375, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await tab(page, "Auto Trading");
+    await page.getByRole("button", { name: "Lepas penghentian darurat" }).click();
+    for (const name of tabs) {
+      await tab(page, name);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await expect(page.getByRole("button", { name: "Aktifkan penghentian darurat" }), `${name} at ${width}`).toBeInViewport({ ratio: 1 });
+    }
+    await page.getByRole("button", { name: "Aktifkan penghentian darurat" }).click();
+    await expect(page.getByText("Darurat aktif", { exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 375, height: 800 });
+  await tab(page, "Auto Trading");
   // The action bar stays on screen without scrolling.
   await expect(page.getByRole("button", { name: "Mulai", exact: true })).toBeInViewport();
 });

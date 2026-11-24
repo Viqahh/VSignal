@@ -49,6 +49,9 @@ describe("gold settings", () => {
     expect(validate({ ...base, auto_timeframes: [] })).toHaveProperty("auto_timeframes");
     expect(validate({ ...base, sl_distance: "30" })).toHaveProperty("sl_distance");
     expect(validate({ ...base, h1: { ...own, sl_distance: "30" } })).toHaveProperty(["h1.sl_distance"]);
+    // The value named is one the timeframe owns: an inherited input cannot be edited there.
+    expect(Object.keys(validate({ ...base, h1: { ...own, tp_distance: "0.5" } }))).toEqual(["h1.tp_distance"]);
+    expect(Object.keys(validate({ ...base, sl_distance: "30", h1: { ...own, max_spread: "0.2" } }))).toEqual(["sl_distance"]);
     expect(validate({ ...base, session_mode: "CUSTOM", session_end: "08:00" })).toHaveProperty("session_end");
   });
 

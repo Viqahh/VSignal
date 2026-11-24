@@ -195,6 +195,11 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
       onClick={() => void act("logout", {}, "Sesi diakhiri.")}><LogOut size={16} aria-hidden="true" /><span className="max-xl:hidden">Keluar</span></button>
   </>;
 
+  const messages = <>
+    {error && <p role="alert" className="rounded-lg border border-negative bg-[#2a1517] p-3 text-sm">{error}</p>}
+    {notice && !error && <p role="status" className="rounded-lg border border-positive/40 bg-muted p-3 text-sm">{notice}</p>}
+  </>;
+
   return (
     <div className="gm flex min-w-0 flex-col gap-4 [&>:first-child]:mb-0 lg:[&>:first-child]:mb-2">
       <PageHeader
@@ -203,12 +208,6 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
         action={<div className="flex flex-wrap items-center gap-2">
           {!accountOnly && <>
             <ExecutionBadge execution={execution} />
-            {execution.kill_switch
-              ? <Badge kind="bad">Penghentian darurat aktif</Badge>
-              : <button type="button" className={`${danger} !px-2 sm:!px-3`} disabled={busy} aria-label="Aktifkan penghentian darurat"
-                onClick={() => void act("exec-kill", { engaged: true },
-                  "Penghentian darurat aktif. Tidak ada entri baru; posisi tidak ditutup.")}>
-                <OctagonX size={16} aria-hidden="true" /><span className="max-sm:hidden">Penghentian darurat</span><span className="sm:hidden">Darurat</span></button>}
           </>}
           <Link href={accountOnly ? "/gold" : "/account"} className={`${secondary} !px-3 ${accountOnly ? "" : "max-xl:hidden"}`}>{accountOnly ? "Gold Monitor" : "Akun & Host"}</Link>
           {session}
@@ -220,11 +219,22 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           Tidak ada pengamatan pasar nyata atau order yang dikirim ke broker.
         </p>
       )}
-      {error && <p role="alert" className="sticky top-16 z-20 rounded-lg border border-negative bg-[#2a1517] p-3 text-sm lg:top-2">{error}</p>}
-      {notice && !error && <p role="status" className="sticky top-16 z-20 rounded-lg border border-positive/40 bg-muted p-3 text-sm lg:top-2">{notice}</p>}
+      {accountOnly && messages}
 
       {!accountOnly && <>
-        <Tabs label="Bagian Gold Monitor" prefix="gold" items={TABS} value={tab} onChange={go} />
+        {/* Stays on screen on every tab, so the emergency control is never scrolled away. */}
+        <div className="sticky top-14 z-20 -mx-4 flex flex-col gap-2 bg-background px-4 py-2 lg:top-0 lg:-mx-2 lg:px-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Tabs label="Bagian Gold Monitor" prefix="gold" items={TABS} value={tab} onChange={go} className="flex-1" />
+            {execution.kill_switch
+              ? <Badge kind="bad">Darurat aktif</Badge>
+              : <button type="button" className={`${danger} !min-h-13 shrink-0 !px-2.5`} disabled={busy} aria-label="Aktifkan penghentian darurat"
+                onClick={() => void act("exec-kill", { engaged: true },
+                  "Penghentian darurat aktif. Tidak ada entri baru; posisi tidak ditutup.")}>
+                <OctagonX size={16} aria-hidden="true" /><span className="max-xl:hidden">Penghentian darurat</span><span className="xl:hidden">Darurat</span></button>}
+          </div>
+          {messages}
+        </div>
         {panel("overview", <Overview dashboard={dashboard} go={go} />)}
         {panel("monitoring", <Monitoring dashboard={dashboard} busy={busy} act={act} />)}
         {panel("auto-trading", <AutoTrading dashboard={dashboard} busy={busy} act={act} post={call}>
