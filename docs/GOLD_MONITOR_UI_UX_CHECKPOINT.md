@@ -23,6 +23,10 @@ The base had no tabs on the platform page (one long page); the five-tab layout e
 - Start is refused while the form has unsaved changes, while the engine reports BLOCKED, and in Demo without a READY
   native session. The engine's own checks are unchanged.
 - Values outside the engine's bounds are named before saving, including fields hidden by the current mode.
+- The emergency control sits in a bar that stays on screen on every tab. An invalid value can be revealed and corrected
+  where it is, or in a correction box if the mode or profile hides it; no other setting changes.
+- Risk figures name their basis: simulated capacity, settings preview, or effective MT5 Demo limits. The engine applies
+  the owner policy to them in MT5 Demo only.
 - A number shown as inherited is the effective value; a blank never means "inherit". Hidden overrides are named.
 
 ## Verification
@@ -38,5 +42,6 @@ evidence in `ADAPTIVE_MVP_RUNTIME_AND_SHADOW.md`; refresh persistence is tested 
 - Shadow results have no API and are shown as not integrated. Live MT5 Demo and the installed runtime were not exercised.
 
 ## Next exact action
-Owner reviews the PR. Then Strategy Intelligence MVP, Smart Alerts, self-service operation, 24/7 monitoring, VPS
+Owner reviews PR 97. It contains PR 96 (documentation): merge 97 alone and close 96, or merge 96 first and update 97
+(a squash of 96 conflicts in the master checkpoint; keep this branch's version). Master roadmap: `ADAPTIVE_MVP_CHECKPOINT.md`. Then Strategy Intelligence MVP, Smart Alerts, self-service operation, 24/7 monitoring, VPS
 (none started). The collector's first scheduled run (25 Nov) is a separate operational checkpoint.

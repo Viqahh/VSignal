@@ -35,8 +35,38 @@ live order, UAT/runtime, credential or owner-policy change.
   DISABLED, kill ON, send constants off. Evidence: `ADAPTIVE_MVP_RUNTIME_AND_SHADOW.md`.
 - Shadow collector built and rehearsed, not installed. Performance figures split by evidence class.
 
-## Next exact action
-Owner reviews the collector PR, then follows the owner steps in that document.
+## Collector activation (24 Nov 2026)
+- PR 95 merged as `9867841`; runtime refreshed to it, state verified against backup, execution DISABLED,
+  kill ON, auto entry off, send constants off. Performance separation verified in the installed release.
+- Collector installed by the owner and verified: `SHADOW_COLLECTOR_OPERATIONS.md`. State `NOT_OPEN`.
 
-## Later
-- PR 95 merged as `9867841`. Gold Monitor UI/UX: `GOLD_MONITOR_UI_UX_CHECKPOINT.md`.
+## Gold Monitor UI/UX (24 Nov 2026)
+- PR 97, in review, not merged and not in the installed runtime: `GOLD_MONITOR_UI_UX_CHECKPOINT.md`. This file is the
+  documentation of PR 96 plus the rows marked PR 97.
+
+## Master roadmap — everything still open
+| # | Item | State | Needs |
+|---|---|---|---|
+| 1 | H1 shadow candidate to its frozen gates (100 trades and 180 days, or 25 May 2028) | collecting from 25 Nov | default MetaTrader connected |
+| 2 | Confirm first scheduled run, wake/login run and first forward append | pending | time |
+| 3 | Offsite copy of the shadow ledger | open | owner |
+| 4 | Send-capable EA on the isolated terminal; owner policy valid to 2 Dec 2026, 23:59 WIB (owner's statement, PR 97; PR 96 said 1 Dec; the policy file was not opened) | open | owner decision |
+| 5 | Signed-in check of the installed Gold Monitor page | open | owner sign-in |
+| 6 | Monex Pasal 9 disclosure; regulator and amendments; 5-year ledger retention | open | owner, counsel |
+| 7 | Broker swap evidence; spread and slippage by time of day from ticks | open | research 1 |
+| 8 | Session-structure signals; D1-W1 trend/carry | not started | pre-registration |
+| 9 | Cross-market drivers; dated event archive | not started | data source, maybe paid |
+| 10 | EA stop modification (break-even, trailing) | blocked | a candidate passing shadow first |
+| 11 | Phase 4B-2 controlled Demo Auto Trading beyond the 24 Nov session | not authorized | owner; no validated strategy |
+| 12 | 24-hour / 24-7 read-only monitoring | not authorized | owner |
+| 13 | Phase 4C VPS / online | not authorized | owner |
+| 14 | Gold Monitor UI/UX MVP | PR 97, in review | owner review, then merge and runtime refresh by the owner |
+| 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
+| 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
+| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | not started | owner authorization |
+| 18 | Smart Alerts, including MT5 Mobile sending | not started; alerts stay record-only | owner |
+| 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
+| 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
+
+## Next exact action
+Owner: review PR 97. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.
