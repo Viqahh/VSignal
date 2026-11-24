@@ -340,4 +340,80 @@ describe("account console", () => {
       await screen.findByText("Platform akun tidak aktif di lingkungan ini"),
     ).toBeTruthy();
   });
+
+  const ready = () => dashboard({
+    execution: {
+      ...dashboard().execution,
+      settings: { ...dashboard().execution.settings, mode: "SIMULATED" },
+      kill_switch: false,
+      status: { state: "READY", reason: "Configured and connected; automatic entries not started." },
+      authorization: null,
+    },
+  });
+
+  it("asks for confirmation before starting automatic entries and sends nothing when declined", async () => {
+    fetchMock.mockImplementation(() => answer(ready()));
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Mulai" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(String(confirm.mock.calls[0])).toContain("Hasil tidak dijamin");
+    expect(fetchMock.mock.calls.some(([at]) => String(at).endsWith("/exec-control"))).toBe(false);
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Mulai" }));
+    await waitFor(() => expect(bodyOf("/api/platform/exec-control")).toEqual({ action: "START" }));
+  });
+
+  it("shows the execution state, its reason and the missing Demo authorization", async () => {
+    fetchMock.mockImplementation(() => answer(ready()));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    expect(screen.getByLabelText("Status eksekusi").textContent).toContain("READY");
+    expect(screen.getByLabelText("Persetujuan Demo").textContent).toContain(
+      "Belum ada persetujuan operator untuk Demo",
+    );
+  });
+
+  it("previews a lot from capital without saving or placing anything", async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith("/exec-lot-preview")
+        ? answer({
+          capital: "500", divisor: 100000, lot: null, blocked: true,
+          detail: "Balance 500 / 100000 = 0.0050 lot, which rounds down to 0.00 — below the broker minimum 0.01.",
+          volume_min: "0.01", volume_step: "0.01", volume_max: "50", note: "A preview only.",
+        })
+        : answer(ready()),
+    );
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    fireEvent.change(screen.getByLabelText("Modal untuk pratinjau lot (USD)"), { target: { value: "500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pratinjau lot" }));
+
+    expect(await screen.findByText(/Hipotetis: di bawah lot minimum broker/)).toBeTruthy();
+    expect(bodyOf("/api/platform/exec-lot-preview")).toEqual({ capital: "500" });
+    expect(fetchMock.mock.calls.some(([at]) => /exec-(settings|control)$/.test(String(at)))).toBe(false);
+  });
+
+  it("never presents an armed Demo state as verified send readiness", async () => {
+    const running = ready();
+    running.execution.settings = { ...running.execution.settings, mode: "MT5_DEMO", auto_execute: true };
+    running.execution.status = {
+      state: "RUNNING", armed: true, reason: "Automatic entries are armed for M15.",
+      send: { path: "MT5_DEMO", engine_verified: true, host_and_ea_verified: false, detail: "" },
+    };
+    fetchMock.mockImplementation(() => answer(running));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    const send = screen.getByLabelText("Kesiapan kirim").textContent ?? "";
+    expect(send).toContain("host dan EA belum terverifikasi");
+    expect(send).toContain("bukan bukti order dapat terkirim");
+  });
 });
+

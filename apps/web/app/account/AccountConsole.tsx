@@ -5,7 +5,7 @@ import Link from "next/link";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Badge, Card, Tile, control } from "../gold/ui";
 import {
-  ALERT_KINDS, TIMEFRAMES, type Dashboard, type ExecSettings, type Timeframe,
+  ALERT_KINDS, TIMEFRAMES, type Dashboard, type ExecSettings, type LotPreviewAnswer, type Timeframe,
 } from "./types";
 
 // Every message names what the account holder can do about it, and none of
@@ -54,6 +54,7 @@ async function call<T>(action: string, body?: unknown): Promise<T> {
 const BADGE_FOR: Record<string, "good" | "bad" | "warn" | "flat"> = {
   RUNNING: "good", LIVE: "good", VERIFIED: "good", OPEN: "good",
   DEGRADED: "warn", NOT_REPORTING: "warn", STALE: "warn", UNCERTAIN: "warn",
+  READY: "flat", PAUSED: "warn", OFF: "flat",
   BLOCKED: "bad", REVOKED: "bad", MISMATCH: "bad", UNAVAILABLE: "bad", REJECTED: "bad",
   STOPPED: "flat",
 };
@@ -458,10 +459,29 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
 
       {!accountOnly && <><Card
         title="Entri otomatis"
-        aside={<Badge kind={execution.kill_switch ? "bad" : badge(execution.settings.mode)}>
-          {execution.kill_switch ? "KILL SWITCH" : execution.settings.mode}
+        aside={<Badge kind={execution.status ? badge(execution.status.state)
+          : execution.kill_switch ? "bad" : badge(execution.settings.mode)}>
+          {execution.status?.state ?? (execution.kill_switch ? "KILL SWITCH" : execution.settings.mode)}
         </Badge>}
       >
+        {execution.status && (
+          <p className="mb-2 text-sm" aria-label="Status eksekusi">
+            <strong>{execution.status.state}</strong> · {execution.settings.mode}
+            {execution.kill_switch ? " · kill switch ON" : ""} — {execution.status.reason}
+          </p>
+        )}
+        {execution.status?.send && (
+          <p className="mb-2 text-xs text-amber-200" aria-label="Kesiapan kirim">
+            {execution.status.send.path === "SIMULATED"
+              ? "Simulasi: tidak ada order yang dikirim ke broker."
+              : `Kesiapan kirim Demo: engine ${execution.status.send.engine_verified ? "terverifikasi" : "belum terverifikasi"}; host dan EA belum terverifikasi dari sini. ${execution.status.armed ? "Aktif (armed) bukan bukti order dapat terkirim." : ""}`}
+          </p>
+        )}
+        <p className="mb-2 text-xs text-muted-foreground" aria-label="Persetujuan Demo">
+          {execution.authorization
+            ? `Persetujuan Demo ${execution.authorization.review_id}: ${execution.authorization.current ? "berlaku" : "tidak berlaku"} s.d. ${new Date(execution.authorization.valid_until_utc).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" })} WIB · ${execution.authorization.server} ${execution.authorization.symbol} · maks ${execution.authorization.max_lot} lot`
+            : "Belum ada persetujuan operator untuk Demo. Mode MT5_DEMO tetap terkunci."}
+        </p>
         <p className="rounded-md border border-border bg-muted p-3 text-sm">
           <strong>{execution.live_send.state}.</strong> {execution.live_send.detail}
         </p>
@@ -522,7 +542,16 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           <button type="button" className={`${control} border border-ring font-semibold`}
             disabled={busy || execution.kill_switch || execution.settings.auto_execute
               || execution.settings.mode === "DISABLED"}
-            onClick={() => void act("exec-control", { action: "START" }, "Entri otomatis aktif.")}>
+            onClick={() => {
+              const settings = execution.settings;
+              const demo = settings.mode === "MT5_DEMO";
+              const summary = `Mulai entri otomatis ${settings.mode} untuk ${settings.auto_timeframes.join(", ")}? `
+                + `Arah ${settings.direction}, lot ${settings.lot_mode === "MANUAL" ? settings.manual_lot : "saldo / 100000"}, `
+                + `maks ${settings.max_concurrent} posisi. `
+                + (demo ? "Ini dapat mengirim order ke akun Monex-Demo. " : "")
+                + "Setiap entri tetap memerlukan sinyal BUY/SELL baru dan semua batas risiko. Hasil tidak dijamin.";
+              if (window.confirm(summary)) void act("exec-control", { action: "START" }, "Entri otomatis aktif.");
+            }}>
             Mulai
           </button>
           <button type="button" className={`${control} border border-border`}
@@ -536,6 +565,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
             Hentikan
           </button>
         </div>
+        <LotPreview disabled={busy} />
         {execution.session_notice && (
           <p className="mt-3 text-xs text-muted-foreground">{execution.session_notice}</p>
         )}
@@ -1003,5 +1033,42 @@ function Choice({ label, value, options, onChange }: {
         ))}
       </select>
     </label>
+  );
+}
+
+
+function LotPreview({ disabled }: { disabled: boolean }) {
+  const [capital, setCapital] = useState("");
+  const [answer, setAnswer] = useState<LotPreviewAnswer | null>(null);
+  const [problem, setProblem] = useState("");
+  const preview = async () => {
+    setProblem("");
+    setAnswer(null);
+    try {
+      setAnswer(await call<LotPreviewAnswer>("exec-lot-preview", { capital }));
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : "Pratinjau lot tidak tersedia.");
+    }
+  };
+  return (
+    <div className="mt-3 rounded-md border border-border p-3 text-sm" aria-label="Pratinjau lot">
+      <label className="flex flex-wrap items-center gap-2">
+        <span>Modal hipotetis untuk pratinjau lot (USD) — tidak disimpan, tidak mengubah ukuran order</span>
+        <input inputMode="decimal" aria-label="Modal untuk pratinjau lot (USD)" value={capital}
+          onChange={(event) => setCapital(event.target.value)}
+          className="w-32 rounded-md border border-border bg-background px-2 py-1" />
+        <button type="button" className={`${control} border border-border`}
+          disabled={disabled || !/^\d+(\.\d{1,2})?$/.test(capital)} onClick={() => void preview()}>
+          Pratinjau lot
+        </button>
+      </label>
+      {answer && (
+        <p className={`mt-2 ${answer.blocked ? "text-amber-200" : ""}`}>
+          {answer.blocked ? "Hipotetis: di bawah lot minimum broker, entri seperti ini akan ditolak; lot tidak dinaikkan otomatis. " : `Hipotetis: lot ${answer.lot}. `}
+          {answer.detail} Langkah broker {answer.volume_step}, minimum {answer.volume_min}, maksimum {answer.volume_max}. {answer.note}
+        </p>
+      )}
+      {problem && <p className="mt-2 text-amber-200">{problem}</p>}
+    </div>
   );
 }
