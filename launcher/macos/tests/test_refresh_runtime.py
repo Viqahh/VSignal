@@ -69,5 +69,37 @@ class ActivationTest(unittest.TestCase):
         self.assertEqual(self.runtime.resolve(), previous.resolve())
 
 
+class CapableRefresh(unittest.TestCase):
+    """A Demo-capable refresh needs the bridge readonly; nothing else is loosened."""
+
+    def check(self, **changes):
+        base = {"VSIGNAL_RUNTIME_DIR": "", "VSIGNAL_STATE_DIR": "", "VSIGNAL_ENGINE_PORT": "8018",
+                "VSIGNAL_WEB_PORT": "3017", "VSIGNAL_MT5_MODE": "off",
+                "VSIGNAL_AGENT_ENABLED": "false", "VSIGNAL_MT5_STOP_ON_QUIT": "false",
+                "VSIGNAL_EXECUTION_AUTHORIZATION": "", "VSIGNAL_MT5_DEMO_BRIDGE": "readonly"}
+        with tempfile.TemporaryDirectory() as tmp:
+            support = Path(tmp)
+            base.update(VSIGNAL_RUNTIME_DIR=str(support / "runtime"),
+                        VSIGNAL_STATE_DIR=str(support / "state"), **changes)
+            config = support / "config.env"
+            config.write_text("".join(f'{k}="{v}"\n' for k, v in base.items()))
+            config.chmod(0o600)
+            with patch.object(refresh, "SUPPORT", support), \
+                 patch.object(refresh, "RUNTIME", support / "runtime"), \
+                 patch.object(refresh, "STATE", support / "state"):
+                refresh.safe_state()
+
+    def test_bridge_off_and_readonly_are_accepted(self):
+        self.check()
+        self.check(VSIGNAL_MT5_DEMO_BRIDGE="off")
+
+    def test_anything_else_is_still_refused(self):
+        for name, value in (("VSIGNAL_MT5_DEMO_BRIDGE", "send"), ("VSIGNAL_MT5_DEMO_BRIDGE", ""),
+                            ("VSIGNAL_AGENT_ENABLED", "true"), ("VSIGNAL_MT5_MODE", "launch"),
+                            ("VSIGNAL_EXECUTION_AUTHORIZATION", "some-review-id")):
+            with self.subTest(name=name, value=value), self.assertRaisesRegex(RuntimeError, name):
+                self.check(**{name: value})
+
+
 if __name__ == "__main__":
     unittest.main()

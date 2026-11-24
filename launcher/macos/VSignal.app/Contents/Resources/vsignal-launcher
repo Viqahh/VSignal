@@ -51,6 +51,7 @@ typeset -ga SEND_GATES=(
   VSIGNAL_DEMO_ORDER_SEND VSIGNAL_DEMO_MOBILE_SEND VSIGNAL_LIVE_SEND
   DEMO_SEND_AUTHORIZED DEMO_SMOKE_SEND_REVIEW_ID
   HOST_DEMO_COMMAND_AUTHORIZED HOST_DEMO_SMOKE_REVIEW_ID
+  DEMO_UAT_SEND_REVIEW_ID HOST_DEMO_UAT_REVIEW_ID
   MOBILE_SEND_AUTHORIZED HOST_MOBILE_SEND_AUTHORIZED
 )
 # Live sending and handset pushes: refused outright, with no authorization that
@@ -238,6 +239,8 @@ for name, value in (("DEMO_SEND_AUTHORIZED", b.DEMO_SEND_AUTHORIZED),
                     ("MOBILE_SEND_AUTHORIZED", getattr(b, "MOBILE_SEND_AUTHORIZED", False)),
                     ("HOST_DEMO_COMMAND_AUTHORIZED", t.HOST_DEMO_COMMAND_AUTHORIZED),
                     ("HOST_DEMO_SMOKE_REVIEW_ID", t.HOST_DEMO_SMOKE_REVIEW_ID),
+                    ("DEMO_UAT_SEND_REVIEW_ID", getattr(b, "DEMO_UAT_SEND_REVIEW_ID", "")),
+                    ("HOST_DEMO_UAT_REVIEW_ID", getattr(t, "HOST_DEMO_UAT_REVIEW_ID", "")),
                     ("HOST_MOBILE_SEND_AUTHORIZED", t.HOST_MOBILE_SEND_AUTHORIZED),
                     ("REAL_CAPTURE_AUTHORIZED", a.REAL_CAPTURE_AUTHORIZED),
                     ("REAL_ACCOUNT_EXPORT_AUTHORIZED", a.REAL_ACCOUNT_EXPORT_AUTHORIZED)):
@@ -251,7 +254,7 @@ check_runtime_sending_off() {
   report=$(runtime_send_gates) || fail "Could not read the runtime's send gates:\n$report"
   print -r -- "$report" | sed 's/^/[send-gates] /'
   (( AUTHORIZED )) && return 0
-  armed=$(print -r -- "$report" | grep -E '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True$|^(DEMO_SMOKE_SEND_REVIEW_ID|HOST_DEMO_SMOKE_REVIEW_ID)=' | grep -v "=''$")
+  armed=$(print -r -- "$report" | grep -E '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True$|^(DEMO_SMOKE_SEND_REVIEW_ID|HOST_DEMO_SMOKE_REVIEW_ID|DEMO_UAT_SEND_REVIEW_ID|HOST_DEMO_UAT_REVIEW_ID)=' | grep -v "=''$")
   [[ -z "$armed" ]] && return 0
   check_demo_capable_cold_start "$armed"
 }
@@ -373,7 +376,7 @@ foreign_agent() {  # an agent this launcher did not start
 }
 
 agent_wanted() {  # by config, or for the duration of an owner session
-  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || session_active || demo_session_active
+  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || session_active || demo_session_active || demo_unresolved
 }
 
 start_bg() {  # start_bg <name> <logfile> <command...>
@@ -503,7 +506,7 @@ enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
 
 start_agent() {
   agent_wanted || { log "agent: off by config"; return 0 }
-  { session_active || demo_session_active; } && VSIGNAL_MT5_DEMO_BRIDGE=readonly
+  { session_active || demo_session_active || demo_unresolved; } && VSIGNAL_MT5_DEMO_BRIDGE=readonly
   local other=$(foreign_agent)
   [[ -n "$other" ]] && { log "agent: another vsignal_agent is already running (pid $other); leaving it alone"; return 0 }
   running agent && { log "agent: already running"; return 0 }
@@ -740,6 +743,10 @@ demo_py() {  # the Demo execution session module, same environment as session_py
     VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
     VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
     "$PY" "$RES/demo_session.py" "$@"
+}
+
+demo_unresolved() {  # a session order still needs broker evidence: reconcile after a restart
+  demo_py unresolved >/dev/null 2>&1
 }
 
 demo_line() {

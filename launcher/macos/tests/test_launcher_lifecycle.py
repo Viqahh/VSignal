@@ -153,6 +153,45 @@ class DemoCapableColdStart(unittest.TestCase):
         start = function("cmd_start")
         self.assertLess(start.index("check_runtime_sending_off"), start.index("engage_kill_switch"))
 
+    def test_check_and_start_use_the_same_gate_rule(self):
+        """`check` (which the refresh runs) accepts a capable build exactly when start does."""
+        both = "DEMO_SEND_AUTHORIZED=True\\nHOST_DEMO_COMMAND_AUTHORIZED=True"
+        for report, rc, ok in ((both, 0, True), (both, 1, False),
+                               ("DEMO_SEND_AUTHORIZED=False", 1, True),
+                               (both + "\\nHOST_DEMO_UAT_REVIEW_ID='legacy-1'", 0, False),
+                               (both + "\\nDEMO_UAT_SEND_REVIEW_ID='legacy-1'", 0, False),
+                               (both + "\\nHOST_MOBILE_SEND_AUTHORIZED=True", 0, False)):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(report=report, rc=rc):
+                stub = Path(tmp) / "py"
+                stub.write_text(f"#!/bin/sh\nexit {rc}\n")
+                stub.chmod(0o755)
+                out = zsh(PRELUDE + "typeset -ga SCRUB=()\nAUTHORIZED=0\n"
+                          + function("check_demo_capable_cold_start")
+                          + function("check_runtime_sending_off")
+                          + f'runtime_send_gates() {{ print -- "{report}" }}\n'
+                          + f"PY={stub}; RES=/res; RUNTIME={tmp}; STATE=/state\n"
+                          + "VSIGNAL_MT5_DEMO_BRIDGE=readonly; VSIGNAL_MT5_DEMO_LOGIN=1004819258\n"
+                          + "VSIGNAL_MT5_DEMO_BINDING=" + "a" * 32 + "\n"
+                          + "if ( check_runtime_sending_off ) >/dev/null 2>&1; then print OK;"
+                          + " else print REFUSED; fi")
+                self.assertEqual(out.stdout.strip(), "OK" if ok else "REFUSED", out.stderr)
+        self.assertIn("( check_runtime_sending_off )", LAUNCHER.read_text())
+        self.assertIn('("DEMO_UAT_SEND_REVIEW_ID"', function("runtime_send_gates"))
+
+
+class ReconciliationRecovery(unittest.TestCase):
+    def test_an_unresolved_outcome_brings_the_agent_back_read_only(self):
+        for unresolved, wanted in ((0, "WANTED"), (1, "OFF"), (2, "OFF")):
+            out = zsh("VSIGNAL_AGENT_ENABLED=false\nsession_active() { false }\n"
+                      "demo_session_active() { false }\n"
+                      f"demo_py() {{ return {unresolved} }}\n"
+                      + function("demo_unresolved") + function("agent_wanted")
+                      + "agent_wanted && print WANTED || print OFF")
+            self.assertEqual(out.stdout.strip(), wanted)
+        self.assertIn("demo_unresolved; } && VSIGNAL_MT5_DEMO_BRIDGE=readonly",
+                      function("start_agent"))
+        self.assertIn("start_agent", function("cmd_start"))
+
 
 if __name__ == "__main__":
     unittest.main()

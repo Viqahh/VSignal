@@ -243,11 +243,19 @@ void Receipt(const string id, const uint retcode, const ulong order,
 #ifdef VSIGNAL_DEMO_ORDER_SEND
 // 4B-2: an ordinary command needs the native session the host mirrored here.
 // Same session id, same account binding, not expired, entries not paused
-// (a protective close still passes). The one-order UAT keeps its own approval.
+// (a protective close still passes). The legacy one-order UAT exists only in a
+// build that also defines VSIGNAL_DEMO_UAT_SEND; the ordinary one refuses it.
 const string SESSION_FILE = "VSignalDemoSession.txt";
 bool SessionAllows(const string body, const bool closing)
 {
-   if(Field(body,"uat_only") == "1") return true;
+   if(Field(body,"uat_only") == "1")
+   {
+#ifdef VSIGNAL_DEMO_UAT_SEND
+      return true;
+#else
+      return false;
+#endif
+   }
    if(!FileIsExist(SESSION_FILE)) return false;
    int file = FileOpen(SESSION_FILE, FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
    if(file == INVALID_HANDLE) return false;

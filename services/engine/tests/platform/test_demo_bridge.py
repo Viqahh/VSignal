@@ -445,11 +445,24 @@ def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, mon
                           signal=signal, now=now, positions=(), demo_uat=True)
     assert next(g.state for g in ordinary.gates if g.name == "Execution eligibility") == "BLOCK"
     assert next(g.state for g in uat_plan.gates if g.name == "Demo-only UAT evidence") == "PASS"
+    # The ordinary Demo capability alone never sends a legacy UAT order.
+    with pytest.raises(ExecutionNotAuthorized, match="not authorized"):
+        broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.01"),
+                          sl=Decimal("2696"), tp=Decimal("2706"))
+    assert commands.for_intent(intent) is None
+    monkeypatch.setattr(demo_bridge, "DEMO_UAT_SEND_REVIEW_ID", approved.review_id)
     ack = broker.order_send(intent_id=intent, direction="BUY", lot=Decimal("0.01"),
                             sl=Decimal("2696"), tp=Decimal("2706"))
     assert ack.retcode == "QUEUED_UNCONFIRMED"
     assert commands.for_intent(intent)["request"]["uat_only"] == "1"
     monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    for named in ("", "another-review-id"):
+        monkeypatch.setattr(demo_terminal, "HOST_DEMO_UAT_REVIEW_ID", named)
+        with pytest.raises(PermissionError):
+            demo_terminal.write_command(tmp_path, commands.pending(NOW())[0],
+                                        binding=BINDING, login="123456")
+    assert not (tmp_path / demo_terminal.COMMAND_FILE).exists()
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_UAT_REVIEW_ID", approved.review_id)
     path = demo_terminal.write_command(tmp_path, commands.pending(NOW())[0],
                                        binding=BINDING, login="1234")
     assert b"uat_only=1" in path.read_bytes()
@@ -507,6 +520,7 @@ def test_one_order_uat_is_bound_flat_and_not_replayable(account, deployment, mon
 
 def test_owner_uat_submit_queues_once_without_broker_fill(account, deployment, monkeypatch):
     store, workspace, base = setup(account, deployment, monkeypatch)
+    monkeypatch.setattr(demo_bridge, "DEMO_UAT_SEND_REVIEW_ID", "one-order-route-test")
     now = NOW()
     workspace.demo_state_path().write_text(json.dumps(state(now)))
     ledger = workspace.store()

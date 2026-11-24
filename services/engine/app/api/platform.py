@@ -1111,23 +1111,6 @@ def _demo_agent(request: Request, *, sending: bool = False,
     return store, principal, workspace, approval
 
 
-def _session_commands_unresolved(store: Store, workspace) -> bool:
-    """Commands created under a native session whose outcome is not yet settled."""
-    from app.platform.demo_bridge import ACTIVE_ORDER, DemoCommands
-
-    DemoCommands(store.open, workspace.user_id)  # creates or migrates the table if needed
-    with store.open() as db:
-        rows = db.execute(
-            "SELECT intent_id, receipt_json FROM demo_commands WHERE user_id=? "
-            "AND session_id IS NOT NULL", (workspace.user_id,),
-        ).fetchall()
-    if any(receipt is None for _, receipt in rows):
-        return True
-    intents = {intent.removeprefix("close:") for intent, _ in rows}
-    return any(order["intent_id"] in intents and order["status"] in ACTIVE_ORDER
-               for order in workspace.store().orders(500))
-
-
 def _reconciliation_approval(store: Store, workspace, principal: Principal):
     """4B-2 after End or cutoff: the same enrolled host may still report receipts and
     the broker book for commands an earlier session created, so claimed, uncertain
@@ -1136,7 +1119,7 @@ def _reconciliation_approval(store: Store, workspace, principal: Principal):
     only while no session grant exists, execution is DISABLED (so nothing can be
     queued or closed) and a session-created command is still unresolved. It is never
     written."""
-    from app.platform.demo_bridge import DemoApproval
+    from app.platform.demo_bridge import DemoApproval, session_commands_unresolved
 
     policy = workspace.demo_execution_policy()
     ledger = workspace.store()
@@ -1144,7 +1127,7 @@ def _reconciliation_approval(store: Store, workspace, principal: Principal):
             or policy.device_id != principal.device_id
             or workspace.demo_session_grant() is not None
             or ledger.settings().mode != "DISABLED"
-            or not _session_commands_unresolved(store, workspace)):
+            or not session_commands_unresolved(store.open, workspace)):
         return None
     return DemoApproval(
         user_id=policy.user_id, device_id=policy.device_id,
@@ -1200,7 +1183,8 @@ def agent_demo_commands(request: Request) -> dict:
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     uat = workspace.demo_uat_approval()
     uat_policy = workspace.policy(uat.timeframe) if uat else None
-    uat_current = bool(uat and uat.current(now) and uat.device_id == approval.device_id
+    uat_current = bool(uat and uat.review_id == demo_bridge.DEMO_UAT_SEND_REVIEW_ID
+                       and uat.current(now) and uat.device_id == approval.device_id
                        and uat.account_binding == approval.account_binding
                        and uat_policy and uat_policy.valid_from_utc <= now <= uat_policy.valid_until_utc
                        and uat.policy_fingerprint == policy_fingerprint(uat_policy))

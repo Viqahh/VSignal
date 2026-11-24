@@ -58,3 +58,11 @@ def test_send_build_requires_the_native_session_immediately_before_the_claim():
     # The no-send build still compiles OrderSend out and keeps ReadOnlyOnly true.
     assert "#ifndef VSIGNAL_DEMO_ORDER_SEND\n   return;" in SOURCE
     assert "input bool ReadOnlyOnly = true" in SOURCE
+
+
+def test_ordinary_send_build_refuses_legacy_uat_commands():
+    body = SOURCE[SOURCE.index("bool SessionAllows("):SOURCE.index("void ProcessCommand()")]
+    branch = body[body.index('Field(body,"uat_only") == "1"'):body.index("FileIsExist(SESSION_FILE)")]
+    assert [line.strip() for line in branch.splitlines()[1:]][1:6] == [
+        "#ifdef VSIGNAL_DEMO_UAT_SEND", "return true;", "#else", "return false;", "#endif"]
+    assert SOURCE.count("return true;") >= 1 and "#define VSIGNAL_DEMO" not in SOURCE
