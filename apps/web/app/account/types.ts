@@ -142,6 +142,11 @@ export type Dashboard = {
     day: Record<string, string | number>;
     session_notice: string | null;
     live_send: { state: string; detail: string };
+    status?: { state: "OFF" | "READY" | "RUNNING" | "PAUSED" | "BLOCKED"; reason: string };
+    authorization?: {
+      review_id: string; valid_until_utc: string; current: boolean;
+      max_lot: string; server: string; symbol: string;
+    } | null;
   };
   performance: {
     by_timeframe: Record<Timeframe, PerTimeframePerformance>;
@@ -169,3 +174,15 @@ export const ALERT_KINDS = [
   "RISK_LIMIT_REACHED",
   "KILL_SWITCH_ENGAGED",
 ] as const;
+
+export type LotPreviewAnswer = {
+  capital: string;
+  divisor: number;
+  lot: string | null;
+  blocked: boolean;
+  detail: string;
+  volume_min: string;
+  volume_step: string;
+  volume_max: string;
+  note: string;
+};

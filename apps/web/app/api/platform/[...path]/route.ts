@@ -41,6 +41,7 @@ const ROUTES: Record<string, Route> = {
   "alerts-mobile": { path: "/alerts/mobile", method: "POST", body: true },
   "exec-settings": { path: "/exec/settings", method: "POST", body: true },
   "exec-control": { path: "/exec/control", method: "POST", body: true },
+  "exec-lot-preview": { path: "/exec/lot-preview", method: "POST", body: true },
   "exec-connect": { path: "/exec/connect", method: "POST", body: true },
   "exec-disconnect": { path: "/exec/disconnect", method: "POST" },
   "exec-kill": { path: "/exec/kill", method: "POST", body: true },

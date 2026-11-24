@@ -38,6 +38,7 @@ from app.local_gold_exec import (
     BROKER_HOURS_NOTICE,
     ExecSettings,
     ExecSignal,
+    auto_lot,
     day_summary,
     plan_entry,
     performance,
@@ -201,6 +202,36 @@ class Credentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(min_length=3, max_length=200)
     password: str = Field(min_length=1, max_length=256)
+
+
+EXEC_PAUSED_KEY = "exec:paused"
+
+
+def execution_status(
+    settings: ExecSettings, killed: bool, paused: bool,
+    broker_ready: bool, broker_detail: str | None, demo_ready: bool,
+) -> dict:
+    """One owner-facing state for automatic execution. A label, never a permission:
+    every entry is still decided by the execution gates themselves."""
+    if settings.mode == "DISABLED":
+        return {"state": "OFF", "reason": (
+            "Execution mode is DISABLED and the kill switch is engaged; nothing is placed."
+            if killed else "Execution mode is DISABLED; nothing is placed.")}
+    if killed:
+        return {"state": "BLOCKED", "reason": "The kill switch is engaged; no entry is placed."}
+    if settings.mode == "MT5_DEMO" and not demo_ready:
+        return {"state": "BLOCKED", "reason": (
+            "Demo sending lacks a current operator approval, a bound host or a verified "
+            "terminal book.")}
+    if not broker_ready:
+        return {"state": "BLOCKED", "reason": broker_detail or "No connected broker account."}
+    if settings.auto_execute:
+        return {"state": "RUNNING", "reason": (
+            "Automatic entries are armed for " + ", ".join(settings.auto_timeframes)
+            + "; each still needs a fresh canonical BUY/SELL and every risk gate.")}
+    if paused:
+        return {"state": "PAUSED", "reason": "Paused by the owner; no new entries."}
+    return {"state": "READY", "reason": "Configured and connected; automatic entries not started."}
 
 
 @router.post("/auth/register")
@@ -447,6 +478,8 @@ def execution_control(request: Request, body: ExecutionControl) -> dict:
     workspace = _workspace(principal)
     ledger = workspace.store()
     settings = ledger.settings()
+    # Display state only: a pause is the owner's own record, never a permission.
+    store.set_setting(principal.user_id, EXEC_PAUSED_KEY, "ON" if body.action == "PAUSE" else "OFF")
     if body.action == "START":
         return save_exec_settings(
             request, settings.model_copy(update={"auto_execute": True})
@@ -456,6 +489,41 @@ def execution_control(request: Request, body: ExecutionControl) -> dict:
         "mode": "DISABLED" if body.action == "STOP" else settings.mode,
     }))
     return _dashboard(store, principal, workspace)
+
+
+class LotPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    capital: Decimal = Field(gt=0, le=Decimal("100000000"), decimal_places=2)
+
+
+@router.post("/exec/lot-preview")
+def lot_preview(request: Request, body: LotPreviewRequest) -> dict:
+    """`capital / 100000` on the connected broker's volume grid. Reads only.
+
+    It saves nothing and places nothing: the same `auto_lot` rule an entry uses,
+    shown in advance. Below the broker minimum is a refusal, never a promotion.
+    """
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    ledger = workspace.store()
+    try:
+        spec = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store).spec()
+    except Exception as exc:  # noqa: BLE001 - no broker, no grid to preview against
+        raise HTTPException(409, "connected broker volume specification unavailable") from exc
+    divisor = ledger.settings().equity_divisor
+    lot, detail = auto_lot(body.capital, divisor, spec)
+    return {
+        "capital": str(body.capital),
+        "divisor": divisor,
+        "lot": str(lot) if lot is not None else None,
+        "blocked": lot is None,
+        "detail": detail,
+        "volume_min": str(spec.volume_min),
+        "volume_step": str(spec.volume_step),
+        "volume_max": str(spec.volume_max),
+        "note": "A preview only. Each entry is sized from the broker balance (or the manual "
+                "lot) and must still pass the cash-risk, margin, exposure and broker limits.",
+    }
 
 
 class ConnectRequest(BaseModel):
@@ -1656,6 +1724,18 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "session_notice": (
                 BROKER_HOURS_NOTICE if exec_settings.session_mode == "BROKER_HOURS" else None
             ),
+            "status": execution_status(
+                exec_settings, ledger.killed(), settings.get(EXEC_PAUSED_KEY) == "ON",
+                account is not None, broker_detail, demo_ready,
+            ),
+            "authorization": {
+                "review_id": approval.review_id,
+                "valid_until_utc": approval.valid_until_utc.isoformat(),
+                "current": approval.current(now),
+                "max_lot": str(approval.max_lot),
+                "server": approval.server,
+                "symbol": approval.symbol,
+            } if approval is not None else None,
             "live_send": {
                 "state": "READY" if demo_ready else "DISABLED",
                 "detail": (
