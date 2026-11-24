@@ -12,7 +12,7 @@
 | UI -> engine -> simulated fill -> performance | done | `test_adaptive_pipeline.py`, `e2e-platform` 9/9 in a real browser with a real engine |
 | Policy, envelope, kill switch, stale-policy, reservation lock over presets | done | same files |
 | Static send capabilities off | done | `test_default_build_capabilities_stay_off` |
-| Web typecheck, lint, 849 unit tests, production build | done | one existing lint warning |
+| Web typecheck, lint, 846 unit tests, production build | done | one existing lint warning |
 | Engine suite | 3 failures, identical on `f9812b4` | below |
 | UAT, runtime, credentials, policy, deployment | not touched | UAT evidence read only |
 
