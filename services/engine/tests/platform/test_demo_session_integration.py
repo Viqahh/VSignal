@@ -856,3 +856,18 @@ def test_cold_start_verifier_accepts_only_a_current_owner_only_policy(native, tm
     path.unlink()
     assert verdict().returncode == 1  # absent
     assert not native["ws"].demo_approval_path().exists()  # it never grants anything
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_reconciliation_check_survives_a_database_without_session_commands(native, legacy):
+    """A platform database with no (or a pre-session) command table refuses, never errors."""
+    with native["store"].open() as db:
+        db.execute("DROP TABLE IF EXISTS demo_commands")
+        if legacy:
+            db.execute("CREATE TABLE demo_commands (user_id TEXT NOT NULL, command_id TEXT NOT "
+                       "NULL, intent_id TEXT NOT NULL, created_utc TEXT NOT NULL, expires_utc "
+                       "TEXT NOT NULL, request_json TEXT NOT NULL, receipt_json TEXT, "
+                       "PRIMARY KEY(user_id, command_id), UNIQUE(user_id, intent_id))")
+    answer = native["client"].post("/api/platform/agent/demo/state", json=state(NOW()),
+                                   headers=native["account"].agent_headers())
+    assert answer.status_code == 403

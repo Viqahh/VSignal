@@ -1113,8 +1113,9 @@ def _demo_agent(request: Request, *, sending: bool = False,
 
 def _session_commands_unresolved(store: Store, workspace) -> bool:
     """Commands created under a native session whose outcome is not yet settled."""
-    from app.platform.demo_bridge import ACTIVE_ORDER
+    from app.platform.demo_bridge import ACTIVE_ORDER, DemoCommands
 
+    DemoCommands(store.open, workspace.user_id)  # creates or migrates the table if needed
     with store.open() as db:
         rows = db.execute(
             "SELECT intent_id, receipt_json FROM demo_commands WHERE user_id=? "

@@ -973,3 +973,19 @@ def test_one_order_smoke_checks_command_before_quote_goes_stale(tmp_path, monkey
     monkeypatch.setattr(demo_terminal, "HOST_DEMO_SMOKE_REVIEW_ID", "review")
     bridge.tick()
     assert len(calls) == 2
+
+
+def test_expired_commands_never_use_up_the_pending_bound(client, deployment):
+    """Twelve expired unreceipted commands must not hide one newer eligible command."""
+    from app.platform import config
+
+    commands = DemoCommands(Store(config.database()).open, "u" * 32)
+    now = NOW()
+    for index in range(12):
+        commands.queue(f"old-{index}", {}, now - timedelta(hours=2, seconds=index))
+    commands.queue("eligible", {}, now)
+    assert [row["intent_id"] for row in commands.pending(now)] == ["eligible"]
+    for index in range(12):
+        commands.queue(f"new-{index}", {}, now + timedelta(seconds=index))
+    assert len(commands.pending(now)) == 10  # still bounded, oldest eligible first
+    assert commands.pending(now)[0]["intent_id"] == "eligible"

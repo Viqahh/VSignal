@@ -666,9 +666,12 @@ cmd_check() {  # offline validation: touches nothing, starts nothing
   print -r -- "  runtime send gates, from the runtime's own source:"
   local report=$(runtime_send_gates)
   print -r -- "$report" | sed 's/^/    /'
-  print -r -- "$report" | grep -qE '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True' \
-    && { print -r -- "  [!!] a send gate is armed in the runtime; start refuses unless only the two Demo capability constants are on and the owner's current Demo execution policy is present (kill switch still engaged)"; rc=1 } \
-    || print -r -- "  [ok] no send gate armed in the runtime"
+  # The same rule as start: no gate armed, or a Demo-capable build under the owner's policy.
+  if ( check_runtime_sending_off ) >/dev/null 2>&1; then
+    print -r -- "  [ok] send gates: start would accept this runtime (kill switch still engaged)"
+  else
+    print -r -- "  [!!] a send gate is armed in the runtime; start would refuse"; rc=1
+  fi
   case "$VSIGNAL_MT5_DEMO_BRIDGE" in
     off) print -r -- "  [ok] Demo bridge off (candle capture only; no position snapshots)" ;;
     readonly)

@@ -575,12 +575,13 @@ class DemoCommands:
             rows = db.execute(
                 "SELECT command_id, intent_id, created_utc, expires_utc, request_json, "
                 "session_id FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
-                "ORDER BY created_utc LIMIT 10", (self.user_id,),
+                "ORDER BY created_utc", (self.user_id,),
             ).fetchall()
+        # Expiry first, bound second: expired rows must never use up the bound.
         return [dict(command_id=key, intent_id=intent, created_utc=created,
                      expires_utc=expires, request=json.loads(raw), session_id=session)
                 for key, intent, created, expires, raw, session in rows
-                if datetime.fromisoformat(expires) >= now]
+                if datetime.fromisoformat(expires) >= now][:10]
 
     def row(self, command_id: str) -> dict | None:
         with self.connect() as db:
