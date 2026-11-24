@@ -405,3 +405,61 @@ test("a profile saved in the browser is the one the engine enforces and reports"
   await expect(page.getByLabel("M15 stop loss", { exact: true })).toHaveValue("5");
   await page.screenshot({ path: "test-results/adaptive.png", fullPage: true });
 });
+
+test("every execution control survives a browser refresh", async ({ page }) => {
+  await register(page, address("persist"));
+  const choices: Record<string, string> = {
+    "Profil strategi": "CUSTOM", "Arah yang diizinkan": "SELL_ONLY", "Ukuran lot": "MANUAL",
+    "Aturan keluar": "MANUAL", "Entri ulang": "LIMITED", "Satuan batas harian": "PCT",
+    "Sesi perdagangan": "CUSTOM", "M15 arah": "BUY_ONLY", "M15 aturan keluar": "MANUAL",
+    "H1 arah": "SELL_ONLY", "H1 aturan keluar": "MANUAL",
+  };
+  const numbers: Record<string, string> = {
+    "Lot manual": "0.03", "Jarak take profit": "9", "Jarak stop loss": "5",
+    "Target laba harian %": "4", "Batas rugi harian %": "1.5", "Batas entri per hari": "7",
+    "Batas posisi bersamaan": "1", "Entri ulang setelah stop": "3", "Batas spread": "0.25",
+    "Batas eksposur (lot)": "0.07", "Mulai sesi": "09:00", "Akhir sesi": "21:00",
+    "M15 stop loss": "6", "M15 take profit": "11", "M15 lot manual": "0.02",
+    "M15 entri per hari": "2", "M15 spread": "0.2", "H1 stop loss": "15", "H1 take profit": "25",
+    "H1 lot manual": "0.01", "H1 entri per hari": "1", "H1 spread": "0.3",
+  };
+  // The kill switch must be released for the form to save; mode stays DISABLED throughout.
+  await page.getByRole("button", { name: "Hubungkan akun simulasi" }).click();
+  await page.getByRole("button", { name: "Lepas penghentian darurat" }).click();
+  await expect(page.getByRole("button", { name: "Aktifkan penghentian darurat" })).toBeVisible();
+  const save = async () => {
+    const stored = page.waitForResponse((r) => r.url().includes("exec-settings") && r.ok());
+    await page.getByRole("button", { name: "Simpan pengaturan eksekusi" }).click();
+    await stored;
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Ruang Kerja Emas" })).toBeVisible();
+  };
+  const at = (label: string) => page.getByLabel(label, { exact: true });
+  for (const [label, value] of Object.entries(choices)) await at(label).selectOption(value);
+  for (const [label, value] of Object.entries(numbers)) await at(label).fill(value);
+  await page.getByLabel("Tutup otomatis setelah 24 jam tanpa TP/SL").check();
+  await save();
+  for (const [label, value] of Object.entries({ ...choices, ...numbers })) {
+    await expect(at(label), label).toHaveValue(value);
+  }
+  await expect(page.getByLabel("Tutup otomatis setelah 24 jam tanpa TP/SL")).toBeChecked();
+
+  // The modes that disable some of those fields, with their own values.
+  await at("Ukuran lot").selectOption("RISK_PCT");
+  await at("Risiko per entri %").fill("0.4");
+  await at("Satuan batas harian").selectOption("USD");
+  await at("Target laba harian USD").fill("44");
+  await at("Batas rugi harian USD").fill("22");
+  for (const [reentry, profile] of [["RISK_LIMITED", "BALANCED"], ["OFF", "CONSERVATIVE"]]) {
+    await at("Entri ulang").selectOption(reentry);
+    await at("Profil strategi").selectOption(profile);
+    await save();
+    await expect(at("Profil strategi")).toHaveValue(profile);
+    await expect(at("Entri ulang")).toHaveValue(reentry);
+    await expect(at("Batas rugi harian USD")).toHaveValue("22");
+    await at("Profil strategi").selectOption("CUSTOM");
+    await expect(at("Risiko per entri %")).toHaveValue("0.4");
+    await expect(at("M15 stop loss")).toHaveValue("6");
+  }
+  await expect(at("Eksekusi")).toHaveValue("DISABLED");
+});
