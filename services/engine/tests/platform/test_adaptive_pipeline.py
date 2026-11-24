@@ -64,3 +64,45 @@ def test_a_settings_post_from_an_older_page_is_still_accepted(account):
                 "daily_profit_target_usd", "daily_loss_limit_usd", "m15", "h1"):
         s.pop(key)
     assert account.post("/exec/settings", s).status_code == 200
+
+
+def test_simulated_and_demo_results_are_never_added_together(account):
+    from app.api.platform import _performance
+
+    workspace = _workspace(account)
+    with workspace.store()._connect() as db:
+        for mode, net in (("MT5_DEMO", "-9.05"), ("SIMULATED", "4.00")):
+            db.execute(
+                "INSERT INTO exec_orders (intent_id,created,trade_day,account_mode,direction,lot,"
+                "status,exit_reason,net) VALUES (?,'2026','2026-01-01',?,'BUY','0.01','CLOSED',"
+                "'SL',?)", (mode, mode, net))
+    row = _performance(workspace)["by_timeframe"]["M15"]
+    for key in ("intents", "blocked", "closed_trades", "wins", "losses", "targets", "stops",
+                "net", "win_rate", "account_mode"):
+        assert row[key] is None, key
+    assert [(f["closed_trades"], f["wins"], f["losses"], f["stops"])
+            for f in row["by_account_mode"].values()] == [(1, 0, 1, 1), (1, 1, 0, 1)]
+    h1 = _performance(workspace)["by_timeframe"]["H1"]
+    assert h1["closed_trades"] == 0 and h1["by_account_mode"] == {}
+    assert {m: f["net"] for m, f in row["by_account_mode"].items()} == {
+        "MT5_DEMO": "-9.05", "SIMULATED": "4.00"}
+
+
+def test_the_day_is_reported_per_class_while_risk_stays_account_wide(account):
+    from datetime import UTC, datetime
+
+    from app.local_gold_exec import day_summary, trading_day
+
+    now = datetime.now(UTC)
+    store = _workspace(account).store()
+    with store._connect() as db:
+        for mode, net in (("MT5_DEMO", "-9.05"), ("SIMULATED", "4.00")):
+            db.execute(
+                "INSERT INTO exec_orders (intent_id,created,trade_day,account_mode,direction,lot,"
+                "status,exit_reason,net) VALUES (?,?,?,?,'BUY','0.01','CLOSED','SL',?)",
+                (mode, now.isoformat(), trading_day(now).isoformat(), mode, net))
+    day = day_summary(store, now)
+    assert {m: (d["entries"], d["stops"], d["realized"])
+            for m, d in day["by_account_mode"].items()} == {
+        "MT5_DEMO": (1, 1, "-9.05"), "SIMULATED": (1, 1, "4.00")}
+    assert day["entries"] == 2 and day["realized"] == "-5.05"  # the gates' ledger, unchanged

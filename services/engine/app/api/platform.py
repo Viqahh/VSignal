@@ -2014,6 +2014,34 @@ def _by_profile(orders: list[dict]) -> list[dict]:
             for key, nets in sorted(groups.items())]
 
 
+def _figures(rows: list[dict], timeframe: str) -> dict:
+    closed = [row for row in rows if row["status"] == "CLOSED" and row["net"]]
+    wins = sum(1 for row in closed if Decimal(row["net"]) > 0)
+    net = sum((Decimal(row["net"]) for row in closed), Decimal("0"))
+    return {
+        "intents": len(rows),
+        "blocked": sum(1 for row in rows if row["status"] == "BLOCKED"),
+        "closed_trades": len(closed),
+        "wins": wins,
+        "losses": len(closed) - wins,
+        "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
+        "stops": sum(
+            1 for row in closed
+            if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+        ),
+        "net": str(net.quantize(Decimal("0.01"))),
+        "win_rate": (
+            str((Decimal(wins) / Decimal(len(closed)) * 100).quantize(Decimal("0.1")))
+            if closed else None
+        ),
+        "limitations": (
+            f"{len(closed)} closed trade(s) on {timeframe}. Too small a sample to "
+            "describe as performance." if len(closed) < 30 else
+            f"{len(closed)} closed {timeframe} trades."
+        ),
+    }
+
+
 def _performance(workspace: Workspace) -> dict:
     """Forward, per-timeframe results from this account's own recorded outcomes.
 
@@ -2027,30 +2055,23 @@ def _performance(workspace: Workspace) -> dict:
     for timeframe in TIMEFRAMES:
         rows = [row for row in orders if row["timeframe"] == timeframe
                 and row["origin"] != "DEMO_TRANSPORT_SMOKE"]
-        closed = [row for row in rows if row["status"] == "CLOSED" and row["net"]]
-        wins = sum(1 for row in closed if Decimal(row["net"]) > 0)
-        net = sum((Decimal(row["net"]) for row in closed), Decimal("0"))
+        modes = sorted({row["account_mode"] for row in rows})
+        by_mode = {mode: _figures([row for row in rows if row["account_mode"] == mode], timeframe)
+                   for mode in modes}
         try:
             journal = workspace.journal(timeframe)
             history = journal.cycle_history()
         except WorkspaceError:
             history = []
+        # Simulated and Demo outcomes are different evidence: with both present no combined
+        # figure of any kind exists, only each class's own.
+        single = by_mode[modes[0]] if len(modes) == 1 else _figures([], timeframe)
         per_timeframe[timeframe] = {
-            "intents": len(rows),
-            "blocked": sum(1 for row in rows if row["status"] == "BLOCKED"),
-            "closed_trades": len(closed),
-            "wins": wins,
-            "losses": len(closed) - wins,
-            "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
-            "stops": sum(
-                1 for row in closed
-                if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
-            ),
-            "net": str(net.quantize(Decimal("0.01"))),
-            "win_rate": (
-                str((Decimal(wins) / Decimal(len(closed)) * 100).quantize(Decimal("0.1")))
-                if closed else None
-            ),
+            **(dict.fromkeys(single) | {
+                "limitations": f"{' and '.join(modes)} results are kept apart below."}
+               if len(modes) > 1 else single),
+            "account_mode": modes[0] if len(modes) == 1 else None,
+            "by_account_mode": by_mode,
             "coverage": {
                 "cycles_recorded": sum(
                     1 for row in history
@@ -2060,11 +2081,6 @@ def _performance(workspace: Workspace) -> dict:
                 "missed": sum(1 for row in history if row["verification"] == "MISSED"),
                 "window": "the most recent recorded cycles only",
             },
-            "limitations": (
-                f"{len(closed)} closed trade(s) on {timeframe}. Too small a sample to "
-                "describe as performance." if len(closed) < 30 else
-                f"{len(closed)} closed {timeframe} trades."
-            ),
         }
     return {
         "by_timeframe": per_timeframe,

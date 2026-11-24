@@ -30,5 +30,10 @@ live order, UAT/runtime, credential or owner-policy change.
 - Owner limit in the locked re-entry ceiling; enforced shadow stopping rule and immutable verdict.
   Frozen candidates, engine digest, pre-registration and holdout unchanged.
 
+## Runtime integration and shadow setup (24 Nov 2026)
+- PR 94 merged as `f8a75d0`; local runtime refreshed to it, backup and migration verified, execution
+  DISABLED, kill ON, send constants off. Evidence: `ADAPTIVE_MVP_RUNTIME_AND_SHADOW.md`.
+- Shadow collector built and rehearsed, not installed. Performance figures split by evidence class.
+
 ## Next exact action
-Owner review of PR 94 (its head is the current SHA). After 25 Nov 2026: run `research.shadow.run`.
+Owner reviews the collector PR, then follows the owner steps in that document.
