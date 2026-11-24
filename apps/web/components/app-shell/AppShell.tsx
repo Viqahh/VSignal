@@ -41,7 +41,7 @@ const PERFORMANCE_NAV_ITEM = {
   label: "Performance",
   icon: BarChart3,
 };
-const GOLD_NAV_ITEM = { href: "/gold", label: "Ruang Kerja Emas", icon: ShieldCheck };
+const GOLD_NAV_ITEM = { href: "/gold", label: "Gold Monitor", icon: ShieldCheck };
 const ACCOUNT_NAV_ITEM = { href: "/account", label: "Akun", icon: UserRound };
 
 /**
@@ -209,7 +209,7 @@ export function AppShell({
             ref={closeButtonRef}
             type="button"
             onClick={closeAndRestoreFocus}
-            className="rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+            className="border-0 bg-transparent rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
             aria-label="Close navigation"
           >
             <X size={20} aria-hidden="true" />
@@ -283,7 +283,7 @@ export function AppShell({
             aria-label="Open navigation"
             aria-expanded={drawerOpen}
             aria-controls="vs-sidebar"
-            className="rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="border-0 bg-transparent rounded-md p-1 text-secondary-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Menu size={20} aria-hidden="true" />
           </button>
