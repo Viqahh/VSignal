@@ -423,6 +423,28 @@ Eligible before holdout: 17 of 120. Ambiguous minutes (counted as stops): baseli
 | selected_2026 | 319 (279/40) | 36.7% | 1.08 | +6.5% | 12.1% | +2.05 | CONCURRENCY 353, OPPOSING 4, COOLDOWN 94, TRADES_PER_DAY 127, QUOTE 13, MIN_LOT 51, REENTRY 57 |
 | selected_H1_only_2026 | 129 (0/129) | 45.0% | 1.17 | +6.1% | 6.5% | +4.71 | COOLDOWN 36, CONCURRENCY 4, TRADES_PER_DAY 19, QUOTE 4, REENTRY 4 |
 
+## Walk-forward reconciliation (added after review)
+
+The frozen rule says "best **eligible** net expectancy". The run applied only the 100-trade floor and traded the least bad configuration when every window was negative. The stricter readings were added after results were known: they are diagnostics, not a replacement, and change no gate or verdict. Window choice was recomputed on data that ends at the first window and matched on both timeframes.
+
+| Timeframe | Reading | OOS trades | R/trade (95% CI) | PF |
+|---|---|---|---|---|
+| M15 | AS_RUN: best window expectancy with >= 100 window trades, even if negative | 726 | -0.027 (-0.110..+0.056) | 0.96 |
+| M15 | POSITIVE_WINDOW: also requires positive window expectancy; otherwise no trade | 0 | no eligible configuration, no trade | - |
+| M15 | FULL_ELIGIBILITY: also >= 300 window trades and positive at 2x slippage + spread (the selection rule's tests that a past-only window can apply) | 0 | no eligible configuration, no trade | - |
+| H1 | AS_RUN: best window expectancy with >= 100 window trades, even if negative | 281 | +0.076 (-0.063..+0.213) | 1.13 |
+| H1 | POSITIVE_WINDOW: also requires positive window expectancy; otherwise no trade | 281 | +0.076 (-0.063..+0.213) | 1.13 |
+| H1 | FULL_ELIGIBILITY: also >= 300 window trades and positive at 2x slippage + spread (the selection rule's tests that a past-only window can apply) | 145 | +0.239 (+0.035..+0.427) | 1.41 |
+
+## Demo-like costs, 2022-25 (entry slip 0.31, stop slip 0.19, spread cap 0.30)
+
+| Timeframe | Set | Trades | R/trade | PF |
+|---|---|---|---|---|
+| M15 | baseline | 2197 | -0.251 | 0.66 |
+| M15 | selected | 706 | -0.001 | 1.00 |
+| H1 | baseline | 2271 | -0.192 | 0.73 |
+| H1 | selected | 322 | +0.137 | 1.26 |
+
 ## Conclusions
 
 **No strategy passed the frozen gates. None is promoted; the existing canonical signal and
@@ -450,6 +472,36 @@ settings remain the fallback.**
   minute (not per tick). Positions blocked on a 10,000 USD account at 0.5% risk when one minimum lot
   exceeds the risk are listed as `MIN_LOT`.
 - The portfolio run uses the same one-look 2026 data; it is descriptive, not a gate.
+
+## Corrections after independent review
+
+- **Walk-forward.** See the reconciliation table. M15: with eligibility applied, no configuration ever
+  qualified on past data, so the procedure would not have traded. H1: requiring a positive window changes
+  nothing. The strictest reading looks better (145 trades, selecting `MTF / ATR2_2R`, **not** the
+  frozen candidate), but it is post-hoc, chose a different configuration, and 145 + 114 trades still
+  miss the frozen minimum of 300; the frozen holdout PF gate fails in any case. It is a lead, not a pass.
+- **What "pooled OOS" is.** It joins walk-forward trades of several configurations with the holdout
+  trades of the one selected candidate. It measures the selection procedure, not the candidate. The
+  candidate's own 2022-25 figures are in-sample.
+
+## Simulation assumptions versus Demo execution constraints
+
+| Topic | Historical simulation | Demo execution |
+|---|---|---|
+| Entries a day | 3 **per timeframe** (portfolio run: 3 per account) | account-wide (default 2; owner policy may be lower) |
+| Positions | 1 per timeframe (portfolio: 2) | 1-2 account-wide |
+| Re-entry, cooldown | per timeframe | account-wide |
+| When | every hour but the Jakarta weekend | only inside a <= 90 min owner session, in approved timeframes |
+| Entry price | open of the minute at bar close + 0.20 slip | quote 3-11 s after close; both fills 0.31 worse |
+| Refusals modelled | no quote in 120 s, spread > 0.50 | also: quote older than 5 s, spread > owner cap (0.30), price moved beyond deviation, command expiry 45 s, missed capture, stale approval, EA refusal, FOK not filled |
+| Stop and target | fixed at planned distance; stop slip 0.12 | broker-side; slip seen 0.19 and 0.04; stop-level and tick rules |
+| Both levels in a minute | counted as a stop | broker decides by tick |
+| Time exit | 120 h | optional 24 h close only |
+| Size | R units; portfolio 0.5% of 10,000 USD | manual/compound/risk lot, cut by approval and cash limits |
+| Commission, swap | 0.10/oz; 0.30/oz/night **assumed** | 0.10/oz seen; swap not evidenced |
+| Market data | broker M1 bid + one spread per minute | live ticks |
+
+So historical figures are not forecasts of Demo results, in either direction.
 
 ## Demo evidence (24 Nov 2026, Phase 4B-2 session, 90 min)
 

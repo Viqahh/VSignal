@@ -12,10 +12,10 @@ Recommended: keep automatic entries off; use SIMULATED to observe.
 | Profil strategi | CUSTOM = every field below. CONSERVATIVE / BALANCED fix the fields marked "ditetapkan profil"; your CUSTOM values stay saved |
 | Ukuran lot | MANUAL, AUTO_COMPOUND (balance/100000) as before; RISK_PCT = % of day-open equity / stop loss, commission included, rounded down, cut to any approval cap, refused below the broker minimum |
 | Aturan keluar | MANUAL distances, or DYNAMIC (1.5 ATR stop, 2R target; not validated) |
-| Entri ulang | LIMITED (count, as before); RISK_LIMITED (max 3 stops, lot never above the stopped lot, loss + new risk <= half the daily budget); OFF |
+| Entri ulang (checked again when the order is reserved, so M15 and H1 cannot both use the same room) | LIMITED (count, as before); RISK_LIMITED (max 3 stops, lot never above the stopped lot, loss + new risk <= half the daily budget); OFF |
 | Satuan batas harian | Percent of day-open equity, or USD |
 | Parameter M15 / H1 | Side, exit, distances, lot, entries/day, spread per timeframe; empty = common value. A timeframe cap never widens the account cap |
-| Batas risiko efektif | What applies now, what is left today, lot per side and the reason an entry would be blocked. Same rule the order meets |
+| Batas risiko efektif | What applies now, what is left today, lot per side and the reason an entry would be blocked, with what to do. Same rule the order meets. In MT5_DEMO each figure is the stricter of your form and the owner policy, and "Dibatasi kebijakan pemilik" names the ones the policy decides |
 
 | | CONSERVATIVE | BALANCED |
 |---|---|---|
@@ -31,6 +31,8 @@ win over everything. At 0.25% a 10,000 USD account is the practical minimum for 
 
 Not offered because not validated: regime and news filters, MTF/breakout/pullback entries,
 break-even, trailing, shorter time exits. The 24 h close stays.
+
+**Shadow results** are separate and not on this page: see `ADAPTIVE_SHADOW_AND_RESEARCH_PLAN.md`.
 
 **Rollback:** an older build cannot read the new settings row and falls back to its own defaults
 (mode DISABLED); re-save your settings after a downgrade.

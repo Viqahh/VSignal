@@ -1318,9 +1318,12 @@ def agent_demo_commands(request: Request) -> dict:
             # The owner's cash envelope, re-checked here whatever the settings say.
             try:
                 summary = day_summary(ledger, now)
+                # Claimed entries, this one included: an unresolved intent has spent the
+                # owner's daily allowance whatever its outcome turns out to be.
+                claimed = ledger.exposure(terminal.spec(), now)["day_entries"]
                 if demo_bridge.envelope_refusal(
                         session_policy, session_grant, request, ledger.orders(500),
-                        int(summary["entries"]), Decimal(summary["realized"]),
+                        claimed, Decimal(summary["realized"]),
                         terminal.spec(), DemoSpec.model_validate(
                             terminal._data["symbol_spec"]).point, terminal.positions()):
                     return False
@@ -1882,7 +1885,13 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         "agents": agents,
         "execution": {
             "settings": exec_settings.as_dict(),
-            "limits": _limits(workspace, store, ledger, broker, exec_settings, now),
+            "limits": _limits(
+                workspace, store, ledger, broker, exec_settings, now,
+                demo_bridge.OwnerEnvelope(
+                    session_policy, session_grant, session_state,
+                    Decimal(1).scaleb(-broker.spec().digits))
+                if session_policy is not None and broker is not None
+                and exec_settings.mode == "MT5_DEMO" else None),
             "owner_policy": {
                 "max_cash_loss_per_order": str(session_policy.max_cash_loss_per_order),
                 "max_daily_loss": str(session_policy.max_daily_loss),
@@ -1960,7 +1969,9 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
     }
 
 
-def _limits(workspace, store, ledger, broker, settings: ExecSettings, now) -> dict:
+def _limits(
+    workspace, store, ledger, broker, settings: ExecSettings, now, envelope=None,
+) -> dict:
     """The standing limits view. A read that fails is reported, never guessed."""
     try:
         return limits_view(
@@ -1969,6 +1980,7 @@ def _limits(workspace, store, ledger, broker, settings: ExecSettings, now) -> di
                      for frame, journal in workspace.journals().items() if journal is not None},
             broker_first_approval=pipeline.broker_first_execution_approval(workspace, store, now)
             if settings.mode == "MT5_DEMO" else None,
+            envelope=envelope,
         )
     except Exception as exc:  # noqa: BLE001 - reported as unavailable
         return {"available": False, "detail": type(exc).__name__, "timeframes": {}}

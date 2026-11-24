@@ -104,6 +104,26 @@ def main() -> None:
                    f"{pct(p['win_rate'])} | {p['pf']:.2f} | {p['return_pct']:+.1f}% | "
                    f"{p['max_dd_pct']:.1f}% | {p['expectancy_usd']:+.2f} | "
                    + ", ".join(f"{a} {b}" for a, b in p["blocked"].items()) + " |")
+    audit = json.loads((RESULTS / "walk_forward_audit.json").read_text())
+    out += ["", "## Walk-forward reconciliation (added after review)", "",
+            "The frozen rule says \"best **eligible** net expectancy\". The run applied only the "
+            "100-trade floor and traded the least bad configuration when every window was "
+            "negative. The stricter readings were added after results were known: they are "
+            "diagnostics, not a replacement, and change no gate or verdict. Window choice was "
+            "recomputed on data that ends at the first window and matched on both timeframes.",
+            "", "| Timeframe | Reading | OOS trades | R/trade (95% CI) | PF |",
+            "|---|---|---|---|---|"]
+    for tf in ("M15", "H1"):
+        for reading, text in audit["readings"].items():
+            p = audit[tf][reading]["pooled"]
+            out.append(f"| {tf} | {reading}: {text} | {p['n']} | " + (
+                f"{p['exp_r']:+.3f} ({p['exp_r_ci95'][0]:+.3f}..{p['exp_r_ci95'][1]:+.3f}) | "
+                f"{p['pf']:.2f} |" if p["n"] else "no eligible configuration, no trade | - |"))
+    out += ["", "## Demo-like costs, 2022-25 (entry slip 0.31, stop slip 0.19, spread cap 0.30)",
+            "", "| Timeframe | Set | Trades | R/trade | PF |", "|---|---|---|---|---|"]
+    for tf in ("M15", "H1"):
+        for k, v in audit[tf]["demo_like_2022_2025"].items():
+            out.append(f"| {tf} | {k} | {v['n']} | {v['exp_r']:+.3f} | {v['pf']:.2f} |")
     out += ["", (Path(__file__).parent / "conclusions.md").read_text()]
     DOC.write_text("\n".join(out))
     SUMMARY.write_text(json.dumps(summary, indent=1) + "\n")

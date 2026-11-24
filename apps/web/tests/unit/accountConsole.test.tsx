@@ -533,7 +533,7 @@ describe("account console", () => {
       expect(screen.getByLabelText(label)).toHaveProperty("disabled", true);
     }
     expect(screen.getAllByText(/ditetapkan profil CONSERVATIVE/).length).toBeGreaterThan(5);
-    expect(screen.getByLabelText("Keterangan profil").textContent).toContain("bukan strategi");
+    expect(screen.getByLabelText("Keterangan profil").textContent).toContain("BELUM TERVALIDASI untuk keuntungan");
     expect(screen.getByLabelText("Eksekusi")).toHaveProperty("disabled", false);
     fireEvent.change(profile, { target: { value: "CUSTOM" } });
     expect(screen.getByLabelText("Jarak stop loss")).toHaveProperty("disabled", false);
@@ -550,7 +550,8 @@ describe("account console", () => {
         max_trades_per_day: 1, max_concurrent: 1, max_spread: "0.5", max_exposure_lots: "0.1",
         daily_limit_unit: "PCT" as const,
       },
-      timeframe_trades_cap: null, daily_loss_limit: "200.00", daily_profit_target: "300.00",
+      timeframe_trades_cap: null, owner_policy_binds: ["daily_risk_remaining"], max_spread: "0.30",
+      daily_loss_limit: "200.00", daily_profit_target: "300.00",
       daily_risk_used: "10.00", daily_risk_remaining: "190.00", trades_remaining: 0,
       positions_remaining: 1, exposure_lots_remaining: "0.09",
       sides: {
@@ -582,5 +583,8 @@ describe("account console", () => {
     expect(text).toContain("sisa risiko harian 190.00 dari 200.00");
     expect(text).toContain("Trades today: 1 of 1 entries claimed today");
     expect(text).toContain("Tidak ada strategi yang lulus");
+    expect(text).toContain("Dibatasi kebijakan pemilik: risiko harian");
+    expect(text).toContain("spread maks 0.30");
+    expect(text).toContain("Empat jenis bukti tidak pernah digabung");
   });
 });

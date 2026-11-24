@@ -25,6 +25,7 @@ from app.local_gold_broker import (
     BAR,
     BrokerAdapter,
     BrokerPosition,
+    BrokerUnavailable,
     ExecutionNotAuthorized,
     SymbolSpec,
 )
@@ -170,6 +171,11 @@ class ExecSettings(BaseModel):
         if self.strategy_profile != "CUSTOM":
             return None
         return {"M15": self.m15, "H1": self.h1}.get(timeframe)
+
+    def reentry_allowance(self) -> int:
+        """How many stops a day may have before re-entry ends, in this policy's mode."""
+        return {"OFF": 0, "RISK_LIMITED": RISK_LIMITED_MAX_STOPS}.get(
+            self.reentry_mode, self.max_reentry_after_sl)
 
     def timeframe_trades(self, timeframe: str) -> int | None:
         own = self.override(timeframe)
@@ -405,6 +411,22 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
     }
 
 
+def _stops_today(db, day: str) -> tuple[int, Decimal | None, set[str]]:
+    """Stops of the day, the last stopped lot and the stopped decision bars, read in the
+    caller's transaction so a reservation sees what was settled a moment before it."""
+    rows = db.execute(
+        "SELECT lot, signal_bar FROM exec_orders WHERE trade_day=? AND status='CLOSED' "
+        "AND net IS NOT NULL AND exit_reason IN ('SL', 'AMBIGUOUS_SL_ASSUMED') ORDER BY closed",
+        (day,),
+    ).fetchall()
+    return (len(rows), Decimal(rows[-1][0]) if rows else None,
+            {row[1] for row in rows if row[1]})
+
+
+def reentry_ceiling(risk_budget: Decimal) -> Decimal:
+    return (risk_budget * RISK_LIMITED_SHARE).quantize(Decimal("0.01"))
+
+
 def external_positions(
     store: ExecStore, positions: tuple[BrokerPosition, ...]
 ) -> tuple[BrokerPosition, ...]:
@@ -561,7 +583,8 @@ class ExecStore:
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
                 " lot, entry, planned_entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
-                " origin, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?, ?)",
+                " origin, profile)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot or Decimal("0")),
@@ -780,6 +803,31 @@ class ExecStore:
                     f"{day} (Asia/Jakarta) are already claimed. The daily cap counts a claimed "
                     "entry, not only a confirmed one, so this one is refused."
                 )
+            # Re-entry is decided here, not only previewed: a stop settled, or another
+            # timeframe reserved, after this entry was planned must count.
+            stops, stopped_lot, stopped_bars = _stops_today(db, day)
+            if stops:
+                allowed = live.reentry_allowance()
+                if stops > allowed:
+                    return None, (
+                        f"{stops} stop(s) today and re-entry {live.reentry_mode} allows {allowed}. "
+                        "Read under the reservation lock."
+                    )
+                if signal.bar_open_utc and bar in stopped_bars:
+                    return None, "This decision bar was already stopped out today."
+                if live.reentry_mode == "RISK_LIMITED":
+                    ceiling = reentry_ceiling(risk_budget)
+                    if plan.lot > stopped_lot:
+                        return None, (
+                            f"Risk-limited re-entry: {plan.lot} lot exceeds the {stopped_lot} lot "
+                            "that was stopped. Lot is never increased to recover."
+                        )
+                    if exposure["used"] + outside_risk + risk > ceiling:
+                        return None, (
+                            f"Risk-limited re-entry: {exposure['used'] + outside_risk} already "
+                            f"lost or at risk plus {risk} exceeds {ceiling}, half the "
+                            f"{risk_budget} daily loss budget."
+                        )
             if exposure["used"] + outside_risk + risk > risk_budget:
                 return None, (
                     f"Aggregate risk ceiling: {exposure['committed'] + outside_risk} already "
@@ -1173,12 +1221,7 @@ def plan_entry(
             signal.bar_open_utc is not None
             and stats["last_stop_bar"] == signal.bar_open_utc.isoformat()
         )
-        if settings.reentry_mode == "OFF":
-            allowed = 0
-        elif settings.reentry_mode == "RISK_LIMITED":
-            allowed = RISK_LIMITED_MAX_STOPS
-        else:
-            allowed = settings.max_reentry_after_sl
+        allowed = settings.reentry_allowance()
         reentry_ok = stats["stops"] <= allowed and not same_bar
         reentry_detail = (
             f"{stats['stops']} stop(s) today; up to {allowed} re-entry "
@@ -1291,7 +1334,7 @@ def plan_entry(
         gates.append(Gate("Risk budget", "INFO", "Not evaluated: no valid volume."))
 
     if settings.reentry_mode == "RISK_LIMITED" and stats["stops"]:
-        ceiling = (loss_budget * RISK_LIMITED_SHARE).quantize(Decimal("0.01"))
+        ceiling = reentry_ceiling(loss_budget)
         at_risk = max(-realized, Decimal("0")) + committed
         if lot is None:
             gates.append(Gate("Risk-limited re-entry", "INFO",
@@ -1576,12 +1619,15 @@ DECISION_GATES = frozenset({
 
 def limits_view(
     *, store: ExecStore, broker: BrokerAdapter | None, settings: ExecSettings, now: datetime,
-    candles: dict[str, list[dict]], broker_first_approval=None,
+    candles: dict[str, list[dict]], broker_first_approval=None, envelope=None,
 ) -> dict:
     """Effective limits, what is left today and why an entry would be blocked. Read-only.
 
     Runs the real `plan_entry` for each timeframe and side without persisting anything, so
-    the page can never show a different rule from the one an order meets.
+    the page can never show a different rule from the one an order meets. `envelope` is
+    the owner's Demo envelope when this account's entries would be published under one
+    (`app.platform.demo_bridge.OwnerEnvelope`): its remaining room caps every figure here
+    and its own publication check supplies the reasons.
     """
     if broker is None:
         return {"available": False, "detail": "No connected broker account.", "timeframes": {}}
@@ -1616,12 +1662,51 @@ def limits_view(
                            "lot": str(plan.lot) if plan.lot is not None else None,
                            "sl": str(plan.sl) if plan.sl else None,
                            "tp": str(plan.tp) if plan.tp else None}
+            if envelope is not None:
+                refused = envelope.refusals(
+                    timeframe=timeframe, side=side, plan=plan, spec=spec,
+                    positions=positions, orders=store.orders(500),
+                    day_entries=exposure["day_entries"], realized=exposure["realized"])
+                found.update(refused)
+                sides[side]["blocked"] = sides[side]["blocked"] or bool(refused)
             blocks.update(found)
         if eff.direction != "BOTH":
             blocks["Direction filter"] = f"Only {eff.direction} entries are allowed."
         cap = settings.timeframe_trades(timeframe)
         taken = exposure["timeframe_entries"].get(timeframe, 0)
         left = max(0, eff.max_trades_per_day - exposure["day_entries"])
+        if cap is not None:
+            left = min(left, max(0, cap - taken))
+        risk_left = (None if unbounded or exposure["unpriced"]
+                     else max(Decimal(0), budget - used).quantize(Decimal("0.01")))
+        slots = max(0, eff.max_concurrent - exposure["live_intents"] - len(outside))
+        room = max(Decimal(0), eff.max_exposure_lots - exposure["live_lots"] - outside_lots)
+        spread_cap, bound = eff.max_spread, []
+        if envelope is not None:
+            owner = envelope.remaining(
+                spec=spec, positions=positions, orders=store.orders(500),
+                day_entries=exposure["day_entries"], realized=exposure["realized"])
+            # `bound` names each figure the owner's policy, not the form, decides.
+            if owner["daily_risk"] is None or risk_left is None:
+                risk_left = None
+            elif owner["daily_risk"] < risk_left:
+                risk_left = owner["daily_risk"]
+                bound.append("daily_risk_remaining")
+            if owner["trades"] < left:
+                left = owner["trades"]
+                bound.append("trades_remaining")
+            if owner["positions"] < slots:
+                slots = owner["positions"]
+                bound.append("positions_remaining")
+            if owner["lots"] < room:
+                room = owner["lots"]
+                bound.append("exposure_lots_remaining")
+            if envelope.policy.max_spread < spread_cap:
+                spread_cap = envelope.policy.max_spread
+                bound.append("max_spread")
+            budget_shown = min(budget, envelope.policy.max_daily_loss)
+        else:
+            budget_shown = budget
         frames[timeframe] = {
             "enabled": timeframe in settings.auto_timeframes,
             "effective": eff.model_dump(mode="json", include={
@@ -1630,15 +1715,14 @@ def limits_view(
                 "max_trades_per_day", "max_concurrent", "max_spread", "max_exposure_lots",
                 "daily_limit_unit"}),
             "timeframe_trades_cap": cap,
-            "daily_loss_limit": str(budget), "daily_profit_target": str(target),
+            "owner_policy_binds": bound,
+            "max_spread": str(spread_cap),
+            "daily_loss_limit": str(budget_shown), "daily_profit_target": str(target),
             "daily_risk_used": str(used.quantize(Decimal("0.01"))),
-            "daily_risk_remaining": str(max(Decimal(0), budget - used).quantize(Decimal("0.01")))
-            if not (unbounded or exposure["unpriced"]) else None,
-            "trades_remaining": min(left, max(0, cap - taken)) if cap is not None else left,
-            "positions_remaining": max(
-                0, eff.max_concurrent - exposure["live_intents"] - len(outside)),
-            "exposure_lots_remaining": str(max(
-                Decimal(0), eff.max_exposure_lots - exposure["live_lots"] - outside_lots)),
+            "daily_risk_remaining": str(risk_left) if risk_left is not None else None,
+            "trades_remaining": left,
+            "positions_remaining": slots,
+            "exposure_lots_remaining": str(room),
             "sides": sides,
             "blocks": [{"gate": k, "detail": v} for k, v in blocks.items()],
         }

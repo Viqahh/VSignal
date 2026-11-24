@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from pydantic import ValidationError
 
-from app.local_gold_broker import SimulatedBook, SimulatedBroker
+from app.local_gold_broker import BrokerUnavailable, SimulatedBook, SimulatedBroker
 from app.local_gold_exec import (
     PRESETS,
     ExecSettings,
     ExecSignal,
     ExecStore,
     TimeframeSettings,
+    close_expired_positions,
     limits_view,
     plan_entry,
     submit,
@@ -328,3 +331,111 @@ def test_the_limits_view_reports_the_kill_switch_and_a_missing_broker(store, bro
     assert "Kill switch" in [b["gate"] for b in v["timeframes"]["M15"]["blocks"]]
     assert not limits_view(store=store, broker=None, settings=sim(), now=NOW,
                            candles={})["available"]
+
+
+# --- re-entry and aggregate risk are decided under the reservation lock ------
+
+
+def reserve(store, broker, s, p, sig):
+    return store.reserve_intent(
+        signal=sig, plan=p, now=NOW, account_mode="SIMULATED", spec=broker.spec(),
+        risk_budget=p.risk_budget, settings=s)
+
+
+@pytest.mark.parametrize(("mode", "stops", "why"), [
+    ("OFF", 1, "re-entry OFF"), ("LIMITED", 2, "re-entry LIMITED"),
+    ("RISK_LIMITED", 4, "re-entry RISK_LIMITED")])
+def test_a_stop_settled_after_planning_is_refused_under_the_lock(store, broker, mode, stops, why):
+    s = sim(reentry_mode=mode, max_trades_per_day=20, lot_mode="MANUAL",
+            daily_loss_limit_pct=Decimal(50))
+    store.save_settings(s)
+    p = plan(store, broker, s)
+    assert p.allowed
+    closed(store, stops, net="-0.10")
+    intent, reason = reserve(store, broker, s, p, signal())
+    assert intent is None and why in reason
+
+
+def test_a_stop_settled_after_planning_caps_the_lot_and_the_ceiling(store, broker):
+    s = sim(reentry_mode="RISK_LIMITED", max_trades_per_day=20, lot_mode="MANUAL",
+            manual_lot=Decimal("0.10"))
+    store.save_settings(s)
+    p = plan(store, broker, s)
+    closed(store, 1, lot="0.02", net="-8")
+    intent, reason = reserve(store, broker, s, p, signal())
+    assert intent is None and "never increased" in reason
+
+    small = sim(reentry_mode="RISK_LIMITED", max_trades_per_day=20, lot_mode="MANUAL",
+                manual_lot=Decimal("0.02"), daily_limit_unit="USD",
+                daily_loss_limit_usd=Decimal("30"))
+    store.save_settings(small)
+    q = plan(store, broker, small.model_copy(update={"reentry_mode": "LIMITED"}))
+    assert q.allowed  # planned without the ceiling: only the lock can refuse it
+    intent, reason = reserve(store, broker, small, q, signal())
+    assert intent is None and "half the" in reason
+
+
+def test_the_stopped_bar_is_refused_under_the_lock(store, broker):
+    s = sim(max_trades_per_day=20, lot_mode="MANUAL")
+    store.save_settings(s)
+    p = plan(store, broker, s)
+    closed(store, 1, net="-1")
+    with store._connect() as db:
+        db.execute("UPDATE exec_orders SET signal_bar=?", (signal().bar_open_utc.isoformat(),))
+    intent, reason = reserve(store, broker, s, p, signal())
+    assert intent is None and "already stopped out" in reason
+
+
+@pytest.mark.parametrize(("budget", "stop", "wins"), [
+    # one 0.02 lot order risks 8.14; half of 40 is 20 and 4 is already lost
+    (Decimal("40"), True, 1), (Decimal("60"), True, 2),
+    (Decimal("10"), False, 1), (Decimal("20"), False, 2)])
+def test_concurrent_m15_and_h1_entries_share_one_risk_budget(
+    connect, store, broker, budget, stop, wins,
+):
+    """Both are planned before either reserves; threads then race for the lock."""
+    s = sim(reentry_mode="RISK_LIMITED", max_trades_per_day=20, max_concurrent=2,
+            lot_mode="MANUAL", manual_lot=Decimal("0.02"), daily_limit_unit="USD",
+            daily_loss_limit_usd=budget)
+    store.save_settings(s)
+    if stop:
+        closed(store, 1, lot="0.02", net="-4.00")
+    sigs = [signal(nonce="a"), signal(timeframe="H1", nonce="b", minutes=60)]
+    plans = [plan(store, broker, s, x) for x in sigs]
+    assert all(p.allowed for p in plans)
+    gate = threading.Barrier(2)
+
+    def go(k):
+        gate.wait()
+        return reserve(ExecStore(connect), broker, s, plans[k], sigs[k])
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(go, range(2)))
+    assert sum(a[0] is not None for a in answers) == wins, answers
+    used = store.exposure(broker.spec(), NOW)["used"]
+    assert used <= (budget / 2 if stop else budget)
+
+
+def test_the_concurrency_slot_is_not_shared_by_two_timeframes(connect, store, broker):
+    s = sim(max_concurrent=1, max_trades_per_day=20, lot_mode="MANUAL")
+    store.save_settings(s)
+    sigs = [signal(nonce="a"), signal(timeframe="H1", nonce="b", minutes=60)]
+    plans = [plan(store, broker, s, x) for x in sigs]
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(
+            lambda k: reserve(ExecStore(connect), broker, s, plans[k], sigs[k]), range(2)))
+    assert sum(a[0] is not None for a in answers) == 1
+
+
+def test_a_broker_outage_during_the_timed_close_is_reported_not_raised(store, broker):
+    s = sim(close_after_24h=True, lot_mode="MANUAL")
+    store.save_settings(s)
+    assert submit(store=store, broker=broker, settings=s, signal=signal(),
+                  now=NOW)["status"] == "OPEN"
+
+    def down(*_):
+        raise BrokerUnavailable("terminal offline")
+    broker.close_owned = down
+    notes = close_expired_positions(
+        store=store, broker=broker, now=NOW + timedelta(hours=25), settings=s)
+    assert notes and "timed close remains unresolved: terminal offline" in notes[0]
+    assert store.orders()[0]["status"] == "OPEN"

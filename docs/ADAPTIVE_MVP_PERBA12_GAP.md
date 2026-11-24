@@ -48,6 +48,12 @@ extraction; the annex forms were only skimmed), in force 2 Sep 2022 (Pasal 12).
 | 9(1)-(2) | Broker disclosure statement and video | Not evidenced | **Owner to ask Monex** |
 | 10, 11 | Online application; sanctions up to licence revocation | n/a | - |
 
+## Update after review
+- Pasal 4(3)i: backtest net profit and drawdown are reported, with corrected walk-forward notes; growth
+  is portfolio return. Shadow results are a separate forward class. None is exchange-verified.
+- Pasal 5(3)a/d: presets are labelled unvalidated for profit; four evidence classes are kept apart.
+- Pasal 5(4)e: the shadow ledger is append-only, but the execution ledger still has no 5-year retention.
+
 ## Owner decisions needed
 
 1. Ask Monex whether EA use on this account (Demo, later live) needs the Pasal 9 disclosure.

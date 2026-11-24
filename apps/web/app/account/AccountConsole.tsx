@@ -1063,7 +1063,7 @@ function Settings({ settings, busy, demoReady, onSave }: {
       <p className="text-sm text-muted-foreground" aria-label="Keterangan profil">
         {(draft.strategy_profile ?? "CUSTOM") === "CUSTOM"
           ? "CUSTOM: semua nilai di formulir ini dipakai, dan nilai M15/H1 di bawah mengganti nilai umum."
-          : `${draft.strategy_profile}: lebih sedikit entri dan risiko lebih kecil; bukan strategi yang terbukti untung. Nilai CUSTOM Anda tetap tersimpan.`}
+          : `${draft.strategy_profile}: lebih sedikit entri dan risiko lebih kecil; BELUM TERVALIDASI untuk keuntungan. Nilai CUSTOM Anda tetap tersimpan.`}
       </p>
       {TIMEFRAMES.map((frame) => (
         <FrameFields key={frame} frame={frame} draft={draft}
@@ -1167,6 +1167,11 @@ function FrameFields({ frame, draft, onChange }: {
   );
 }
 
+const BOUND_LABEL: Record<string, string> = {
+  daily_risk_remaining: "risiko harian", trades_remaining: "jumlah entri",
+  positions_remaining: "jumlah posisi", exposure_lots_remaining: "eksposur", max_spread: "spread",
+};
+
 function LimitsPanel({ execution, performance }: {
   execution: Dashboard["execution"];
   performance: Dashboard["performance"];
@@ -1194,9 +1199,15 @@ function LimitsPanel({ execution, performance }: {
               {` · sisa risiko harian ${row.daily_risk_remaining ?? "tidak diketahui"} dari ${row.daily_loss_limit}`}
               {` · sisa entri ${row.trades_remaining} · sisa posisi ${row.positions_remaining}`}
               {` · sisa eksposur ${row.exposure_lots_remaining} lot`}
+              {row.max_spread ? ` · spread maks ${row.max_spread}` : ""}
               {` · ${row.effective.exit_mode === "DYNAMIC" ? "keluar DYNAMIC" : `SL ${row.effective.sl_distance} / TP ${row.effective.tp_distance}`}`}
               {` · lot BUY ${row.sides.BUY.lot ?? "diblokir"} / SELL ${row.sides.SELL.lot ?? "diblokir"}`}
             </p>
+            {(row.owner_policy_binds ?? []).length > 0 && (
+              <p className="text-muted-foreground">
+                Dibatasi kebijakan pemilik: {row.owner_policy_binds!.map((key) => BOUND_LABEL[key] ?? key).join(", ")}
+              </p>
+            )}
             {row.blocks.length > 0 && (
               <ul className="mt-1 list-disc pl-5 text-amber-200">
                 {row.blocks.map((block) => (
@@ -1220,6 +1231,9 @@ function LimitsPanel({ execution, performance }: {
       {research && (
         <details className="mt-2">
           <summary>Riset historis per strategi (terpisah dari hasil akun)</summary>
+          <p className="mt-1 text-muted-foreground">
+            Empat jenis bukti tidak pernah digabung: HISTORIS (simulasi dengan asumsi biaya, di bawah ini), SHADOW (pencatatan maju tanpa order, di luar halaman ini), SIMULATED dan MT5_DEMO (hasil akun di atas).
+          </p>
           <p className="mt-1 text-amber-200">
             Tidak ada strategi yang lulus kriteria. Filter regime/berita, break-even dan trailing tidak disediakan karena tidak tervalidasi.
           </p>

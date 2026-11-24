@@ -119,6 +119,8 @@ export type FrameLimits = {
     | "max_trades_per_day" | "max_concurrent" | "max_spread" | "max_exposure_lots"
     | "daily_limit_unit">;
   timeframe_trades_cap: number | null;
+  owner_policy_binds?: string[];
+  max_spread?: string;
   daily_loss_limit: string;
   daily_profit_target: string;
   daily_risk_used: string;

@@ -20,6 +20,11 @@ live order, UAT/runtime, credential or owner-policy change.
 ## Frozen criteria
 `preregistration.json` (`acceptance`), digest pinned in `results/frozen_selection.json`.
 
+## Completion run (after review of `32cd6ce`)
+- Lock-level re-entry, owner-policy limits, publication entry-count fix, walk-forward audit, Demo-like
+  costs, shadow framework with frozen H1 candidate + control, UI labels, docs.
+- Extra rejected/diagnostic: walk-forward FULL_ELIGIBILITY reading (post-hoc, H1 only) is a lead, not a pass.
+- Plan: `ADAPTIVE_SHADOW_AND_RESEARCH_PLAN.md`.
+
 ## Next exact action
-Owner PR review. Head commit: see the PR. Do not re-open the 2026 holdout for tuning; new candidates
-need forward/shadow data.
+Owner review of PR 94 (its head is the current SHA). After 25 Nov 2026: run `research.shadow.run`.

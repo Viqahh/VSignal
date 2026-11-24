@@ -26,6 +26,36 @@ settings remain the fallback.**
   exceeds the risk are listed as `MIN_LOT`.
 - The portfolio run uses the same one-look 2026 data; it is descriptive, not a gate.
 
+## Corrections after independent review
+
+- **Walk-forward.** See the reconciliation table. M15: with eligibility applied, no configuration ever
+  qualified on past data, so the procedure would not have traded. H1: requiring a positive window changes
+  nothing. The strictest reading looks better (145 trades, selecting `MTF / ATR2_2R`, **not** the
+  frozen candidate), but it is post-hoc, chose a different configuration, and 145 + 114 trades still
+  miss the frozen minimum of 300; the frozen holdout PF gate fails in any case. It is a lead, not a pass.
+- **What "pooled OOS" is.** It joins walk-forward trades of several configurations with the holdout
+  trades of the one selected candidate. It measures the selection procedure, not the candidate. The
+  candidate's own 2022-25 figures are in-sample.
+
+## Simulation assumptions versus Demo execution constraints
+
+| Topic | Historical simulation | Demo execution |
+|---|---|---|
+| Entries a day | 3 **per timeframe** (portfolio run: 3 per account) | account-wide (default 2; owner policy may be lower) |
+| Positions | 1 per timeframe (portfolio: 2) | 1-2 account-wide |
+| Re-entry, cooldown | per timeframe | account-wide |
+| When | every hour but the Jakarta weekend | only inside a <= 90 min owner session, in approved timeframes |
+| Entry price | open of the minute at bar close + 0.20 slip | quote 3-11 s after close; both fills 0.31 worse |
+| Refusals modelled | no quote in 120 s, spread > 0.50 | also: quote older than 5 s, spread > owner cap (0.30), price moved beyond deviation, command expiry 45 s, missed capture, stale approval, EA refusal, FOK not filled |
+| Stop and target | fixed at planned distance; stop slip 0.12 | broker-side; slip seen 0.19 and 0.04; stop-level and tick rules |
+| Both levels in a minute | counted as a stop | broker decides by tick |
+| Time exit | 120 h | optional 24 h close only |
+| Size | R units; portfolio 0.5% of 10,000 USD | manual/compound/risk lot, cut by approval and cash limits |
+| Commission, swap | 0.10/oz; 0.30/oz/night **assumed** | 0.10/oz seen; swap not evidenced |
+| Market data | broker M1 bid + one spread per minute | live ticks |
+
+So historical figures are not forecasts of Demo results, in either direction.
+
 ## Demo evidence (24 Nov 2026, Phase 4B-2 session, 90 min)
 
 | | Trade 1 | Trade 2 |

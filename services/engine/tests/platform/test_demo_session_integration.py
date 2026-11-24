@@ -430,6 +430,73 @@ def test_per_timeframe_values_reach_the_demo_command_and_stay_inside_the_envelop
     assert Decimal(request["sl"]) == Decimal("2697.20")
 
 
+def limits(native, frame="M15"):
+    return native["account"].dashboard()["execution"]["limits"]["timeframes"][frame]
+
+
+def test_shown_limits_are_the_strictest_of_the_form_and_the_owner_policy(native):
+    ws = native["ws"]
+    started(native)
+    assert arm(native, lot_mode="MANUAL", manual_lot="0.02", max_trades_per_day=5,
+               max_spread="0.50", max_exposure_lots="0.20",
+               daily_loss_limit_pct="50").status_code == 200
+    frame = limits(native)
+    # Form: 50% of 10000. Owner policy: 200 a day, spread 0.30.
+    assert Decimal(frame["daily_loss_limit"]) == 200
+    assert Decimal(frame["daily_risk_remaining"]) == 200
+    assert frame["max_spread"] == "0.30"
+    assert {"daily_risk_remaining", "max_spread"} <= set(frame["owner_policy_binds"])
+    assert frame["trades_remaining"] == 5 and "trades_remaining" not in frame["owner_policy_binds"]
+    assert not any("policy" in block["gate"] for block in frame["blocks"])
+
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    after = limits(native)
+    assert Decimal(after["daily_risk_remaining"]) < 200
+    assert after["trades_remaining"] == 4
+    assert Decimal(after["exposure_lots_remaining"]) == Decimal("0.18")
+
+
+def test_a_lot_beyond_the_owner_cash_limit_is_shown_before_it_is_refused(native):
+    started(native)
+    # 0.10 lot at a 12 stop plans more than the owner's 100 USD an order.
+    assert arm(native, lot_mode="MANUAL", manual_lot="0.10", sl_distance="12",
+               tp_distance="24").status_code == 200
+    frame = limits(native)
+    assert "Owner policy MAX_CASH_LOSS_PER_ORDER" in {b["gate"] for b in frame["blocks"]}
+    assert frame["sides"]["BUY"]["blocked"]
+    submit(store=native["ws"].store(), broker=adapter(native),
+           settings=native["ws"].store().settings(), signal=signal(), now=NOW(), origin="AUTO")
+    assert commands_published(native)["commands"] == []
+
+
+def test_a_paused_session_is_an_actionable_block_reason(native):
+    started(native)
+    assert arm(native).status_code == 200
+    native["ds"].set_paused(True)
+    block = next(b for b in limits(native)["blocks"] if b["gate"] == "Demo session")
+    assert "PAUSED" in block["detail"] and "VSignal.app" in block["detail"]
+
+
+def test_the_owner_daily_entry_limit_counts_the_claimed_entry_itself(native):
+    """A policy of one entry publishes one command, not two."""
+    ws = native["ws"]
+    started(native)
+    assert arm(native, max_trades_per_day=5).status_code == 200
+    path = ws.demo_execution_policy_path()
+    wide = ws.demo_execution_policy()
+    path.write_text(wide.model_copy(update={"max_trades_per_day": 1}).model_dump_json())
+    path.chmod(0o600)
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    assert len(commands_published(native)["commands"]) == 1
+    with ws.store()._connect() as db:  # an earlier entry of the day, already closed
+        db.execute("INSERT INTO exec_orders (intent_id,created,trade_day,account_mode,direction,"
+                   "lot,status,net) SELECT 'earlier',created,trade_day,account_mode,'BUY','0.01',"
+                   "'CLOSED','1' FROM exec_orders LIMIT 1")
+    assert commands_published(native)["commands"] == []
+
+
 def test_concurrency_and_timeframe_limits_hold_inside_the_session(native):
     ws = native["ws"]
     started(native)
