@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -250,7 +251,26 @@ class TerminalBridge:
             command_path.unlink()
 
     def sync_session(self):
-        """Keep the EA's session file equal to a current grant, and gone otherwise."""
+        """Keep the EA's session file equal to a current grant, and gone otherwise.
+
+        Runs under the launcher's session lock (non-blocking): while Start, Pause,
+        End or the cutoff holds it, this pass writes nothing and delivers nothing,
+        so a grant read here can never be republished after a revocation finished.
+        """
+        if self.session_path is None:
+            (self.directory / SESSION_FILE).unlink(missing_ok=True)
+            return None
+        fd = os.open(self.session_path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return None  # a revocation is in progress; it owns the EA's file
+            return self._sync_session_locked()
+        finally:
+            os.close(fd)  # releases the lock
+
+    def _sync_session_locked(self):
         grant = read_session_grant(self.session_path)
         now = datetime.now(UTC)
         path = self.directory / SESSION_FILE

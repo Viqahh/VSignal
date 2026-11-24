@@ -111,6 +111,37 @@ under BROKER_HOURS (`accountConsole.test.tsx`).
   concurrency), whatever the website settings say; arming beyond trades or exposure is
   refused with the field named.
 
+## PR #92 final lifecycle corrections
+
+- **Cold start.** A reviewed Demo-capable build (only `DEMO_SEND_AUTHORIZED` and
+  `HOST_DEMO_COMMAND_AUTHORIZED` on) may start with no `VSIGNAL_EXECUTION_AUTHORIZATION`
+  when the Demo bridge is readonly with binding and login and
+  `verify_demo_authorization.py --policy` confirms the owner's current, owner-only
+  `demo-execution-policy.json` for this account. It claims no authorization: the kill
+  switch is engaged and no grant is written. Smoke ids, mobile and live gates still refuse.
+- **Immutable session binding.** `demo_commands.session_id` is set once when an ordinary
+  command is created (`broker_for` stamps the current grant). Publication requires it to
+  equal the current grant; it is never relabelled. A command created under another or no
+  session is never delivered; the host and EA check the same id.
+- **Post-End reconciliation.** With no grant and execution `DISABLED`, the enrolled host of
+  the owner's policy may still post receipts for commands a session created, and the book
+  for read-only `reconcile`/`settle_closures` (`RECONCILED_AFTER_REVOCATION`), while any such
+  command lacks a receipt or its intent is `RESERVED`/`UNCERTAIN`/`OPEN`. The approval is
+  rebuilt in memory, already expired, never written; commands stay refused; nothing is
+  queued or closed; uncertain outcomes are kept until broker evidence settles them.
+- **Revocation race.** The host writes the EA's session file only while holding the
+  launcher's session lock (`state/demo-execution-session.lock`, non-blocking: during
+  Start/Pause/End/cutoff it writes and delivers nothing). Pause rewrites the EA file
+  atomically. Tested with real threads: a Pause or End that starts mid-pass waits for the
+  host, then wins. **In-flight broker calls:** once the EA has passed `SessionAllows` and
+  claimed a command, its `OrderSend` cannot be recalled by End; the claim is kept and its
+  receipt is reconciled as above. Unclaimed commands are withdrawn and never sent.
+- **Cash envelope.** Planned loss per item = (stop distance + 2 × approved deviation) ×
+  lot × contract size + round-trip commission, over the broker's actual book (every
+  position on the account, VSignal's or not) plus ledger intents the book does not show yet.
+  A position without a stop fails closed. This is a planning bound, **not a guaranteed loss
+  ceiling**: stops can fill beyond any slippage allowance, and swaps are excluded.
+
 ## Owner-approved values still missing
 
 The four envelope values above have **no defaults** and must be approved by the owner in

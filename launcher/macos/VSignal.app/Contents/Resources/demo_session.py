@@ -87,11 +87,18 @@ def grant_files(ws) -> tuple[Path, ...]:
             mirror / "approval-M15.json", mirror / "approval-H1.json")
 
 
+def lock_path() -> Path:
+    """Beside the host's grant copy: the host takes the same lock before it writes the
+    EA's session file (mt5/demo_terminal.py), so no stale copy can land after a
+    Pause, End or cutoff has finished."""
+    return host_grant_path().with_suffix(".lock")
+
+
 @contextlib.contextmanager
 def session_lock():
-    """Start, pause, end and the cutoff never interleave."""
-    rs.support().mkdir(parents=True, exist_ok=True)
-    fd = os.open(rs.support() / "demo-session.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    """Start, pause, end, the cutoff and the host's EA-file writes never interleave."""
+    lock_path().parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path(), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
@@ -266,9 +273,11 @@ def _set_paused(paused: bool) -> dict:
         rs.write_private(path, updated.model_dump_json())
     terminal = terminal_session_path()
     if paused and terminal is not None and terminal.exists():
-        # The EA stops new entries at once; the host rewrites this on its next pass.
-        text = terminal.read_text().replace("entries=1", "entries=0")
-        terminal.write_text(text)
+        # The EA stops new entries at once (atomic replace, so it never reads a
+        # half-written file); the host rewrites this on its next pass.
+        part = terminal.with_suffix(".part")
+        part.write_text(terminal.read_text().replace("entries=1", "entries=0"))
+        os.replace(part, terminal)
     append_ledger({"event": "PAUSED" if paused else "RESUMED", "session_id": record["session_id"],
                    "at_utc": rs.now_utc().isoformat()})
     return {"session_id": record["session_id"], "entries_paused": paused}

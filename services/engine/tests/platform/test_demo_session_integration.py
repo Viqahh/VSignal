@@ -16,6 +16,8 @@ import os
 import plistlib
 import subprocess
 import sys
+import threading
+import time
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -29,7 +31,7 @@ from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 from app.platform.identity import Store
 from app.platform.workspace import Workspace
 from tests.local_gold.test_auto_exec import approval
-from tests.platform.test_demo_bridge import BINDING, NOW, state
+from tests.platform.test_demo_bridge import BINDING, NOW, receipt, state
 
 from mt5 import demo_terminal
 
@@ -163,8 +165,10 @@ def signal(direction: str = "BUY", nonce: str = "canonical-nonce-1") -> ExecSign
 
 def adapter(native) -> Mt5DemoBroker:
     ws = native["ws"]
+    grant = ws.demo_session_grant()  # what pipeline.broker_for stamps at creation
     return Mt5DemoBroker(ws.demo_state_path(), DemoCommands(native["store"].open, native["user"]),
-                         ws.demo_approval(), native["account"].device, NOW())
+                         ws.demo_approval(), native["account"].device, NOW(),
+                         session_id=grant.session_id if grant else None)
 
 
 # --------------------------------------------------------------------------- #
@@ -492,6 +496,8 @@ def test_scheduler_cycle_to_risk_engine_to_demo_adapter(native, monkeypatch):
     policies = ws.policies()
     assert policies["M15"] is not None  # without Start's approvals nothing could execute
     journals = ws.journals()
+    # Captured at the test clock, so the quote is current at any point in the bar.
+    assert journals["M15"].ingest(test_auto_exec.evidence("M15", bar_of(now, "M15"), at=now))
     test_auto_exec.record(journals["M15"], bar=bar_of(now, "M15"), direction="BUY",
                           verification="BROKER_VERIFIED", policy=policies["M15"])
     view = journals["M15"].last_view()  # what a broker-first cycle stores with its verdict
@@ -596,3 +602,257 @@ def test_settings_beyond_the_envelope_cannot_be_armed(native):
     assert refused.status_code == 403 and "max_exposure_lots" in refused.text
     refused = arm(native, max_trades_per_day=20)
     assert refused.status_code == 403 and "max_trades_per_day" in refused.text
+
+
+# --------------------------------------------------------------------------- #
+# PR #92 final lifecycle corrections
+# --------------------------------------------------------------------------- #
+
+
+def queue_entry(native, nonce: str = "canonical-nonce-1") -> dict:
+    ws = native["ws"]
+    queued = submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+                    signal=signal(nonce=nonce), now=NOW(), origin="AUTO")
+    assert queued["status"] == "UNCERTAIN", queued
+    return queued
+
+
+def test_a_command_stays_bound_to_the_session_that_created_it(native):
+    ds, ws = native["ds"], native["ws"]
+    first = started(native)
+    assert arm(native).status_code == 200
+    queued = queue_entry(native)
+    commands = DemoCommands(native["store"].open, native["user"])
+    row = commands.for_intent(queued["intent_id"])
+    assert row["session_id"] == first["session_id"]  # stamped at creation
+    assert commands_published(native)["commands"][0]["session_id"] == first["session_id"]
+
+    ds.end("OWNER_ENDED")
+    second = started(native)
+    assert arm(native).status_code == 200
+    assert second["session_id"] != first["session_id"]
+    # The old command is never relabelled or delivered under the new session.
+    assert commands_published(native)["commands"] == []
+    assert commands.for_intent(queued["intent_id"])["session_id"] == first["session_id"]
+    # A command created without a session is never published as an ordinary one.
+    unbound = Mt5DemoBroker(ws.demo_state_path(), commands, ws.demo_approval(),
+                            native["account"].device, NOW())
+    submit(store=ws.store(), broker=unbound, settings=ws.store().settings(),
+           signal=signal("SELL", nonce="canonical-nonce-2"), now=NOW(), origin="AUTO")
+    assert commands_published(native)["commands"] == []
+    # The host refuses a row from another session even if one were offered to it.
+    host = demo_terminal.read_session_grant(ds.host_grant_path())
+    stale = {**row, "session_id": first["session_id"]}
+    assert not demo_terminal.session_permits(host, stale, BINDING, NOW())
+
+
+def test_after_end_the_host_reconciles_read_only_and_never_regains_send(native):
+    ds, ws, client = native["ds"], native["ws"], native["client"]
+    headers = native["account"].agent_headers()
+    # A session that created no command leaves nothing to reconcile: refused.
+    started(native)
+    ds.end("OWNER_ENDED")
+    nothing = client.post("/api/platform/agent/demo/state", headers=headers, json=state(NOW()))
+    assert nothing.status_code == 403
+
+    started(native)
+    assert arm(native).status_code == 200
+    queued = queue_entry(native)
+    command_id = commands_published(native)["commands"][0]["command_id"]
+
+    ds.end("OWNER_ENDED")  # the EA had already claimed it: its broker call is in flight
+    assert not ws.demo_approval_path().exists()
+
+    # The receipt for that earlier session command is still accepted ...
+    answer = client.post("/api/platform/agent/demo/receipt", headers=headers,
+                         json=receipt(command_id, 10009, NOW(), order_ticket="555",
+                                      deal_ticket="556", position_id="98765"))
+    assert answer.status_code == 200 and answer.json()["state"] == "RECORDED_UNRECONCILED"
+    # ... a receipt for a command no session created is not.
+    stranger = client.post("/api/platform/agent/demo/receipt", headers=headers,
+                           json=receipt("e" * 64, 10009, NOW()))
+    assert stranger.status_code in (403, 422)
+    assert ws.store().orders(1)[0]["status"] == "UNCERTAIN"  # not discarded
+
+    # The book is reconciled read-only: the uncertain intent becomes OPEN.
+    position = {"ticket": "98765", "intent_comment": intent_comment(queued["intent_id"]),
+                "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02", "entry": "2700.20",
+                "sl": "2696.20", "tp": "2706.20", "opened_utc": NOW().isoformat()}
+    book = client.post("/api/platform/agent/demo/state", headers=headers,
+                       json=state(NOW(), positions_total=1, positions=[position]))
+    assert book.status_code == 200 and book.json()["state"] == "RECONCILED_AFTER_REVOCATION"
+    assert ws.store().orders(1)[0]["status"] == "OPEN"
+
+    # Send authority is not restored by any of it.
+    assert not ws.demo_approval_path().exists() and ws.demo_session_grant() is None
+    assert ws.store().killed() and ws.store().settings().mode == "DISABLED"
+    refused = client.get("/api/platform/agent/demo/commands", headers=headers)
+    assert refused.status_code == 403
+    assert arm(native).status_code == 403
+    # While the position is open, the book keeps being reconciled read-only.
+    again = client.post("/api/platform/agent/demo/state", headers=headers,
+                        json=state(NOW(), positions_total=1, positions=[position]))
+    assert again.status_code == 200, again.text
+    assert again.json()["state"] == "RECONCILED_AFTER_REVOCATION"
+    assert ws.store().settings().mode == "DISABLED" and not ws.demo_approval_path().exists()
+
+
+def test_revocation_and_the_host_never_interleave(native, monkeypatch):
+    """Real threads: a Pause or End that starts while the host is between reading
+    its grant and writing the EA's file waits for the host, then wins; while a
+    revocation holds the lock the host writes nothing."""
+    ds, files = native["ds"], native["files"]
+    started(native)
+    bridge = demo_terminal.TerminalBridge(object(), files, BINDING, LOGIN,
+                                          session_path=ds.host_grant_path())
+    session_file = files / demo_terminal.SESSION_FILE
+    real_read = demo_terminal.read_session_grant
+    events: list[str] = []
+
+    def race(action):
+        worker: dict = {}
+
+        def read_then_race(path):
+            grant = real_read(path)
+            if "thread" not in worker:  # the revocation starts mid-pass
+                worker["thread"] = threading.Thread(target=lambda: (action(),
+                                                                    events.append("revoked")))
+                worker["thread"].start()
+                time.sleep(0.3)
+                worker["blocked"] = worker["thread"].is_alive()
+            events.append("host-read")
+            return grant
+
+        monkeypatch.setattr(demo_terminal, "read_session_grant", read_then_race)
+        bridge.sync_session()
+        events.append("host-done")
+        worker["thread"].join(10)
+        monkeypatch.setattr(demo_terminal, "read_session_grant", real_read)
+        return worker["blocked"]
+
+    # Pause mid-pass: it waits for the host's write, then sets entries=0.
+    assert race(lambda: ds.set_paused(True)) is True
+    assert events.index("revoked") > events.index("host-done")
+    assert "entries=0" in session_file.read_text()
+    events.clear()
+
+    # End mid-pass: it waits, then removes the file the host just wrote.
+    assert race(lambda: ds.end("OWNER_ENDED")) is True
+    assert events.index("revoked") > events.index("host-done")
+    assert not session_file.exists()
+
+    # A revocation holding the lock: the host's pass writes nothing at all.
+    started(native)
+    session_file.unlink(missing_ok=True)
+    with ds.session_lock():
+        assert bridge.sync_session() is None
+        assert not session_file.exists()
+    assert bridge.sync_session() is not None and "entries=1" in session_file.read_text()
+
+
+def test_end_does_not_recall_a_claimed_broker_call(native, monkeypatch):
+    """An in-flight call (claimed before End) is reconciled; an unclaimed command is withdrawn."""
+    ds, files = native["ds"], native["files"]
+    started(native)
+    assert arm(native).status_code == 200
+    queue_entry(native)
+    command = commands_published(native)["commands"][0]
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)  # test only
+    written = demo_terminal.write_command(
+        files, command, binding=BINDING, login=LOGIN,
+        grant=demo_terminal.read_session_grant(ds.host_grant_path()))
+    claim = files / f"VSignalDemoClaim_{command['command_id']}.txt"
+    claim.write_text("claimed")  # the EA passed SessionAllows and claimed: OrderSend runs
+    ds.end("OWNER_ENDED")
+    bridge = demo_terminal.TerminalBridge(object(), files, BINDING, LOGIN,
+                                          session_path=ds.host_grant_path())
+    assert bridge.sync_session() is None
+    bridge._drop_unclaimed(written)
+    assert written.exists() and claim.exists()  # kept: its receipt will be reconciled
+    claim.unlink()
+    bridge._drop_unclaimed(written)
+    assert not written.exists()  # not yet claimed: withdrawn, never sent
+
+
+def test_envelope_counts_fees_slippage_and_the_actual_broker_book():
+    from app.local_gold_broker import BrokerPosition, SymbolSpec
+
+    user, device = "a" * 32, "device-000000"
+    owner = policy(user, device, max_cash_loss_per_order=Decimal("5.10"),
+                   max_daily_loss=Decimal("8.50"), max_exposure_lots=Decimal("0.10"))
+    grant = demo_bridge.DemoSessionGrant(
+        scope="DEMO_EXECUTION_SESSION", session_id="20261124T000000Z-0a1b2c3d",
+        policy_review_id=owner.review_id, user_id=user, device_id=device,
+        account_binding=BINDING, server="Monex-Demo", symbol="XAUUSD.m",
+        valid_from_utc=NOW(), valid_until_utc=NOW() + timedelta(minutes=30),
+        timeframes=("M15",), max_lot=Decimal("0.10"), max_concurrent=1)
+    spec = SymbolSpec(symbol="XAUUSD.m", volume_min=Decimal("0.01"), volume_step=Decimal("0.01"),
+                      volume_max=Decimal("10"), contract_size=Decimal("100"), digits=2,
+                      commission_per_lot=Decimal("7"), trade_allowed=True)
+    point = Decimal("0.01")
+    order = {"intent_id": "i", "status": "RESERVED", "lot": "0.02",
+             "planned_entry": "2700", "sl": "2696"}
+    request = {"max_cash_loss": "5", "volume": "0.02"}
+
+    def refusal(request=request, orders=(order,), positions=(), realized=Decimal(0), **kw):
+        return demo_bridge.envelope_refusal(kw.get("policy", owner), grant, request,
+                                            list(orders), 1, realized, spec, point,
+                                            tuple(positions))
+
+    # Per order: 5.00 planned + 0.14 commission > 5.10 (5.00 alone would fit).
+    assert refusal() == "MAX_CASH_LOSS_PER_ORDER"
+    request = {"max_cash_loss": "4", "volume": "0.02"}
+    # Daily: stop 4.00 + slippage 2x20 points (0.40) on 0.02 lot x 100 = 8.80, plus
+    # commission 0.14 = 8.94 > 8.50, although the bare stop risk (8.00) would fit.
+    assert refusal(request) == "MAX_DAILY_LOSS"
+    roomy = policy(user, device, max_daily_loss=Decimal("9"), max_exposure_lots=Decimal("0.10"))
+    assert refusal(request, policy=roomy) == ""
+    # The actual broker book counts, VSignal's or not: a manual 0.10 lot position.
+    manual = BrokerPosition(ticket="1", intent_id="", direction="SELL", lot=Decimal("0.10"),
+                            entry=Decimal("2701"), sl=Decimal("2705"), tp=Decimal("2690"),
+                            opened_utc=NOW())
+    wide = owner.model_copy(update={"max_daily_loss": Decimal("1000")})
+    assert refusal(request, positions=(manual,), policy=wide) == "MAX_CONCURRENT"
+    roomy_grant = grant.model_copy(update={"max_concurrent": 2})
+    assert demo_bridge.envelope_refusal(wide, roomy_grant, request, [order], 1, Decimal(0),
+                                        spec, point, (manual,)) == "MAX_EXPOSURE_LOTS"
+    # A broker position with no stop has no bound: fails closed.
+    naked = BrokerPosition(ticket="2", intent_id="", direction="BUY", lot=Decimal("0.01"),
+                           entry=Decimal("2700"), sl=Decimal("0"), tp=Decimal("0"),
+                           opened_utc=NOW())
+    wider = wide.model_copy(update={"max_exposure_lots": Decimal("1")})
+    assert demo_bridge.envelope_refusal(wider, roomy_grant, request, [order], 1, Decimal(0),
+                                        spec, point, (naked,)) == "UNPRICED_OPEN_RISK"
+    # An OPEN ledger intent the book already shows is counted once, from the book.
+    shown = BrokerPosition(ticket="3", intent_id="i", direction="BUY", lot=Decimal("0.02"),
+                           entry=Decimal("2700"), sl=Decimal("2696"), tp=Decimal("2710"),
+                           opened_utc=NOW())
+    opened = {**order, "status": "OPEN"}
+    assert demo_bridge.envelope_refusal(roomy, grant, request, [opened], 1, Decimal(0),
+                                        spec, point, (shown,)) == ""
+
+
+def test_cold_start_verifier_accepts_only_a_current_owner_only_policy(native, tmp_path):
+    """The Demo-capable launcher start checks the owner's policy with the runtime's model."""
+    root = native["ws"].root.parent
+    script = [sys.executable, str(RESOURCES / "verify_demo_authorization.py"), "--policy",
+              str(root), BINDING]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([ENGINE, REPO])}
+
+    def verdict():
+        return subprocess.run(script, env=env, capture_output=True, text=True, timeout=60)
+
+    assert verdict().returncode == 0
+    assert subprocess.run(script[:-1] + ["b" * 32], env=env, capture_output=True,
+                          timeout=60).returncode == 1  # another account
+    path = native["ws"].demo_execution_policy_path()
+    path.chmod(0o644)
+    assert verdict().returncode == 1  # not owner-only
+    path.unlink()
+    path.write_text(policy(native["user"], native["account"].device,
+                           valid_until_utc=NOW() - timedelta(minutes=1)).model_dump_json())
+    path.chmod(0o600)
+    assert verdict().returncode == 1  # expired
+    path.unlink()
+    assert verdict().returncode == 1  # absent
+    assert not native["ws"].demo_approval_path().exists()  # it never grants anything

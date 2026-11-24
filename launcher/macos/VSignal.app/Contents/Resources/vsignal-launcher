@@ -252,7 +252,32 @@ check_runtime_sending_off() {
   print -r -- "$report" | sed 's/^/[send-gates] /'
   (( AUTHORIZED )) && return 0
   armed=$(print -r -- "$report" | grep -E '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True$|^(DEMO_SMOKE_SEND_REVIEW_ID|HOST_DEMO_SMOKE_REVIEW_ID)=' | grep -v "=''$")
-  [[ -n "$armed" ]] && fail "The runtime has an execution gate armed in its own source:\n$armed\nNothing was started."
+  [[ -z "$armed" ]] && return 0
+  check_demo_capable_cold_start "$armed"
+}
+
+check_demo_capable_cold_start() {
+  # 4B-2 cold start. A reviewed Demo-capable build has its two Demo capability
+  # constants on in source, and native sessions need running services, so it
+  # cannot wait for a session's approval to exist before it starts. It may start
+  # with no execution authorization only when: nothing but those two constants is
+  # armed (no smoke id, no mobile or live gate); the Demo bridge is readonly with
+  # a binding and login; and the owner's own current, owner-only
+  # demo-execution-policy.json for this account is present. The kill switch is
+  # still engaged and no grant is written: sending stays impossible until the
+  # owner starts a native session and arms entries inside it.
+  local armed="$1" other verdict rc
+  other=$(print -r -- "$armed" | grep -vE '^(DEMO_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED)=True$')
+  [[ -n "$other" ]] && fail "The runtime has an execution gate armed in its own source:\n$armed\nNothing was started."
+  [[ "$VSIGNAL_MT5_DEMO_BRIDGE" == "readonly" && "$VSIGNAL_MT5_DEMO_BINDING" =~ '^[0-9a-f]{32}$' && "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] \
+    || fail "A Demo-capable runtime needs VSIGNAL_MT5_DEMO_BRIDGE=readonly with VSIGNAL_MT5_DEMO_BINDING and VSIGNAL_MT5_DEMO_LOGIN. Nothing was started."
+  verdict=$(env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    "$PY" "$RES/verify_demo_authorization.py" --policy "$STATE/workspaces" \
+    "$VSIGNAL_MT5_DEMO_BINDING" 2>&1)
+  rc=$?
+  print -r -- "$verdict" | sed 's/^/[demo-capable] /'
+  (( rc == 0 )) || fail "A Demo-capable runtime starts only with the owner's current Demo execution policy for this account. Nothing was started:\n$verdict"
+  log "Demo-capable runtime: kill switch engaged, no grant; native sessions only"
   return 0
 }
 
@@ -642,7 +667,7 @@ cmd_check() {  # offline validation: touches nothing, starts nothing
   local report=$(runtime_send_gates)
   print -r -- "$report" | sed 's/^/    /'
   print -r -- "$report" | grep -qE '^(DEMO_SEND_AUTHORIZED|MOBILE_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True' \
-    && { print -r -- "  [!!] a send gate is armed in the runtime; start would refuse"; rc=1 } \
+    && { print -r -- "  [!!] a send gate is armed in the runtime; start refuses unless only the two Demo capability constants are on and the owner's current Demo execution policy is present (kill switch still engaged)"; rc=1 } \
     || print -r -- "  [ok] no send gate armed in the runtime"
   case "$VSIGNAL_MT5_DEMO_BRIDGE" in
     off) print -r -- "  [ok] Demo bridge off (candle capture only; no position snapshots)" ;;

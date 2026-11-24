@@ -1092,7 +1092,8 @@ async def agent_account_readonly(request: Request) -> dict:
 
 
 def _demo_agent(request: Request, *, sending: bool = False,
-                authenticated: tuple[Store, Principal] | None = None):
+                authenticated: tuple[Store, Principal] | None = None,
+                reconcile: bool = False):
     """A real, bound device may relay broker facts; only the operator can arm sends."""
     from app.platform import demo_bridge
 
@@ -1103,9 +1104,55 @@ def _demo_agent(request: Request, *, sending: bool = False,
         raise HTTPException(403, "Demo terminal bridge disabled")
     workspace = _workspace(principal)
     approval = workspace.demo_approval()
+    if approval is None and reconcile:
+        approval = _reconciliation_approval(store, workspace, principal)
     if approval is None or approval.device_id != principal.device_id:
         raise HTTPException(403, "Demo device is not approved")
     return store, principal, workspace, approval
+
+
+def _session_commands_unresolved(store: Store, workspace) -> bool:
+    """Commands created under a native session whose outcome is not yet settled."""
+    from app.platform.demo_bridge import ACTIVE_ORDER
+
+    with store.open() as db:
+        rows = db.execute(
+            "SELECT intent_id, receipt_json FROM demo_commands WHERE user_id=? "
+            "AND session_id IS NOT NULL", (workspace.user_id,),
+        ).fetchall()
+    if any(receipt is None for _, receipt in rows):
+        return True
+    intents = {intent.removeprefix("close:") for intent, _ in rows}
+    return any(order["intent_id"] in intents and order["status"] in ACTIVE_ORDER
+               for order in workspace.store().orders(500))
+
+
+def _reconciliation_approval(store: Store, workspace, principal: Principal):
+    """4B-2 after End or cutoff: the same enrolled host may still report receipts and
+    the broker book for commands an earlier session created, so claimed, uncertain
+    and open outcomes are reconciled, never forgotten. It is rebuilt in memory from
+    the owner's policy, already expired (no adapter can queue with it), and exists
+    only while no session grant exists, execution is DISABLED (so nothing can be
+    queued or closed) and a session-created command is still unresolved. It is never
+    written."""
+    from app.platform.demo_bridge import DemoApproval
+
+    policy = workspace.demo_execution_policy()
+    ledger = workspace.store()
+    if (policy is None or policy.user_id != principal.user_id
+            or policy.device_id != principal.device_id
+            or workspace.demo_session_grant() is not None
+            or ledger.settings().mode != "DISABLED"
+            or not _session_commands_unresolved(store, workspace)):
+        return None
+    return DemoApproval(
+        user_id=policy.user_id, device_id=policy.device_id,
+        account_binding=policy.account_binding, server=policy.server, symbol=policy.symbol,
+        broker_utc_offset_seconds=policy.broker_utc_offset_seconds,
+        review_id=f"reconcile-{policy.review_id}", valid_until_utc=_now() - timedelta(seconds=1),
+        max_lot=policy.max_lot, max_deviation_points=policy.max_deviation_points,
+        max_spread=policy.max_spread,
+    )
 
 
 @router.get("/agent/demo/commands")
@@ -1229,6 +1276,8 @@ def agent_demo_commands(request: Request) -> dict:
                 return False
         if not ordinary_current:
             return False
+        if request.get("uat_only") != "1" and row.get("session_id") != session_grant.session_id:
+            return False  # created under another (or no) session: never relabelled
         if request.get("close_only") == "1":
             if not settings.close_after_24h or request.get("uat_only") == "1":
                 return False
@@ -1273,9 +1322,10 @@ def agent_demo_commands(request: Request) -> dict:
                 if demo_bridge.envelope_refusal(
                         session_policy, session_grant, request, ledger.orders(500),
                         int(summary["entries"]), Decimal(summary["realized"]),
-                        Decimal(str(terminal._data["symbol_spec"]["contract_size"]))):
+                        terminal.spec(), DemoSpec.model_validate(
+                            terminal._data["symbol_spec"]).point, terminal.positions()):
                     return False
-            except (KeyError, InvalidOperation, TypeError, ValueError):
+            except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
                 return False
             owned = next((item for item in ledger.orders(500)
                           if item["intent_id"] == row["intent_id"]), None)
@@ -1309,11 +1359,9 @@ def agent_demo_commands(request: Request) -> dict:
         except (InvalidOperation, TypeError, ValueError):
             return False
 
+    # Each row carries the session it was created under; the host and the EA
+    # check it against their own copy of the grant.
     commands = [row for row in commands if permitted(row)]
-    for row in commands:
-        # The host and the EA each check this against their own copy of the grant.
-        if row["request"].get("uat_only") != "1":
-            row["session_id"] = session_grant.session_id
     return {"commands": commands,
             "state": "READY"}
 
@@ -1322,7 +1370,8 @@ def agent_demo_commands(request: Request) -> dict:
 async def agent_demo_receipt(request: Request) -> dict:
     from app.platform.demo_bridge import DemoCommands
 
-    store, principal, _, _ = _demo_agent(request)
+    store, principal, workspace, _ = _demo_agent(request, reconcile=True)
+    reconciling = workspace.demo_approval() is None
     raw = await request.body()
     if len(raw) > 2048:
         raise HTTPException(413, "oversized terminal receipt")
@@ -1334,7 +1383,10 @@ async def agent_demo_receipt(request: Request) -> dict:
         receipt = json.loads(raw, object_pairs_hook=_unique)
         if not isinstance(receipt, dict):
             raise ValueError("invalid receipt")
-        DemoCommands(store.open, principal.user_id).receipt(receipt["command_id"], receipt)
+        commands = DemoCommands(store.open, principal.user_id)
+        if reconciling and not (commands.row(receipt["command_id"]) or {}).get("session_id"):
+            raise HTTPException(403, "Demo device is not approved")
+        commands.receipt(receipt["command_id"], receipt)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(422, "invalid terminal receipt") from exc
     return {"state": "RECORDED_UNRECONCILED", "command_id": receipt["command_id"]}
@@ -1356,8 +1408,10 @@ async def agent_demo_state(request: Request) -> dict:
             or ledger.settings().mode != "DISABLED"):
             raise HTTPException(403, "read-only full-book authorization required")
     else:
-        store, _, workspace, approval = _demo_agent(request, authenticated=(store, principal))
-        if not approval.current(_now()):
+        store, _, workspace, approval = _demo_agent(request, authenticated=(store, principal),
+                                                    reconcile=True)
+        reconciling = workspace.demo_approval() is None
+        if not reconciling and not approval.current(_now()):
             raise HTTPException(403, "Demo terminal observation approval expired")
     raw = await request.body()
     if len(raw) > 65536:
@@ -1383,9 +1437,11 @@ async def agent_demo_state(request: Request) -> dict:
 
     # A broker book is evidence, not an instruction; reconciliation never sends.
     try:
+        grant = workspace.demo_session_grant()
         broker = Mt5DemoBroker(
             workspace.demo_state_path(), DemoCommands(store.open, workspace.user_id),
             approval, approval.device_id, _now(),
+            session_id=grant.session_id if grant else None,
         )
     except (BrokerUnavailable, ExecutionNotAuthorized, ValueError, OSError) as exc:
         raise HTTPException(422, "unusable terminal book; execution remains blocked") from exc
@@ -1396,7 +1452,8 @@ async def agent_demo_state(request: Request) -> dict:
         notes += close_expired_positions(
             store=ledger, broker=broker, now=_now(), settings=ledger.settings(),
         )
-    return {"state": "RECONCILED", "notes": notes[:20]}
+    return {"state": "RECONCILED_AFTER_REVOCATION" if reconciling else "RECONCILED",
+            "notes": notes[:20]}
 
 
 @router.get("/agent/mobile/pending")
