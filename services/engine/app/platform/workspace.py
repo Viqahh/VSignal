@@ -18,6 +18,7 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -256,6 +257,12 @@ class Workspace:
         return approval if approval.user_id == self.user_id else None
 
     # --- 4B-2 native Demo execution session (read here, never written here) ----
+
+    def owner_daily_loss(self) -> Decimal | None:
+        """The owner's daily loss limit now, or None when no current policy is readable."""
+        policy = self.demo_execution_policy()
+        return (policy.max_daily_loss
+                if policy is not None and policy.current(datetime.now(UTC)) else None)
 
     def demo_execution_policy_path(self) -> Path:
         return self.root / "demo-execution-policy.json"

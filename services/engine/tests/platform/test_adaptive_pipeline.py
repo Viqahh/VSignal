@@ -1,0 +1,66 @@
+"""UI payload -> HTTP -> canonical decision -> risk engine -> simulated fill -> performance."""
+
+from __future__ import annotations
+
+import json
+from decimal import Decimal
+
+import pytest
+from test_automatic_pipeline import _armed
+from test_mvp_acceptance import _walk_the_price_path, _workspace
+
+from app.local_gold_broker import SimulatedBook
+
+
+@pytest.mark.parametrize("profile", ["CONSERVATIVE", "BALANCED", "CUSTOM"])
+def test_a_profile_travels_from_the_settings_form_to_performance(account, profile):
+    _armed(account)
+    # 10,000 simulated USD: at 1,000 the preset risk is below one minimum lot and is refused.
+    SimulatedBook(_workspace(account).ledger_journal().open).reset(Decimal("10000"))
+    saved = account.dashboard()["execution"]["settings"]
+    body = {**saved, "strategy_profile": profile, "lot_mode": "RISK_PCT",
+            "daily_limit_unit": "USD", "daily_loss_limit_usd": "500",
+            "daily_profit_target_usd": "900",
+            "m15": {"sl_distance": "5", "tp_distance": "10"}}
+    assert account.post("/exec/settings", body).status_code == 200
+    again = account.dashboard()["execution"]["settings"]
+    assert again["strategy_profile"] == profile and again["m15"]["sl_distance"] == "5"
+
+    result = account.observe().json()
+    assert result["execution"]["timeframes"]["M15"]["outcome"] == "OPEN", result["execution"]
+    board = account.dashboard()
+    order = next(r for r in board["execution"]["orders"] if r["status"] == "OPEN")
+    assert order["profile"] == profile and order["origin"] == "AUTO"
+    gap = abs(float(order["sl"]) - float(order["tp"]))
+    assert gap == pytest.approx(15 if profile == "CUSTOM" else 20)
+    frame = board["execution"]["limits"]["timeframes"]["M15"]
+    assert float(frame["daily_risk_used"]) > 0 and frame["daily_loss_limit"] == "500"
+    if profile == "CONSERVATIVE":
+        assert {"Concurrent positions", "Trades today"} <= {b["gate"] for b in frame["blocks"]}
+
+    _walk_the_price_path(account, 400)
+    account.observe()  # the next pass settles the broker's own close
+    rows = account.dashboard()["performance"]["by_profile"]
+    assert [(r["profile"], r["timeframe"], r["account_mode"], r["closed_trades"])
+            for r in rows] == [(profile, "M15", "SIMULATED", 1)]
+
+
+def test_new_controls_default_off_and_research_claims_no_winner(account):
+    board = account.dashboard()
+    s = board["execution"]["settings"]
+    assert s["mode"] == "DISABLED" and s["auto_execute"] is False
+    assert (s["strategy_profile"], s["reentry_mode"], s["daily_limit_unit"], s["m15"],
+            s["h1"]) == ("CUSTOM", "LIMITED", "PCT", None, None)
+    research = board["performance"]["research"]
+    assert research["verdict"] == "NO_STRATEGY_PASSED"
+    assert all(f["best_rejected"]["status"] == "REJECTED" and f["best_rejected"]["failed_gates"]
+               for f in research["timeframes"].values())
+    assert "MTF" not in json.dumps(s)
+
+
+def test_a_settings_post_from_an_older_page_is_still_accepted(account):
+    s = account.dashboard()["execution"]["settings"]
+    for key in ("strategy_profile", "risk_per_trade_pct", "reentry_mode", "daily_limit_unit",
+                "daily_profit_target_usd", "daily_loss_limit_usd", "m15", "h1"):
+        s.pop(key)
+    assert account.post("/exec/settings", s).status_code == 200

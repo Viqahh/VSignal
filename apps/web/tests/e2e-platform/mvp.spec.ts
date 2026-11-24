@@ -78,6 +78,8 @@ async function armExecution(page: Page, timeframes: ("M15" | "H1")[]) {
   }
   await page.getByRole("button", { name: "Simpan pengaturan eksekusi" }).click();
   await expect(page.getByText("Pengaturan eksekusi disimpan.")).toBeVisible();
+  // Start asks the owner to confirm; Playwright dismisses a dialog unless told otherwise.
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Mulai", exact: true }).click();
   await expect(page.getByText("Entri otomatis aktif.")).toBeVisible();
 }
@@ -217,7 +219,7 @@ test("a host observes, the backend decides, and a simulated entry appears with S
 
     await page.reload();
     await showTimeframe(page, "M15");
-    await expect(page.getByText("RUNNING", { exact: true })).toBeVisible();
+    await expect(page.getByLabel(/^Pemantauan (M15|H1)$/).getByText("RUNNING", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("VERIFIED", { exact: true }).first()).toBeVisible();
 
     // The entry: automatic, with a stop and a target, on the simulated account.
@@ -316,7 +318,9 @@ test("two accounts on one deployment see only their own account", async ({ brows
   await showTimeframe(pageTwo, "H1");
   await expect(pageTwo.getByText("RUNNING", { exact: true })).toBeVisible();
   await showTimeframe(pageTwo, "M15");
-  await expect(pageTwo.getByText("STOPPED", { exact: true })).toBeVisible();
+  // An unapproved timeframe is BLOCKED, which the page shows instead of STOPPED.
+  await expect(pageTwo.getByLabel("Pemantauan M15").getByText("BLOCKED", { exact: true })
+    .first()).toBeVisible();
 
   // One account's host cannot act for the other: each token is valid, and
   // each device is valid, but a token is only a credential together with the
@@ -366,4 +370,38 @@ test("an invalid session, no session and the agent routes reach nothing", async 
   });
   expect(forged.status()).toBe(403);
   await anonymous.close();
+});
+
+test("a profile saved in the browser is the one the engine enforces and reports", async ({ page }) => {
+  await register(page, address("adaptive"));
+  await page.getByRole("button", { name: "Hubungkan akun simulasi" }).click();
+  await expect(page.getByText("Akun simulasi terhubung.")).toBeVisible();
+  await page.getByRole("button", { name: "Lepas penghentian darurat" }).click();
+  await expect(page.getByRole("button", { name: "Aktifkan penghentian darurat" })).toBeVisible();
+
+  // CUSTOM: independent M15/H1 values and a USD limit reach the engine's own limits view.
+  await page.getByRole("combobox", { name: "Eksekusi" }).selectOption("SIMULATED");
+  await page.getByLabel("Satuan batas harian").selectOption("USD");
+  await page.getByLabel("Batas rugi harian USD").fill("25");
+  await page.getByLabel("M15 stop loss", { exact: true }).fill("5");
+  await page.getByLabel("H1 arah").selectOption("SELL_ONLY");
+  await page.getByRole("button", { name: "Simpan pengaturan eksekusi" }).click();
+  await expect(page.getByText("Pengaturan eksekusi disimpan.")).toBeVisible();
+  const m15 = page.getByLabel("Batas M15");
+  await expect(m15).toContainText("25.00 dari 25");
+  await expect(m15).toContainText("SL 5 / TP 6");
+  await expect(page.getByLabel("Batas H1")).toContainText("Only SELL_ONLY entries are allowed.");
+
+  // A preset takes over, says why fields are locked, and refuses a lot it cannot fund.
+  await page.getByLabel("Profil strategi").selectOption("CONSERVATIVE");
+  await expect(page.getByLabel("M15 stop loss", { exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Simpan pengaturan eksekusi" }).click();
+  await expect(m15).toContainText("SL 8 / TP 12");
+  await expect(m15).toContainText("never raised for you");
+
+  // Back to CUSTOM after a reload: the owner's own values were never lost.
+  await page.reload();
+  await page.getByLabel("Profil strategi").selectOption("CUSTOM");
+  await expect(page.getByLabel("M15 stop loss", { exact: true })).toHaveValue("5");
+  await page.screenshot({ path: "test-results/adaptive.png", fullPage: true });
 });

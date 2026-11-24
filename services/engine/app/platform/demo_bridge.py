@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_UP, Decimal
@@ -245,33 +246,121 @@ def envelope_refusal(policy: DemoExecutionPolicy, grant: DemoSessionGrant, reque
     planning bound, not a guaranteed ceiling: a stop can fill beyond any slippage
     allowance (gaps, fast markets), and swaps are not included.
     """
-    slip = 2 * policy.max_deviation_points * point
     volume = Decimal(str(request["volume"]))
     if (Decimal(str(request["max_cash_loss"])) + spec.settled_commission(volume)
             > policy.max_cash_loss_per_order):
         return "MAX_CASH_LOSS_PER_ORDER"
-    shown = {position.intent_id for position in positions if position.intent_id}
-    exposure = [(position.lot, position.entry, position.sl) for position in positions]
-    for order in orders:
-        if order["status"] in ("RESERVED", "UNCERTAIN") or (
-                order["status"] == "OPEN" and order["intent_id"] not in shown):
-            exposure.append((Decimal(order["lot"]), order.get("planned_entry")
-                             or order.get("entry"), order.get("sl")))
-    if len(exposure) > grant.max_concurrent:
+    count, lots, planned = planned_exposure(policy, orders, spec, point, positions)
+    if count > grant.max_concurrent:
         return "MAX_CONCURRENT"
-    if sum((lot for lot, _, _ in exposure), Decimal(0)) > policy.max_exposure_lots:
+    if lots > policy.max_exposure_lots:
         return "MAX_EXPOSURE_LOTS"
     if day_entries > policy.max_trades_per_day:
         return "MAX_TRADES_PER_DAY"
-    planned = Decimal(0)
-    for lot, entry, sl in exposure:
-        if not entry or not sl or Decimal(str(sl)) <= 0:
-            return "UNPRICED_OPEN_RISK"  # no stop, so no bound: fails closed
-        stop = abs(Decimal(str(entry)) - Decimal(str(sl))) + slip
-        planned += stop * lot * spec.contract_size + spec.settled_commission(lot)
+    if planned is None:
+        return "UNPRICED_OPEN_RISK"
     if max(Decimal(0), -realized_today) + planned > policy.max_daily_loss:
         return "MAX_DAILY_LOSS"
     return ""
+
+
+def planned_exposure(policy: DemoExecutionPolicy, orders: list[dict], spec: SymbolSpec,
+                     point: Decimal, positions: tuple[BrokerPosition, ...],
+                     ) -> tuple[int, Decimal, Decimal | None]:
+    """(items, lots, planned loss) as `envelope_refusal` counts them; loss None = unpriced."""
+    slip = 2 * policy.max_deviation_points * point
+    shown = {position.intent_id for position in positions if position.intent_id}
+    items = [(position.lot, position.entry, position.sl) for position in positions]
+    for order in orders:
+        if order["status"] in ("RESERVED", "UNCERTAIN") or (
+                order["status"] == "OPEN" and order["intent_id"] not in shown):
+            items.append((Decimal(order["lot"]), order.get("planned_entry")
+                          or order.get("entry"), order.get("sl")))
+    lots = sum((lot for lot, _, _ in items), Decimal(0))
+    planned = Decimal(0)
+    for lot, entry, sl in items:
+        if not entry or not sl or Decimal(str(sl)) <= 0:
+            return len(items), lots, None  # no stop, so no bound: fails closed
+        stop = abs(Decimal(str(entry)) - Decimal(str(sl))) + slip
+        planned += stop * lot * spec.contract_size + spec.settled_commission(lot)
+    return len(items), lots, planned
+
+
+ENVELOPE_REASONS = {
+    "MAX_CASH_LOSS_PER_ORDER": "Planned loss exceeds the owner's cash limit per order. Reduce "
+                               "the lot or the stop distance.",
+    "MAX_CONCURRENT": "The owner's position limit is in use. Wait for a position to close.",
+    "MAX_EXPOSURE_LOTS": "The owner's total lot limit would be exceeded. Reduce the lot or wait "
+                         "for a close.",
+    "MAX_TRADES_PER_DAY": "The owner's entries-per-day limit is used up until the next "
+                          "Asia/Jakarta day.",
+    "UNPRICED_OPEN_RISK": "An open item has no stop, so its risk is unknown. Restore its stop in "
+                          "MetaTrader.",
+    "MAX_DAILY_LOSS": "The owner's daily loss limit would be exceeded. Reduce the lot or stop "
+                      "distance, or wait for the next Asia/Jakarta day.",
+}
+
+
+@dataclass(frozen=True)
+class OwnerEnvelope:
+    """The owner's Demo envelope as the Gold Monitor shows it. Reads only, grants nothing.
+
+    Uses the publication check itself (`envelope_refusal`), so what the page says and what
+    an order meets cannot drift apart.
+    """
+
+    policy: DemoExecutionPolicy
+    grant: DemoSessionGrant | None
+    session: str
+    point: Decimal
+
+    @property
+    def max_concurrent(self) -> int:
+        return (self.grant or self.policy).max_concurrent
+
+    def remaining(self, *, spec, positions, orders, day_entries, realized) -> dict:
+        count, lots, planned = planned_exposure(
+            self.policy, orders, spec, self.point, positions)
+        return {
+            "trades": max(0, self.policy.max_trades_per_day - day_entries),
+            "positions": max(0, self.max_concurrent - count),
+            "lots": max(Decimal(0), self.policy.max_exposure_lots - lots),
+            "daily_risk": None if planned is None else max(
+                Decimal(0), self.policy.max_daily_loss - planned - max(Decimal(0), -realized)
+            ).quantize(Decimal("0.01")),
+        }
+
+    def refusals(self, *, timeframe, side, plan, spec, positions, orders, day_entries,
+                 realized) -> dict[str, str]:
+        found: dict[str, str] = {}
+        if self.session != "ACTIVE":
+            found["Demo session"] = (
+                f"No Demo entry is published: session state {self.session}. Start or resume a "
+                "session from VSignal.app.")
+        bounds = self.grant or self.policy
+        if timeframe not in bounds.timeframes:
+            found["Owner policy timeframe"] = (
+                f"{timeframe} is outside the owner-approved timeframes "
+                f"{', '.join(bounds.timeframes)}.")
+        if plan.lot is None or plan.sl is None or plan.reference_price is None:
+            return found
+        if plan.lot > bounds.max_lot:
+            found["Owner policy lot"] = (
+                f"Lot {plan.lot} exceeds the owner's {bounds.max_lot}. Reduce the lot.")
+        worst = abs(plan.reference_price - plan.sl) + (
+            2 * self.policy.max_deviation_points * self.point)
+        order = {"status": "RESERVED", "intent_id": "", "lot": str(plan.lot),
+                 "planned_entry": str(plan.reference_price), "sl": str(plan.sl)}
+        fee = settled_commission(plan.lot, spec.commission_per_lot, True)
+        request = {"volume": str(plan.lot), "max_cash_loss": str(
+            (worst * plan.lot * spec.contract_size + fee).quantize(
+                Decimal("0.01"), rounding=ROUND_UP))}
+        code = envelope_refusal(
+            self.policy, bounds, request, [*orders, order], day_entries + 1, realized, spec,
+            self.point, positions)
+        if code:
+            found[f"Owner policy {code}"] = ENVELOPE_REASONS.get(code, code)
+        return found
 
 
 def session_grant_state(
@@ -690,6 +779,9 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     uat_approval: DemoUatApproval | None = None
     smoke_approval: DemoSmokeApproval | None = None
     session_id: str | None = None  # 4B-2: stamped on ordinary commands at creation
+    # Reads the owner's current daily loss limit (None = no current policy). A callable, so
+    # the reservation reads it inside its own lock rather than trusting an earlier copy.
+    owner_daily_loss: Callable[[], Decimal | None] | None = None
     provenance = "MT5_DEMO"
 
     def spec(self) -> SymbolSpec:

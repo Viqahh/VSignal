@@ -72,7 +72,7 @@ export type Order = {
 export type ExecSettings = {
   mode: "DISABLED" | "SIMULATED" | "MT5_DEMO";
   direction: "BOTH" | "BUY_ONLY" | "SELL_ONLY";
-  lot_mode: "AUTO_COMPOUND" | "MANUAL";
+  lot_mode: "AUTO_COMPOUND" | "MANUAL" | "RISK_PCT";
   manual_lot: string;
   equity_divisor: number;
   exit_mode: "MANUAL" | "DYNAMIC";
@@ -92,6 +92,74 @@ export type ExecSettings = {
   max_exposure_lots: string;
   auto_execute: boolean;
   auto_timeframes: Timeframe[];
+  strategy_profile: "CUSTOM" | "CONSERVATIVE" | "BALANCED";
+  risk_per_trade_pct: string;
+  reentry_mode: "LIMITED" | "RISK_LIMITED" | "OFF";
+  daily_limit_unit: "PCT" | "USD";
+  daily_profit_target_usd: string;
+  daily_loss_limit_usd: string;
+  m15: TimeframeSettings | null;
+  h1: TimeframeSettings | null;
+};
+
+export type TimeframeSettings = {
+  direction: ExecSettings["direction"] | null;
+  exit_mode: ExecSettings["exit_mode"] | null;
+  sl_distance: string | null;
+  tp_distance: string | null;
+  manual_lot: string | null;
+  max_trades_per_day: number | null;
+  max_spread: string | null;
+};
+
+export type FrameLimits = {
+  enabled: boolean;
+  effective: Pick<ExecSettings, "direction" | "lot_mode" | "manual_lot" | "risk_per_trade_pct"
+    | "exit_mode" | "sl_distance" | "tp_distance" | "reentry_mode" | "max_reentry_after_sl"
+    | "max_trades_per_day" | "max_concurrent" | "max_spread" | "max_exposure_lots"
+    | "daily_limit_unit">;
+  timeframe_trades_cap: number | null;
+  owner_policy_binds?: string[];
+  max_spread?: string;
+  daily_loss_limit: string;
+  daily_profit_target: string;
+  daily_risk_used: string;
+  daily_risk_remaining: string | null;
+  trades_remaining: number;
+  positions_remaining: number;
+  exposure_lots_remaining: string;
+  sides: Record<"BUY" | "SELL", {
+    blocked: boolean; lot: string | null; sl: string | null; tp: string | null;
+  }>;
+  blocks: { gate: string; detail: string }[];
+};
+
+export type Limits = {
+  available: boolean;
+  detail?: string;
+  profile?: string;
+  day_open_equity?: string;
+  realized_today?: string;
+  timeframes: Partial<Record<Timeframe, FrameLimits>>;
+};
+
+export type ResearchFigures = {
+  trades: number; win_rate_pct: number; expectancy_r: number; profit_factor: number;
+  max_drawdown_r: number;
+};
+
+export type Research = {
+  verdict: string;
+  holdout: string;
+  timeframes: Record<Timeframe, {
+    baseline_2022_2025: ResearchFigures;
+    baseline_holdout_2026: ResearchFigures;
+    preset_distances_2022_2025: ResearchFigures;
+    best_rejected: {
+      name: string; status: string; holdout_2026: ResearchFigures; pooled_oos: ResearchFigures;
+      failed_gates: string[];
+    };
+  }>;
 };
 
 export type PerTimeframePerformance = {
@@ -129,6 +197,11 @@ export type Dashboard = {
   agents: Agent[];
   execution: {
     settings: ExecSettings;
+    limits?: Limits;
+    owner_policy?: {
+      max_cash_loss_per_order: string; max_daily_loss: string; max_trades_per_day: number;
+      max_exposure_lots: string; max_lot: string; max_concurrent: number; current: boolean;
+    } | null;
     connection: { kind?: string; connected_utc?: string };
     kill_switch: boolean;
     account: Record<string, string> | null;
@@ -163,6 +236,11 @@ export type Dashboard = {
     by_timeframe: Record<Timeframe, PerTimeframePerformance>;
     by_account_mode: Record<string, Record<string, string | number | null>>;
     boundary: string;
+    by_profile?: {
+      profile: string; timeframe: string; account_mode: string; closed_trades: number;
+      wins: number; net: string;
+    }[];
+    research?: Research;
   };
   alerts: {
     recent: Alert[];

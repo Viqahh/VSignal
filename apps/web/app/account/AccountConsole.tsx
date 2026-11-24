@@ -6,6 +6,7 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Badge, Card, Tile, control } from "../gold/ui";
 import {
   ALERT_KINDS, TIMEFRAMES, type Dashboard, type ExecSettings, type LotPreviewAnswer, type Timeframe,
+  type TimeframeSettings,
 } from "./types";
 
 // Every message names what the account holder can do about it, and none of
@@ -555,6 +556,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
             {execution.kill_switch ? "Lepas penghentian darurat" : "Aktifkan penghentian darurat"}
           </button>
         </div>
+        <LimitsPanel execution={execution} performance={dashboard.performance} />
         <Settings
           settings={execution.settings}
           demoReady={execution.live_send.state === "READY"}
@@ -569,7 +571,10 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
               const settings = execution.settings;
               const demo = settings.mode === "MT5_DEMO";
               const summary = `Mulai entri otomatis ${settings.mode} untuk ${settings.auto_timeframes.join(", ")}? `
-                + `Arah ${settings.direction}, lot ${settings.lot_mode === "MANUAL" ? settings.manual_lot : "saldo / 100000"}, `
+                + `Arah ${settings.direction}, profil ${settings.strategy_profile ?? "CUSTOM"}, lot ${settings.strategy_profile && settings.strategy_profile !== "CUSTOM"
+                  ? "berdasarkan risiko profil"
+                  : settings.lot_mode === "MANUAL" ? settings.manual_lot
+                    : settings.lot_mode === "RISK_PCT" ? `${settings.risk_per_trade_pct}% risiko` : "saldo / 100000"}, `
                 + `maks ${settings.max_concurrent} posisi. `
                 + (demo ? "Ini dapat mengirim order ke akun Monex-Demo. " : "")
                 + "Setiap entri tetap memerlukan sinyal BUY/SELL baru dan semua batas risiko. Hasil tidak dijamin.";
@@ -919,15 +924,51 @@ const NUMBERS: { key: keyof ExecSettings; label: string; step?: string }[] = [
   { key: "daily_loss_limit_pct", label: "Batas rugi harian %", step: "0.1" },
   { key: "max_trades_per_day", label: "Batas entri per hari", step: "1" },
   { key: "max_concurrent", label: "Batas posisi bersamaan", step: "1" },
+  { key: "daily_profit_target_usd", label: "Target laba harian USD", step: "1" },
+  { key: "daily_loss_limit_usd", label: "Batas rugi harian USD", step: "1" },
+  { key: "risk_per_trade_pct", label: "Risiko per entri %", step: "0.05" },
   { key: "max_reentry_after_sl", label: "Entri ulang setelah stop", step: "1" },
   { key: "max_spread", label: "Batas spread", step: "0.01" },
   { key: "max_exposure_lots", label: "Batas eksposur (lot)", step: "0.01" },
 ];
 
-// A setting the selected mode does not use is shown disabled, never silently applied.
-const inactive = (key: keyof ExecSettings, draft: ExecSettings): boolean =>
-  (key === "manual_lot" && draft.lot_mode !== "MANUAL")
-  || ((key === "tp_distance" || key === "sl_distance") && draft.exit_mode === "DYNAMIC");
+// Fields a preset fixes. Mirrors PRESETS in local_gold_exec.py; the engine decides.
+const PRESET_FIELDS: readonly (keyof ExecSettings)[] = [
+  "lot_mode", "manual_lot", "exit_mode", "tp_distance", "sl_distance", "reentry_mode",
+  "max_reentry_after_sl",
+];
+// Fields a preset only caps: the stricter of the preset and the saved value applies.
+const PRESET_CAPS: readonly (keyof ExecSettings)[] = [
+  "max_trades_per_day", "max_concurrent", "risk_per_trade_pct", "daily_loss_limit_pct",
+  "daily_profit_target_pct",
+];
+
+// Why a setting has no effect in the selected mode; "" means it applies. A setting that
+// does not apply is shown disabled with this reason, never silently applied.
+const inactive = (key: keyof ExecSettings, draft: ExecSettings): string => {
+  const preset = (draft.strategy_profile ?? "CUSTOM") !== "CUSTOM";
+  if (preset && PRESET_FIELDS.includes(key)) {
+    return `ditetapkan profil ${draft.strategy_profile}`;
+  }
+  if (key === "manual_lot" && draft.lot_mode !== "MANUAL") return "tidak dipakai pada mode ini";
+  if (key === "risk_per_trade_pct" && !preset && draft.lot_mode !== "RISK_PCT") {
+    return "tidak dipakai pada mode ini";
+  }
+  if ((key === "tp_distance" || key === "sl_distance") && draft.exit_mode === "DYNAMIC") {
+    return "tidak dipakai pada mode ini";
+  }
+  if (key === "max_reentry_after_sl" && (draft.reentry_mode ?? "LIMITED") !== "LIMITED") {
+    return `tidak dipakai pada entri ulang ${draft.reentry_mode}`;
+  }
+  const unit = draft.daily_limit_unit ?? "PCT";
+  if (key.startsWith("daily_") && key.endsWith("_usd") && unit !== "USD") {
+    return "tidak dipakai pada satuan PCT";
+  }
+  if (key.startsWith("daily_") && key.endsWith("_pct") && unit !== "PCT") {
+    return "tidak dipakai pada satuan USD";
+  }
+  return "";
+};
 
 function Settings({ settings, busy, demoReady, onSave }: {
   settings: ExecSettings;
@@ -957,6 +998,9 @@ function Settings({ settings, busy, demoReady, onSave }: {
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Choice label="Profil strategi" value={draft.strategy_profile ?? "CUSTOM"}
+          options={["CUSTOM", "CONSERVATIVE", "BALANCED"]}
+          onChange={(value) => set("strategy_profile", value as ExecSettings["strategy_profile"])} />
         <Choice label="Eksekusi" value={draft.mode}
           options={demoReady || draft.mode === "MT5_DEMO"
             ? ["DISABLED", "SIMULATED", "MT5_DEMO"] : ["DISABLED", "SIMULATED"]}
@@ -964,11 +1008,18 @@ function Settings({ settings, busy, demoReady, onSave }: {
         <Choice label="Arah yang diizinkan" value={draft.direction}
           options={["BOTH", "BUY_ONLY", "SELL_ONLY"]}
           onChange={(value) => set("direction", value as ExecSettings["direction"])} />
-        <Choice label="Ukuran lot" value={draft.lot_mode}
-          options={["MANUAL", "AUTO_COMPOUND"]}
+        <Choice label="Ukuran lot" value={draft.lot_mode} reason={inactive("lot_mode", draft)}
+          options={["MANUAL", "AUTO_COMPOUND", "RISK_PCT"]}
           onChange={(value) => set("lot_mode", value as ExecSettings["lot_mode"])} />
-        <Choice label="Aturan keluar" value={draft.exit_mode} options={["MANUAL", "DYNAMIC"]}
+        <Choice label="Aturan keluar" value={draft.exit_mode} reason={inactive("exit_mode", draft)}
+          options={["MANUAL", "DYNAMIC"]}
           onChange={(value) => set("exit_mode", value as ExecSettings["exit_mode"])} />
+        <Choice label="Entri ulang" value={draft.reentry_mode ?? "LIMITED"}
+          reason={inactive("reentry_mode", draft)} options={["LIMITED", "RISK_LIMITED", "OFF"]}
+          onChange={(value) => set("reentry_mode", value as ExecSettings["reentry_mode"])} />
+        <Choice label="Satuan batas harian" value={draft.daily_limit_unit ?? "PCT"}
+          options={["PCT", "USD"]}
+          onChange={(value) => set("daily_limit_unit", value as ExecSettings["daily_limit_unit"])} />
         <Choice label="Sesi perdagangan" value={draft.session_mode}
           options={["BROKER_HOURS", "CUSTOM"]}
           onChange={(value) => set("session_mode", value as ExecSettings["session_mode"])} />
@@ -987,13 +1038,15 @@ function Settings({ settings, busy, demoReady, onSave }: {
         </label>
         {NUMBERS.map((field) => (
           <label key={field.key} className="flex flex-col gap-1 text-sm">
-            <span>{field.label}{inactive(field.key, draft) ? " — tidak dipakai pada mode ini" : ""}</span>
+            <span>{field.label}{inactive(field.key, draft) ? ` — ${inactive(field.key, draft)}`
+              : (draft.strategy_profile ?? "CUSTOM") !== "CUSTOM" && PRESET_CAPS.includes(field.key)
+                ? " — dipakai bila lebih ketat dari profil" : ""}</span>
             <input
               type="number"
               aria-label={field.label}
               step={field.step}
-              disabled={inactive(field.key, draft)}
-              value={String(draft[field.key])}
+              disabled={inactive(field.key, draft) !== ""}
+              value={String(draft[field.key] ?? "")}
               onChange={(event) =>
                 set(
                   field.key,
@@ -1007,6 +1060,15 @@ function Settings({ settings, busy, demoReady, onSave }: {
           </label>
         ))}
       </div>
+      <p className="text-sm text-muted-foreground" aria-label="Keterangan profil">
+        {(draft.strategy_profile ?? "CUSTOM") === "CUSTOM"
+          ? "CUSTOM: semua nilai di formulir ini dipakai, dan nilai M15/H1 di bawah mengganti nilai umum."
+          : `${draft.strategy_profile}: lebih sedikit entri dan risiko lebih kecil; BELUM TERVALIDASI untuk keuntungan. Nilai CUSTOM Anda tetap tersimpan.`}
+      </p>
+      {TIMEFRAMES.map((frame) => (
+        <FrameFields key={frame} frame={frame} draft={draft}
+          onChange={(value) => set(frame === "M15" ? "m15" : "h1", value)} />
+      ))}
       <fieldset>
         <legend className="text-sm font-semibold">Entri otomatis</legend>
         <p className="mt-2 text-sm text-muted-foreground">
@@ -1046,7 +1108,155 @@ function Settings({ settings, busy, demoReady, onSave }: {
   );
 }
 
-function Choice({ label, value, options, onChange }: {
+const FRAME_NUMBERS: { key: keyof TimeframeSettings; label: string; step: string }[] = [
+  { key: "sl_distance", label: "stop loss", step: "0.1" },
+  { key: "tp_distance", label: "take profit", step: "0.1" },
+  { key: "manual_lot", label: "lot manual", step: "0.01" },
+  { key: "max_trades_per_day", label: "entri per hari", step: "1" },
+  { key: "max_spread", label: "spread", step: "0.01" },
+];
+const EMPTY_FRAME: TimeframeSettings = {
+  direction: null, exit_mode: null, sl_distance: null, tp_distance: null, manual_lot: null,
+  max_trades_per_day: null, max_spread: null,
+};
+
+function FrameFields({ frame, draft, onChange }: {
+  frame: "M15" | "H1";
+  draft: ExecSettings;
+  onChange: (value: TimeframeSettings | null) => void;
+}) {
+  const own = (frame === "M15" ? draft.m15 : draft.h1) ?? EMPTY_FRAME;
+  const preset = (draft.strategy_profile ?? "CUSTOM") !== "CUSTOM";
+  const put = (change: Partial<TimeframeSettings>) => {
+    const next = { ...own, ...change };
+    onChange(Object.values(next).every((item) => item === null) ? null : next);
+  };
+  const exit = own.exit_mode ?? draft.exit_mode;
+  const reason = (key: keyof TimeframeSettings) =>
+    preset ? `ditetapkan profil ${draft.strategy_profile}`
+      : (key === "sl_distance" || key === "tp_distance") && exit === "DYNAMIC"
+        ? "tidak dipakai pada DYNAMIC"
+        : key === "manual_lot" && draft.lot_mode !== "MANUAL" ? "tidak dipakai pada mode lot ini" : "";
+  return (
+    <fieldset>
+      <legend className="text-sm font-semibold">Parameter {frame} (kosong = nilai umum)</legend>
+      <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Choice label={`${frame} arah`} value={own.direction ?? "UMUM"} reason={reason("direction")}
+          options={["UMUM", "BOTH", "BUY_ONLY", "SELL_ONLY"]}
+          onChange={(value) => put({
+            direction: value === "UMUM" ? null : value as TimeframeSettings["direction"] })} />
+        <Choice label={`${frame} aturan keluar`} value={own.exit_mode ?? "UMUM"}
+          reason={reason("exit_mode")} options={["UMUM", "MANUAL", "DYNAMIC"]}
+          onChange={(value) => put({
+            exit_mode: value === "UMUM" ? null : value as TimeframeSettings["exit_mode"] })} />
+        {FRAME_NUMBERS.map((field) => (
+          <label key={field.key} className="flex flex-col gap-1 text-sm">
+            <span>{frame} {field.label}{reason(field.key) ? ` — ${reason(field.key)}` : ""}</span>
+            <input type="number" step={field.step} aria-label={`${frame} ${field.label}`}
+              disabled={reason(field.key) !== ""} value={String(own[field.key] ?? "")}
+              onChange={(event) => put({
+                [field.key]: event.target.value === "" ? null
+                  : field.key === "max_trades_per_day" ? Number(event.target.value)
+                    : event.target.value,
+              })}
+              className={`${control} border border-border bg-background disabled:opacity-50`} />
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+const BOUND_LABEL: Record<string, string> = {
+  daily_risk_remaining: "risiko harian", trades_remaining: "jumlah entri",
+  positions_remaining: "jumlah posisi", exposure_lots_remaining: "eksposur", max_spread: "spread",
+};
+
+function LimitsPanel({ execution, performance }: {
+  execution: Dashboard["execution"];
+  performance: Dashboard["performance"];
+}) {
+  const limits = execution.limits;
+  const policy = execution.owner_policy;
+  const research = performance.research;
+  return (
+    <section className="mt-4 rounded-md border border-border p-3 text-sm" aria-label="Batas risiko efektif">
+      <h3 className="font-semibold">Batas risiko efektif</h3>
+      {!limits?.available && (
+        <p className="mt-1 text-muted-foreground">{limits?.detail ?? "Belum tersedia."}</p>
+      )}
+      {limits?.available && (
+        <p className="mt-1 text-muted-foreground">
+          Profil {limits.profile} · ekuitas awal hari {limits.day_open_equity} · realisasi hari ini {limits.realized_today}
+        </p>
+      )}
+      {limits?.available && TIMEFRAMES.map((frame) => {
+        const row = limits.timeframes[frame];
+        return row && (
+          <div key={frame} className="mt-2" aria-label={`Batas ${frame}`}>
+            <p>
+              <strong>{frame}{row.enabled ? "" : " (otomatis mati)"}</strong>
+              {` · sisa risiko harian ${row.daily_risk_remaining ?? "tidak diketahui"} dari ${row.daily_loss_limit}`}
+              {` · sisa entri ${row.trades_remaining} · sisa posisi ${row.positions_remaining}`}
+              {` · sisa eksposur ${row.exposure_lots_remaining} lot`}
+              {row.max_spread ? ` · spread maks ${row.max_spread}` : ""}
+              {` · ${row.effective.exit_mode === "DYNAMIC" ? "keluar DYNAMIC" : `SL ${row.effective.sl_distance} / TP ${row.effective.tp_distance}`}`}
+              {` · lot BUY ${row.sides.BUY.lot ?? "diblokir"} / SELL ${row.sides.SELL.lot ?? "diblokir"}`}
+            </p>
+            {(row.owner_policy_binds ?? []).length > 0 && (
+              <p className="text-muted-foreground">
+                Dibatasi kebijakan pemilik: {row.owner_policy_binds!.map((key) => BOUND_LABEL[key] ?? key).join(", ")}
+              </p>
+            )}
+            {row.blocks.length > 0 && (
+              <ul className="mt-1 list-disc pl-5 text-amber-200">
+                {row.blocks.map((block) => (
+                  <li key={block.gate}>{block.gate}: {block.detail}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
+      {policy && (
+        <p className="mt-2 text-muted-foreground">
+          Kebijakan pemilik (selalu menang): rugi per order {policy.max_cash_loss_per_order} USD, rugi harian {policy.max_daily_loss} USD, {policy.max_trades_per_day} entri, {policy.max_exposure_lots} lot, {policy.current ? "berlaku" : "tidak berlaku"}.
+        </p>
+      )}
+      {(performance.by_profile ?? []).map((row) => (
+        <p key={`${row.profile}${row.timeframe}${row.account_mode}`} className="mt-1">
+          Hasil tercatat {row.profile} {row.timeframe} {row.account_mode}: {row.closed_trades} ditutup, {row.wins} menang, net {row.net}
+        </p>
+      ))}
+      {research && (
+        <details className="mt-2">
+          <summary>Riset historis per strategi (terpisah dari hasil akun)</summary>
+          <p className="mt-1 text-muted-foreground">
+            Empat jenis bukti tidak pernah digabung: HISTORIS (simulasi dengan asumsi biaya, di bawah ini), SHADOW (pencatatan maju tanpa order, di luar halaman ini), SIMULATED dan MT5_DEMO (hasil akun di atas).
+          </p>
+          <p className="mt-1 text-amber-200">
+            Tidak ada strategi yang lulus kriteria. Filter regime/berita, break-even dan trailing tidak disediakan karena tidak tervalidasi.
+          </p>
+          {TIMEFRAMES.map((frame) => {
+            const r = research.timeframes[frame];
+            const text = (f: typeof r.baseline_2022_2025) =>
+              `${f.trades} entri, menang ${f.win_rate_pct}%, ${f.expectancy_r} R/entri, PF ${f.profit_factor}, DD ${f.max_drawdown_r} R`;
+            return (
+              <ul key={frame} className="mt-1 list-disc pl-5">
+                <li>{frame} SL 4/TP 6, 2022–2025: {text(r.baseline_2022_2025)}; 2026: {text(r.baseline_holdout_2026)}</li>
+                <li>{frame} jarak profil, 2022–2025: {text(r.preset_distances_2022_2025)}</li>
+                <li>{frame} {r.best_rejected.name} (DITOLAK), 2026: {text(r.best_rejected.holdout_2026)}</li>
+              </ul>
+            );
+          })}
+        </details>
+      )}
+    </section>
+  );
+}
+
+function Choice({ label, value, options, onChange, reason = "" }: {
+  reason?: string;
   label: string;
   value: string;
   options: string[];
@@ -1054,8 +1264,10 @@ function Choice({ label, value, options, onChange }: {
 }) {
   return (
     <label className="flex flex-col gap-1 text-sm">
-      <span>{label}</span>
+      <span>{label}{reason ? ` — ${reason}` : ""}</span>
       <select
+        aria-label={label}
+        disabled={reason !== ""}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         className={`${control} border border-border bg-background`}

@@ -1,0 +1,17 @@
+{
+ "prereg_sha256": "4f8eb5cb225e7a94d6808cf3f8682e5cea98ceed616f405c65e09a513bc8f960",
+ "experiment_sha256": "75663786bf5ec768ad40b08ae13f517521b47437e389f4828c30eb1fa1035eb6",
+ "sim_sha256": "42a561febb2c1e16ed9016e3242863f568ac3e820dcff47dc846966e219d5335",
+ "selection": {
+  "M15": {
+   "entry": "MTF+BREAKOUT",
+   "geometry": "ATR3_2R",
+   "candidate": false
+  },
+  "H1": {
+   "entry": "MTF+BREAKOUT",
+   "geometry": "FIX_TF",
+   "candidate": true
+  }
+ }
+}

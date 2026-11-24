@@ -168,7 +168,8 @@ def adapter(native) -> Mt5DemoBroker:
     grant = ws.demo_session_grant()  # what pipeline.broker_for stamps at creation
     return Mt5DemoBroker(ws.demo_state_path(), DemoCommands(native["store"].open, native["user"]),
                          ws.demo_approval(), native["account"].device, NOW(),
-                         session_id=grant.session_id if grant else None)
+                         session_id=grant.session_id if grant else None,
+                         owner_daily_loss=ws.owner_daily_loss)
 
 
 # --------------------------------------------------------------------------- #
@@ -390,6 +391,12 @@ def test_default_build_capabilities_stay_off():
     ({"max_spread": "0.15"}, "BUY", None),
     ({"direction": "BUY_ONLY"}, "SELL", None),
     ({"direction": "SELL_ONLY"}, "BUY", None),
+    # Adaptive MVP: presets, per-timeframe values and risk sizing reach the same command.
+    ({"strategy_profile": "CONSERVATIVE"}, "BUY",
+     {"sl": "2692.20", "tp": "2712.20", "volume": "0.03"}),
+    ({"lot_mode": "RISK_PCT", "risk_per_trade_pct": "0.3"}, "BUY", {"volume": "0.07"}),
+    ({"lot_mode": "RISK_PCT", "risk_per_trade_pct": "2"}, "BUY", {"volume": "0.10"}),
+    ({"daily_limit_unit": "USD", "daily_loss_limit_usd": "3"}, "BUY", None),
 ])
 def test_saved_settings_reach_the_demo_command(native, overrides, direction, expected):
     ws, account = native["ws"], native["account"]
@@ -409,6 +416,158 @@ def test_saved_settings_reach_the_demo_command(native, overrides, direction, exp
     request = commands[0]["request"]
     for key, value in expected.items():
         assert Decimal(request[key]) == Decimal(value), (key, request[key])
+
+
+def test_per_timeframe_values_reach_the_demo_command_and_stay_inside_the_envelope(native):
+    ws = native["ws"]
+    started(native)
+    assert arm(native, lot_mode="MANUAL", m15={"manual_lot": "0.50"}).status_code == 403
+    assert arm(native, lot_mode="MANUAL", m15={"manual_lot": "0.02", "sl_distance": "3"}
+               ).status_code == 200
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    request = commands_published(native)["commands"][0]["request"]
+    assert Decimal(request["volume"]) == Decimal("0.02")
+    assert Decimal(request["sl"]) == Decimal("2697.20")
+
+
+def limits(native, frame="M15"):
+    return native["account"].dashboard()["execution"]["limits"]["timeframes"][frame]
+
+
+def test_shown_limits_are_the_strictest_of_the_form_and_the_owner_policy(native):
+    ws = native["ws"]
+    started(native)
+    assert arm(native, lot_mode="MANUAL", manual_lot="0.02", max_trades_per_day=5,
+               max_spread="0.50", max_exposure_lots="0.20",
+               daily_loss_limit_pct="50").status_code == 200
+    frame = limits(native)
+    # Form: 50% of 10000. Owner policy: 200 a day, spread 0.30.
+    assert Decimal(frame["daily_loss_limit"]) == 200
+    assert Decimal(frame["daily_risk_remaining"]) == 200
+    assert frame["max_spread"] == "0.30"
+    assert {"daily_risk_remaining", "max_spread"} <= set(frame["owner_policy_binds"])
+    assert frame["trades_remaining"] == 5 and "trades_remaining" not in frame["owner_policy_binds"]
+    assert not any("policy" in block["gate"] for block in frame["blocks"])
+
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    after = limits(native)
+    assert Decimal(after["daily_risk_remaining"]) < 200
+    assert after["trades_remaining"] == 4
+    assert Decimal(after["exposure_lots_remaining"]) == Decimal("0.18")
+
+
+def test_a_lot_beyond_the_owner_cash_limit_is_shown_before_it_is_refused(native):
+    started(native)
+    # 0.10 lot at a 12 stop plans more than the owner's 100 USD an order.
+    assert arm(native, lot_mode="MANUAL", manual_lot="0.10", sl_distance="12",
+               tp_distance="24").status_code == 200
+    frame = limits(native)
+    assert "Owner policy MAX_CASH_LOSS_PER_ORDER" in {b["gate"] for b in frame["blocks"]}
+    assert frame["sides"]["BUY"]["blocked"]
+    submit(store=native["ws"].store(), broker=adapter(native),
+           settings=native["ws"].store().settings(), signal=signal(), now=NOW(), origin="AUTO")
+    assert commands_published(native)["commands"] == []
+
+
+def stopped(ws, net, lot="0.02"):
+    from app.local_gold_exec import trading_day
+    with ws.store()._connect() as db:
+        db.execute("INSERT INTO exec_orders (intent_id,created,trade_day,account_mode,direction,"
+                   "lot,entry,sl,tp,status,signal_bar,signal_nonce,closed,exit_reason,net)"
+                   " VALUES ('stopped',?,?,'MT5_DEMO','BUY',?,'2700','2696','2706','CLOSED',"
+                   "'2020-01-01T00:00:00+00:00','old',?,'SL',?)",
+                   (NOW().isoformat(), trading_day(NOW()).isoformat(), lot, NOW().isoformat(),
+                    net))
+
+
+def reentry(native, **overrides):
+    started(native)
+    assert arm(native, reentry_mode="RISK_LIMITED", lot_mode="MANUAL", manual_lot="0.02",
+               max_trades_per_day=5, **overrides).status_code == 200
+    return native["ws"], native["ws"].store().settings()
+
+
+@pytest.mark.parametrize(("form", "net", "allowed"), [
+    # Owner limit 200 -> ceiling 100; the 4-dollar stop at 0.02 lot plans under 10.
+    ("1000", "-85", True), ("1000", "-95", False),   # the owner is stricter
+    ("100", "-35", True), ("100", "-45", False),     # the form is stricter
+])
+def test_the_reentry_ceiling_is_half_the_strictest_daily_limit(native, form, net, allowed):
+    ws, saved = reentry(native, daily_limit_unit="USD", daily_loss_limit_usd=form)
+    from app.local_gold_exec import plan_entry
+    broker = adapter(native)
+    plan = plan_entry(store=ws.store(), broker=broker, settings=saved, signal=signal(), now=NOW(),
+                      positions=())  # planned before the stop is settled
+    assert plan.allowed, plan.refusals
+    stopped(ws, net)
+    intent, reason = ws.store().reserve_intent(
+        signal=signal(), plan=plan, now=NOW(), account_mode="MT5_DEMO", spec=broker.spec(),
+        risk_budget=plan.risk_budget, settings=saved, owner_daily_loss=broker.owner_daily_loss)
+    assert (intent is not None) is allowed, reason
+    if not allowed:
+        assert "strictest applicable" in reason
+        preview = plan_entry(store=ws.store(), broker=broker, settings=saved, signal=signal(),
+                             now=NOW(), positions=())
+        assert any("strictest applicable" in item for item in preview.refusals)
+
+
+@pytest.mark.parametrize("change", ["tightened", "removed", "expired"])
+def test_the_owner_limit_is_read_again_inside_the_lock(native, change):
+    ws, saved = reentry(native, daily_limit_unit="USD", daily_loss_limit_usd="1000")
+    stopped(ws, "-20")
+    broker = adapter(native)
+    from app.local_gold_exec import plan_entry
+    plan = plan_entry(store=ws.store(), broker=broker, settings=saved, signal=signal(), now=NOW(),
+                      positions=())
+    assert plan.allowed, plan.refusals
+    path, policy_now = ws.demo_execution_policy_path(), ws.demo_execution_policy()
+    if change == "removed":
+        path.unlink()
+    else:
+        update = ({"max_daily_loss": Decimal("30")} if change == "tightened" else
+                  {"valid_until_utc": NOW() - timedelta(seconds=1)})
+        path.write_text(policy_now.model_copy(update=update).model_dump_json())
+        path.chmod(0o600)
+    intent, reason = ws.store().reserve_intent(
+        signal=signal(), plan=plan, now=NOW(), account_mode="MT5_DEMO", spec=broker.spec(),
+        risk_budget=plan.risk_budget, settings=saved, owner_daily_loss=broker.owner_daily_loss)
+    assert intent is None and "Risk-limited re-entry" in reason
+
+
+def test_the_real_adapter_carries_the_owner_limit(native):
+    from app.platform import pipeline
+    ws, _ = reentry(native)
+    broker = pipeline.broker_for(ws, ws.store(), ws.ledger_journal(), native["store"])
+    assert broker.owner_daily_loss() == Decimal("200")
+
+
+def test_a_paused_session_is_an_actionable_block_reason(native):
+    started(native)
+    assert arm(native).status_code == 200
+    native["ds"].set_paused(True)
+    block = next(b for b in limits(native)["blocks"] if b["gate"] == "Demo session")
+    assert "PAUSED" in block["detail"] and "VSignal.app" in block["detail"]
+
+
+def test_the_owner_daily_entry_limit_counts_the_claimed_entry_itself(native):
+    """A policy of one entry publishes one command, not two."""
+    ws = native["ws"]
+    started(native)
+    assert arm(native, max_trades_per_day=5).status_code == 200
+    path = ws.demo_execution_policy_path()
+    wide = ws.demo_execution_policy()
+    path.write_text(wide.model_copy(update={"max_trades_per_day": 1}).model_dump_json())
+    path.chmod(0o600)
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    assert len(commands_published(native)["commands"]) == 1
+    with ws.store()._connect() as db:  # an earlier entry of the day, already closed
+        db.execute("INSERT INTO exec_orders (intent_id,created,trade_day,account_mode,direction,"
+                   "lot,status,net) SELECT 'earlier',created,trade_day,account_mode,'BUY','0.01',"
+                   "'CLOSED','1' FROM exec_orders LIMIT 1")
+    assert commands_published(native)["commands"] == []
 
 
 def test_concurrency_and_timeframe_limits_hold_inside_the_session(native):
