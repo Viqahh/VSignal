@@ -11,6 +11,15 @@ live order, UAT/runtime, credential or owner-policy change.
 - Pre-registration frozen: `services/engine/research/adaptive_mvp/preregistration.json`.
 - Simulator + canonical-parity / no-lookahead / conservative-fill tests (7 pass).
 
+- Matrix (240 configurations, 2022-25), frozen selection, holdout 2026 scored once: **both timeframes
+  REJECTED**. Report: `ADAPTIVE_MVP_RESEARCH_REPORT.md`; raw: `research/adaptive_mvp/results/`.
+- Rejected candidates: M15 `MTF+BREAKOUT / ATR3_2R`; H1 `MTF+BREAKOUT / FIX_TF` (closest). Filters,
+  break-even, trailing, time exits: not promoted.
+- Settings, limits view, UI, tests: `ADAPTIVE_MVP_ACCEPTANCE.md`. Guide and Perba 12 gap written.
+
+## Frozen criteria
+`preregistration.json` (`acceptance`), digest pinned in `results/frozen_selection.json`.
+
 ## Next exact action
-Run `python -m research.adaptive_mvp.experiment` (2022-2025 only), then freeze the selection,
-then `python -m research.adaptive_mvp.holdout` exactly once.
+Owner PR review. Head commit: see the PR. Do not re-open the 2026 holdout for tuning; new candidates
+need forward/shadow data.
