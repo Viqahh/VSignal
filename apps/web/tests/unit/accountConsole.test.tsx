@@ -587,4 +587,23 @@ describe("account console", () => {
     expect(text).toContain("spread maks 0.30");
     expect(text).toContain("Empat jenis bukti tidak pernah digabung");
   });
+
+  it("keeps simulated and Demo results apart per timeframe", async () => {
+    const board = ready();
+    const item = (net: string) => ({
+      closed_trades: 2, wins: 1, losses: 1, targets: 1, stops: 1, net, win_rate: "50.0",
+      blocked: 0, limitations: "small",
+    });
+    board.performance.by_timeframe.M15 = {
+      ...figures, net: null, win_rate: null,
+      by_account_mode: { MT5_DEMO: item("-9.05"), SIMULATED: item("4.00") },
+    };
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    expect(screen.getByLabelText("M15 MT5_DEMO").textContent).toContain("net -9.05");
+    expect(screen.getByLabelText("M15 SIMULATED").textContent).toContain("net 4.00");
+    expect(screen.getByText("lihat per kelas")).toBeTruthy();
+    expect(screen.queryByText("-5.05")).toBeNull();
+  });
 });

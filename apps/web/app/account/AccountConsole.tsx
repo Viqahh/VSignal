@@ -723,13 +723,18 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
                   <Figure label="Transaksi selesai" value={row.closed_trades} />
                   <Figure label="Menang / kalah" value={`${row.wins} / ${row.losses}`} />
                   <Figure label="Target / stop" value={`${row.targets} / ${row.stops}`} />
-                  <Figure label="Net" value={row.net} />
+                  <Figure label="Net" value={row.net ?? "lihat per kelas"} />
                   <Figure label="Rasio menang" value={row.win_rate ?? "—"} />
                   <Figure label="Niat terblokir" value={row.blocked} />
                   <Figure label="Siklus tercatat" value={row.coverage.cycles_recorded} />
                   <Figure label="Terverifikasi" value={row.coverage.verified} />
                 </dl>
                 <p className="mt-2 text-xs text-muted-foreground">{row.limitations}</p>
+                {Object.entries(row.by_account_mode ?? {}).map(([mode, item]) => (
+                  <p key={mode} className="mt-1 text-sm" aria-label={`${frame} ${mode}`}>
+                    <strong>{mode}</strong>: {item.closed_trades} selesai, {item.wins} menang / {item.losses} kalah, target {item.targets} / stop {item.stops}, net {item.net}, rasio {item.win_rate ?? "—"}, terblokir {item.blocked}
+                  </p>
+                ))}
                 <p className="mt-1 text-xs text-muted-foreground">
                   Cakupan: {row.coverage.window}; {row.coverage.missed} candle terlewat.
                 </p>

@@ -170,8 +170,12 @@ export type PerTimeframePerformance = {
   losses: number;
   targets: number;
   stops: number;
-  net: string;
+  net: string | null;
   win_rate: string | null;
+  by_account_mode?: Record<string, {
+    closed_trades: number; wins: number; losses: number; targets: number; stops: number;
+    net: string; win_rate: string | null; blocked: number; limitations: string;
+  }>;
   coverage: { cycles_recorded: number; verified: number; missed: number; window: string };
   limitations: string;
 };
