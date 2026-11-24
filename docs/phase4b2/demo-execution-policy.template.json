@@ -1,0 +1,23 @@
+{
+  "scope": "DEMO_EXECUTION_POLICY",
+  "user_id": "OWNER_LOCAL_VALUE",
+  "device_id": "OWNER_LOCAL_VALUE",
+  "account_binding": "OWNER_LOCAL_VALUE",
+  "account_masked": "OWNER_LOCAL_VALUE",
+  "server": "Monex-Demo",
+  "symbol": "XAUUSD.m",
+  "broker_utc_offset_seconds": "OWNER_DECISION",
+  "review_id": "OWNER_DECISION",
+  "valid_from_utc": "OWNER_DECISION",
+  "valid_until_utc": "OWNER_DECISION",
+  "timeframes": ["OWNER_DECISION"],
+  "max_lot": "OWNER_DECISION",
+  "max_concurrent": "OWNER_DECISION",
+  "max_deviation_points": "OWNER_DECISION",
+  "max_spread": "OWNER_DECISION",
+  "max_session_minutes": "OWNER_DECISION",
+  "max_cash_loss_per_order": "OWNER_DECISION",
+  "max_daily_loss": "OWNER_DECISION",
+  "max_trades_per_day": "OWNER_DECISION",
+  "max_exposure_lots": "OWNER_DECISION"
+}

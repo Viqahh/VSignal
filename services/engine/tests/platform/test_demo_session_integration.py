@@ -856,3 +856,91 @@ def test_cold_start_verifier_accepts_only_a_current_owner_only_policy(native, tm
     path.unlink()
     assert verdict().returncode == 1  # absent
     assert not native["ws"].demo_approval_path().exists()  # it never grants anything
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_reconciliation_check_survives_a_database_without_session_commands(native, legacy):
+    """A platform database with no (or a pre-session) command table refuses, never errors."""
+    with native["store"].open() as db:
+        db.execute("DROP TABLE IF EXISTS demo_commands")
+        if legacy:
+            db.execute("CREATE TABLE demo_commands (user_id TEXT NOT NULL, command_id TEXT NOT "
+                       "NULL, intent_id TEXT NOT NULL, created_utc TEXT NOT NULL, expires_utc "
+                       "TEXT NOT NULL, request_json TEXT NOT NULL, receipt_json TEXT, "
+                       "PRIMARY KEY(user_id, command_id), UNIQUE(user_id, intent_id))")
+    answer = native["client"].post("/api/platform/agent/demo/state", json=state(NOW()),
+                                   headers=native["account"].agent_headers())
+    assert answer.status_code == 403
+
+
+def test_a_legacy_uat_row_is_never_published_by_the_ordinary_capability(native, monkeypatch):
+    """Mid-session, a UAT row and a matching UAT approval still publish nothing."""
+    started(native)
+    assert arm(native).status_code == 200
+    queue_entry(native)
+    commands = DemoCommands(native["store"].open, native["user"])
+    ordinary = commands_published(native)["commands"]
+    assert len(ordinary) == 1
+    request = {**ordinary[0]["request"], "uat_only": "1", "uat_review_id": "legacy-review-1"}
+    with native["store"].open() as db:
+        db.execute("UPDATE demo_commands SET request_json=?, session_id=NULL WHERE user_id=?",
+                   (json.dumps(request), native["user"]))
+    assert len(commands.pending(NOW())) == 1
+    assert commands_published(native)["commands"] == []
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    with pytest.raises(PermissionError):
+        demo_terminal.write_command(
+            native["files"], {**ordinary[0], "request": request}, binding=BINDING, login=LOGIN,
+            grant=demo_terminal.read_session_grant(native["ds"].host_grant_path()))
+    assert not (native["files"] / demo_terminal.COMMAND_FILE).exists()
+
+
+def test_stop_and_restart_keep_the_outcome_and_recover_it_read_only(native, monkeypatch):
+    """Stop VSignal mid-order; a fresh host process after restart settles it, sending nothing."""
+    ds, ws, files, client = native["ds"], native["ws"], native["files"], native["client"]
+    headers = native["account"].agent_headers()
+    assert ds.main(["unresolved"]) == 1  # nothing to recover: the agent stays off
+    started(native)
+    assert arm(native).status_code == 200
+    queued = queue_entry(native)
+    command = commands_published(native)["commands"][0]
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    demo_terminal.write_command(files, command, binding=BINDING, login=LOGIN,
+                                grant=demo_terminal.read_session_grant(ds.host_grant_path()))
+    (files / f"VSignalDemoClaim_{command['command_id']}.txt").write_text("claimed")
+    ds.end("STOP_VSIGNAL")
+    # While everything is stopped, the in-flight broker call completes in the terminal.
+    (files / f"VSignalDemoReceipt_{command['command_id']}.txt").write_text(
+        f"command_id={command['command_id']}\r\nretcode=10009\r\norder_ticket=555\r\n"
+        "deal_ticket=556\r\nposition_id=98765\r\n")
+    position = {"ticket": "98765", "intent_comment": intent_comment(queued["intent_id"]),
+                "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02", "entry": "2700.20",
+                "sl": "2696.20", "tp": "2706.20", "opened_utc": NOW().isoformat()}
+    (files / "VSignalDemoState.json").write_text(
+        json.dumps(state(NOW(), positions_total=1, positions=[position])))
+    assert ws.store().orders(1)[0]["status"] == "UNCERTAIN"
+    assert ds.main(["unresolved"]) == 0  # the launcher brings the reporting agent back
+
+    class Backend:
+        def demo_receipt(self, document):
+            answer = client.post("/api/platform/agent/demo/receipt", json=document, headers=headers)
+            assert answer.status_code == 200, answer.text
+
+        def demo_state(self, raw):
+            answer = client.post("/api/platform/agent/demo/state", content=raw, headers=headers)
+            assert answer.json()["state"] == "RECONCILED_AFTER_REVOCATION", answer.text
+
+        def demo_commands(self):
+            answer = client.get("/api/platform/agent/demo/commands", headers=headers)
+            assert answer.status_code == 403  # no send authority came back
+            return {"state": "NOT_AUTHORIZED", "commands": []}
+
+    demo_terminal.TerminalBridge(Backend(), files, BINDING, LOGIN,
+                                 session_path=ds.host_grant_path()).tick()
+    assert ws.store().orders(1)[0]["status"] == "OPEN"
+    assert not (files / demo_terminal.COMMAND_FILE).exists()
+    assert not (files / demo_terminal.SESSION_FILE).exists()
+    assert ws.store().killed() and ws.store().settings().mode == "DISABLED"
+    assert ds.main(["unresolved"]) == 0  # still open: keep reporting until it settles
+    ws.store().mark(queued["intent_id"], status="CLOSED")
+    assert ds.main(["unresolved"]) == 1  # settled: the agent is not wanted any more

@@ -34,6 +34,9 @@ from app.local_gold_mt5_exec import (
 
 DEMO_SEND_AUTHORIZED = False
 DEMO_SMOKE_SEND_REVIEW_ID = ""
+# Legacy one-order UAT: off unless a build names that exact review. The ordinary
+# Demo capability never enables it, so it cannot stand in for a native session.
+DEMO_UAT_SEND_REVIEW_ID = ""
 COMMAND_LIFETIME = timedelta(seconds=45)
 MAX_STATE_AGE = timedelta(seconds=30)
 
@@ -575,12 +578,13 @@ class DemoCommands:
             rows = db.execute(
                 "SELECT command_id, intent_id, created_utc, expires_utc, request_json, "
                 "session_id FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
-                "ORDER BY created_utc LIMIT 10", (self.user_id,),
+                "ORDER BY created_utc", (self.user_id,),
             ).fetchall()
+        # Expiry first, bound second: expired rows must never use up the bound.
         return [dict(command_id=key, intent_id=intent, created_utc=created,
                      expires_utc=expires, request=json.loads(raw), session_id=session)
                 for key, intent, created, expires, raw, session in rows
-                if datetime.fromisoformat(expires) >= now]
+                if datetime.fromisoformat(expires) >= now][:10]
 
     def row(self, command_id: str) -> dict | None:
         with self.connect() as db:
@@ -640,6 +644,21 @@ class DemoCommands:
             ).rowcount
         if changed != 1 and self.row(command_id)["receipt"] != document:
             raise ValueError("conflicting Demo receipt")
+
+
+def session_commands_unresolved(connect, workspace) -> bool:
+    """Commands created under a native session whose outcome is not yet settled."""
+    DemoCommands(connect, workspace.user_id)  # creates or migrates the table if needed
+    with connect() as db:
+        rows = db.execute(
+            "SELECT intent_id, receipt_json FROM demo_commands WHERE user_id=? "
+            "AND session_id IS NOT NULL", (workspace.user_id,),
+        ).fetchall()
+    if any(receipt is None for _, receipt in rows):
+        return True
+    intents = {intent.removeprefix("close:") for intent, _ in rows}
+    return any(order["intent_id"] in intents and order["status"] in ACTIVE_ORDER
+               for order in workspace.store().orders(500))
 
 
 class ReadOnlyFullBookBroker(Mt5LocalReadOnlyBroker):
@@ -718,7 +737,9 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         now = datetime.now(UTC)
         send_enabled = (DEMO_SMOKE_SEND_REVIEW_ID == self.smoke_approval.review_id
                         if self.smoke_approval is not None
-                        else DEMO_SEND_AUTHORIZED)
+                        else DEMO_SEND_AUTHORIZED and (
+                            self.uat_approval is None
+                            or DEMO_UAT_SEND_REVIEW_ID == self.uat_approval.review_id))
         if not send_enabled or not self.approval.current(now):
             raise ExecutionNotAuthorized("Demo sending is not authorized")
         if lot > self.approval.max_lot:

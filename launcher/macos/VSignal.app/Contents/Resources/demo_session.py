@@ -383,6 +383,18 @@ def status() -> dict:
                     f"({left} min left){', entries paused' if paused else ''}"}
 
 
+def unresolved() -> bool:
+    """Whether a session order still needs broker evidence, so that the launcher brings
+    the reporting agent back after a restart. Grants nothing and changes no outcome."""
+    from app.platform.demo_bridge import session_commands_unresolved
+    from app.platform.identity import Store
+
+    user, _ = rs.bound_user()
+    ws = workspace_of(user)
+    return (ws.demo_session_grant() is None
+            and session_commands_unresolved(Store(rs.state_dir() / "platform.db").open, ws))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="demo_session")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -390,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     begin.add_argument("--minutes", type=int)
     stop = sub.add_parser("end")
     stop.add_argument("--reason", default="OWNER_ENDED")
-    for name in ("summary", "pause", "resume", "watch", "status"):
+    for name in ("summary", "pause", "resume", "watch", "status", "unresolved"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
     try:
@@ -402,6 +414,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(set_paused(args.command == "pause")))
         elif args.command == "end":
             print(json.dumps(end(args.reason) if record_path().exists() else {"active": False}))
+        elif args.command == "unresolved":
+            return 0 if unresolved() else 1
         elif args.command == "watch":
             watch()
         else:

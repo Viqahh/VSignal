@@ -47,13 +47,16 @@ def safe_state() -> None:
         "VSIGNAL_WEB_PORT": "3017",
         "VSIGNAL_MT5_MODE": "off",
         "VSIGNAL_AGENT_ENABLED": "false",
-        "VSIGNAL_MT5_DEMO_BRIDGE": "off",
         "VSIGNAL_MT5_STOP_ON_QUIT": "false",
         "VSIGNAL_EXECUTION_AUTHORIZATION": "",
     }
     for name, want in expected.items():
         if config_value(name) != want:
             raise RuntimeError(f"unsafe {name}; refresh refused")
+    # A Demo-capable build only starts with the bridge readonly; with the agent off
+    # (checked above) neither value runs anything during a refresh.
+    if config_value("VSIGNAL_MT5_DEMO_BRIDGE") not in ("off", "readonly"):
+        raise RuntimeError("unsafe VSIGNAL_MT5_DEMO_BRIDGE; refresh refused")
     if any(os.environ.get(name) for name in (
         "VSIGNAL_DEMO_ORDER_SEND", "VSIGNAL_LIVE_SEND", "HOST_DEMO_COMMAND_AUTHORIZED",
         "DEMO_SEND_AUTHORIZED", "DEMO_SMOKE_SEND_REVIEW_ID", "HOST_DEMO_SMOKE_REVIEW_ID",

@@ -25,6 +25,7 @@ SESSION_FILE = "VSignalDemoSession.txt"  # the EA's copy of the native session g
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HOST_DEMO_COMMAND_AUTHORIZED = False
 HOST_DEMO_SMOKE_REVIEW_ID = ""
+HOST_DEMO_UAT_REVIEW_ID = ""  # legacy one-order UAT; separate from the capability
 HOST_MOBILE_SEND_AUTHORIZED = False
 
 
@@ -88,7 +89,8 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str,
             HOST_DEMO_SMOKE_REVIEW_ID == request.get("uat_review_id")
         )
     elif request.get("uat_only") == "1" if isinstance(request, dict) else False:
-        authorized = HOST_DEMO_COMMAND_AUTHORIZED  # one-order UAT: its own owner approval
+        authorized = (HOST_DEMO_COMMAND_AUTHORIZED and bool(HOST_DEMO_UAT_REVIEW_ID)
+                      and HOST_DEMO_UAT_REVIEW_ID == request.get("uat_review_id"))
     else:
         # 4B-2: the static capability and a current native session, both.
         authorized = HOST_DEMO_COMMAND_AUTHORIZED and session_permits(
