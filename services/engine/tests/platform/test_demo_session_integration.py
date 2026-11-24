@@ -1,0 +1,396 @@
+"""Phase 4B-2: native Demo execution session, offline end to end.
+
+Owner policy -> native Start (launchd stubbed; cutoff confirmed before any grant)
+-> scoped grants -> website arms inside the session -> canonical BUY -> risk engine
+-> Demo adapter -> engine publication with session id -> host delivery -> mock
+reconciliation -> Pause -> End. The static send capabilities are patched on only
+inside these tests, standing in for a reviewed Demo-capable build; nothing here
+reaches MetaTrader, a broker or the network.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import plistlib
+import subprocess
+import sys
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from app.local_gold import completed_bar
+from app.local_gold_exec import ExecSignal, reconcile, submit
+from app.local_gold_mt5_exec import VSIGNAL_MAGIC, intent_comment
+from app.platform import demo_bridge
+from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
+from app.platform.identity import Store
+from app.platform.workspace import Workspace
+from tests.platform.test_demo_bridge import BINDING, NOW, state
+
+from mt5 import demo_terminal
+
+RESOURCES = (Path(__file__).resolve().parents[4]
+             / "launcher/macos/VSignal.app/Contents/Resources")
+LOGIN = "1004819123"  # masked ****123, as the fixture book reports
+
+
+def load(name: str):
+    if str(RESOURCES) not in sys.path:
+        sys.path.insert(0, str(RESOURCES))
+    spec = importlib.util.spec_from_file_location(name, RESOURCES / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def policy(user: str, device: str, **changes) -> demo_bridge.DemoExecutionPolicy:
+    fields = dict(
+        scope="DEMO_EXECUTION_POLICY", user_id=user, device_id=device, account_binding=BINDING,
+        account_masked="****123", server="Monex-Demo", symbol="XAUUSD.m",
+        broker_utc_offset_seconds=7200, review_id="owner-policy-review",
+        valid_from_utc=NOW() - timedelta(days=1), valid_until_utc=NOW() + timedelta(days=7),
+        timeframes=("M15", "H1"), max_lot=Decimal("0.10"), max_concurrent=2,
+        max_deviation_points=20, max_spread=Decimal("0.30"), max_session_minutes=90,
+    )
+    return demo_bridge.DemoExecutionPolicy(**{**fields, **changes})
+
+
+@pytest.fixture
+def native(account, client, deployment, monkeypatch, tmp_path):
+    """An enrolled host, a fresh flat Demo book, the owner's policy, and the launcher module."""
+    from app.platform import config
+
+    account.enroll_agent()
+    account.heartbeat()
+    monkeypatch.delenv(config.SYNTHETIC_ENV)
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)  # reviewed build, test only
+    store = Store(config.database())
+    principal = store.session_principal(account.session, NOW())
+    workspace = Workspace.of(principal)
+    assert account.post("/exec/connect", {"kind": "MT5_LOCAL"}).status_code == 200
+    files = tmp_path / "MQL5Files"
+    files.mkdir()
+    (files / "VSignalDemoState.json").write_text(json.dumps(state(NOW())))
+    support = tmp_path / "support"
+    support.mkdir()
+    for key, value in {"VSIGNAL_SUPPORT": support, "VSIGNAL_STATE_DIR": tmp_path,
+                       "VSIGNAL_LAUNCH_AGENTS": tmp_path / "LaunchAgents",
+                       "VSIGNAL_MT5_FILES": files, "VSIGNAL_MT5_DEMO_BINDING": BINDING,
+                       "VSIGNAL_MT5_DEMO_LOGIN": LOGIN}.items():
+        monkeypatch.setenv(key, str(value))
+    (tmp_path / "agent-auth.json").write_text(json.dumps({"token": "t" * 40,
+                                                         "device": account.device}))
+    owner = policy(principal.user_id, account.device)
+    path = workspace.demo_execution_policy_path()
+    path.write_text(owner.model_dump_json())
+    path.chmod(0o600)
+
+    rs = load("readonly_session")
+    ds = load("demo_session")
+    calls: list[list[str]] = []
+    cutoff = {"ok": True}
+
+    def run(argv, **_kwargs):
+        calls.append(list(argv))
+        if argv[:2] == ["launchctl", "bootstrap"]:
+            assert not workspace.demo_session_grant_path().exists()  # cutoff before grants
+            assert not workspace.demo_approval_path().exists()
+            if cutoff["ok"]:
+                with open(argv[3], "rb") as fh:
+                    log_file = Path(plistlib.load(fh)["StandardOutPath"])
+                log_file.parent.mkdir(parents=True, exist_ok=True)
+                with open(log_file, "a") as out:
+                    out.write('{"event": "OK"}\n')
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(rs, "run", run)
+    monkeypatch.setattr(rs.time, "sleep", lambda _s: None)
+    return {"ds": ds, "rs": rs, "ws": workspace, "store": store, "user": principal.user_id,
+            "files": files, "calls": calls, "cutoff": cutoff, "client": client,
+            "account": account, "policy": owner}
+
+
+def started(native, minutes: int = 30) -> dict:
+    """Native Start, then the agent's next pass publishes the book under the new grant."""
+    record = native["ds"].start(minutes)
+    answer = native["client"].post("/api/platform/agent/demo/state", json=state(NOW()),
+                                   headers=native["account"].agent_headers())
+    assert answer.status_code == 200, answer.text
+    return record
+
+
+def commands_published(native) -> dict:
+    account = native["account"]
+    return native["client"].get("/api/platform/agent/demo/commands",
+                                headers=account.agent_headers()).json()
+
+
+def arm(native, **overrides):
+    account = native["account"]
+    assert account.post("/exec/kill", {"engaged": False}).status_code == 200
+    settings = {**account.dashboard()["execution"]["settings"], "mode": "MT5_DEMO",
+                "auto_execute": True, "auto_timeframes": ["M15"], "lot_mode": "MANUAL",
+                "manual_lot": "0.02", "max_spread": "0.30", **overrides}
+    return account.post("/exec/settings", settings)
+
+
+def signal(direction: str = "BUY", nonce: str = "canonical-nonce-1") -> ExecSignal:
+    return ExecSignal(direction=direction, bar_open_utc=completed_bar(NOW(), "M15"),
+                      entry=None, verification="VERIFIED", nonce=nonce)
+
+
+def adapter(native) -> Mt5DemoBroker:
+    ws = native["ws"]
+    return Mt5DemoBroker(ws.demo_state_path(), DemoCommands(native["store"].open, native["user"]),
+                         ws.demo_approval(), native["account"].device, NOW())
+
+
+# --------------------------------------------------------------------------- #
+# The journey
+# --------------------------------------------------------------------------- #
+
+
+def test_native_session_journey_arms_publishes_reconciles_pauses_and_ends(native, monkeypatch):
+    ds, ws, account = native["ds"], native["ws"], native["account"]
+    # Before Start: the website cannot arm Demo execution at all.
+    assert arm(native).status_code == 403
+    assert account.dashboard()["execution"]["session"]["state"] == "OFF"
+
+    record = started(native)
+
+    grant = ws.demo_session_grant()
+    assert grant.session_id == record["session_id"] and grant.within(native["policy"])
+    assert grant.valid_until_utc - grant.valid_from_utc == timedelta(minutes=30)
+    for path in ds.grant_files(ws):
+        assert path.exists() and oct(path.stat().st_mode & 0o777) == "0o600"
+    session = account.dashboard()["execution"]["session"]
+    assert session["state"] == "READY" and session["session_id"] == grant.session_id
+    assert session["readiness"] == {"engine": "READY", "host": "UNKNOWN", "ea": "UNKNOWN"}
+
+    # The website arms only inside the session, and only within its bounds.
+    assert arm(native, manual_lot="0.50").status_code == 403  # wider than the grant
+    assert arm(native).status_code == 200
+    assert account.dashboard()["execution"]["session"]["state"] == "ARMED"
+
+    # Canonical BUY -> risk engine -> Demo adapter -> one durable command.
+    settings = ws.store().settings()
+    first = submit(store=ws.store(), broker=adapter(native), settings=settings, signal=signal(),
+                   now=NOW(), origin="AUTO")
+    assert first["status"] == "UNCERTAIN", first
+    published = commands_published(native)
+    assert published["state"] == "READY" and len(published["commands"]) == 1
+    command = published["commands"][0]
+    assert command["session_id"] == grant.session_id
+    assert command["request"]["volume"] == "0.02"  # the persisted manual lot reached the adapter
+
+    # Host: the static capability alone refuses; with the host's own grant it delivers.
+    host_grant = demo_terminal.read_session_grant(ds.host_grant_path())
+    with pytest.raises(PermissionError):
+        demo_terminal.write_command(native["files"], command, binding=BINDING, login=LOGIN,
+                                    grant=host_grant)
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)  # test only
+    written = demo_terminal.write_command(native["files"], command, binding=BINDING,
+                                          login=LOGIN, grant=host_grant)
+    assert f"session_id={grant.session_id}" in written.read_text()
+    bridge = demo_terminal.TerminalBridge(object(), native["files"], BINDING, LOGIN,
+                                          session_path=ds.host_grant_path())
+    bridge.sync_session()
+    assert "entries=1" in (native["files"] / demo_terminal.SESSION_FILE).read_text()
+
+    # Mock broker evidence reconciles the intent to OPEN; nothing else is resent.
+    intent = first["intent_id"]
+    position = {"ticket": "98765", "intent_comment": intent_comment(intent),
+                "magic": VSIGNAL_MAGIC, "direction": "BUY", "lot": "0.02", "entry": "2700.20",
+                "sl": "2696.20", "tp": "2706.20", "opened_utc": NOW().isoformat()}
+    ws.demo_state_path().write_text(json.dumps(state(NOW(), positions_total=1,
+                                                     positions=[position])))
+    reconcile(store=ws.store(), broker=adapter(native), now=NOW())
+    assert ws.store().orders(1)[0]["status"] == "OPEN"
+
+    # Pause: no new entry is published; the EA's copy says so at once.
+    ds.set_paused(True)
+    assert account.dashboard()["execution"]["session"]["state"] == "PAUSED"
+    assert ws.demo_session_grant().entries_paused is True
+    assert commands_published(native)["commands"] == []
+    bridge.sync_session()
+    assert "entries=0" in (native["files"] / demo_terminal.SESSION_FILE).read_text()
+
+    # End: every grant and the EA's session file go; the open position is kept.
+    ended = ds.end("OWNER_ENDED")
+    for path in ds.grant_files(ws):
+        assert not path.exists()
+    assert not (native["files"] / demo_terminal.SESSION_FILE).exists()
+    assert ended["kill"] is True and ended["mode"] == "DISABLED"
+    assert {"intent_id": intent, "status": "OPEN"} in ended["in_flight_or_open"]
+    assert ws.store().orders(1)[0]["status"] == "OPEN"  # never closed or cleared
+    refused = native["client"].get("/api/platform/agent/demo/commands",
+                                   headers=account.agent_headers())
+    assert refused.status_code == 403 or refused.json().get("commands") == []
+    assert account.dashboard()["execution"]["session"]["state"] == "OFF"
+    events = [json.loads(line)["event"] for line in ds.ledger_path().read_text().splitlines()]
+    assert events == ["STARTED", "PAUSED", "ENDED"]
+
+
+# --------------------------------------------------------------------------- #
+# Refusals
+# --------------------------------------------------------------------------- #
+
+
+def test_start_refuses_missing_expired_and_wrong_account_or_host_policies(native, monkeypatch):
+    ds, ws = native["ds"], native["ws"]
+    path = ws.demo_execution_policy_path()
+
+    def install(model):
+        path.unlink(missing_ok=True)
+        path.write_text(model.model_dump_json())
+        path.chmod(0o600)
+
+    path.unlink()
+    with pytest.raises(ds.Refused, match="no owner-approved"):
+        ds.start(30)
+    install(policy(native["user"], native["account"].device,
+                   valid_from_utc=NOW() - timedelta(days=9),
+                   valid_until_utc=NOW() - timedelta(days=2)))
+    with pytest.raises(ds.Refused, match="not current"):
+        ds.start(30)
+    install(policy(native["user"], "device-someone-else-0123"))
+    with pytest.raises(ds.Refused, match="another host"):
+        ds.start(30)
+    install(native["policy"])
+    monkeypatch.setenv("VSIGNAL_MT5_DEMO_BINDING", "b" * 32)
+    with pytest.raises(ds.Refused, match="another account"):
+        ds.start(30)
+    assert not ws.demo_session_grant_path().exists()
+
+
+def test_unverified_cutoff_double_start_and_readonly_overlap_grant_nothing_extra(native):
+    ds, rs, ws = native["ds"], native["rs"], native["ws"]
+    native["cutoff"]["ok"] = False
+    with pytest.raises(ds.Refused, match="nothing was granted"):
+        ds.start(30)
+    assert not any(path.exists() for path in ds.grant_files(ws))
+    assert not ds.record_path().exists()
+
+    native["cutoff"]["ok"] = True
+    started(native)
+    with pytest.raises(ds.Refused, match="already exists"):
+        ds.start(30)
+    # A read-only session cannot start beside execution grants either.
+    template = rs.template_path()
+    template.write_text("{}")
+    template.chmod(0o600)
+    with pytest.raises(rs.Refused):
+        rs.start(30)
+    with pytest.raises(ds.Refused, match="longer|1-90"):
+        ds.start(91)
+
+
+def test_a_tampered_or_foreign_grant_never_sends_and_the_cutoff_ends_it(native):
+    ds, ws, account = native["ds"], native["ws"], native["account"]
+    started(native)
+    assert arm(native).status_code == 200
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    grant = ws.demo_session_grant()
+    wider = demo_bridge.DemoSessionGrant.model_validate(
+        {**grant.model_dump(), "max_lot": Decimal("5")})
+    path = ws.demo_session_grant_path()
+    path.write_text(wider.model_dump_json())
+    path.chmod(0o600)
+
+    assert commands_published(native)["commands"] == []
+    assert account.dashboard()["execution"]["session"]["state"] == "BLOCKED"
+    ds.watch()  # the independent cutoff, no browser or website involved
+    ended = json.loads(ds.ledger_path().read_text().splitlines()[-1])
+    assert ended["event"] == "ENDED" and ended["reason"] == "SESSION_OUTSIDE_POLICY"
+    assert not path.exists()
+
+
+def test_the_cutoff_ends_at_its_deadline_without_engine_or_browser(native, monkeypatch):
+    ds, ws = native["ds"], native["ws"]
+    started(native)
+    ds.watch()
+    assert ws.demo_session_grant_path().exists()
+    later = NOW() + timedelta(minutes=31)
+    monkeypatch.setattr(native["rs"], "now_utc", lambda: later)
+    ds.watch()
+    ended = json.loads(ds.ledger_path().read_text().splitlines()[-1])
+    assert ended["reason"] == "DEADLINE"
+    assert not any(path.exists() for path in ds.grant_files(ws))
+
+
+def test_a_grant_never_crosses_users_and_the_website_cannot_mint_one(native, client):
+    from conftest import Account
+
+    started(native)
+    other = Account(client, "other-native@example.test")
+    other.enroll_agent()
+    assert other.dashboard()["execution"]["session"]["state"] == "OFF"
+    other_settings = {**other.dashboard()["execution"]["settings"], "mode": "MT5_DEMO",
+                      "auto_execute": True}
+    assert other.post("/exec/settings", other_settings).status_code == 403
+    # No route writes a grant: every platform route is a read, a setting or an agent report.
+    from app.api.platform import router
+
+    paths = {route.path for route in router.routes}
+    assert not any("session" in p and "grant" in p for p in paths)
+    assert not any(p.startswith("/demo-session") for p in paths)
+
+
+def test_default_build_capabilities_stay_off():
+    source = (Path(demo_bridge.__file__).read_text(), Path(demo_terminal.__file__).read_text())
+    assert "\nDEMO_SEND_AUTHORIZED = False\n" in source[0]
+    assert "\nHOST_DEMO_COMMAND_AUTHORIZED = False\n" in source[1]
+    assert "\nHOST_MOBILE_SEND_AUTHORIZED = False\n" in source[1]
+
+
+# --------------------------------------------------------------------------- #
+# Gold Monitor settings: HTTP -> persisted -> risk engine -> Demo adapter
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize(("overrides", "direction", "expected"), [
+    ({"lot_mode": "MANUAL", "manual_lot": "0.03"}, "BUY", {"volume": "0.03"}),
+    ({"lot_mode": "AUTO_COMPOUND"}, "BUY", {"volume": "0.10"}),  # 10000 / 100000
+    ({"sl_distance": "3", "tp_distance": "6"}, "BUY", {"sl": "2697.20", "tp": "2706.20"}),
+    ({"sl_distance": "3", "tp_distance": "6"}, "SELL", {"sl": "2703.00", "tp": "2694.00"}),
+    # The saved spread limit is the entry gate: the fixture quote spread is 0.20.
+    ({"max_spread": "0.15"}, "BUY", None),
+    ({"direction": "BUY_ONLY"}, "SELL", None),
+    ({"direction": "SELL_ONLY"}, "BUY", None),
+])
+def test_saved_settings_reach_the_demo_command(native, overrides, direction, expected):
+    ws, account = native["ws"], native["account"]
+    started(native)
+    answer = arm(native, **overrides)
+    assert answer.status_code == 200, answer.text
+    saved = account.dashboard()["execution"]["settings"]
+    assert all(str(saved[key]) == str(value) for key, value in overrides.items())
+
+    result = submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+                    signal=signal(direction), now=NOW(), origin="AUTO")
+    commands = commands_published(native)["commands"]
+    if expected is None:
+        assert result["status"] == "BLOCKED" and commands == []
+        return
+    assert result["status"] == "UNCERTAIN", result
+    request = commands[0]["request"]
+    for key, value in expected.items():
+        assert Decimal(request[key]) == Decimal(value), (key, request[key])
+
+
+def test_concurrency_and_timeframe_limits_hold_inside_the_session(native):
+    ws = native["ws"]
+    started(native)
+    assert arm(native, max_concurrent=3).status_code == 422  # model ceiling is 2
+    assert arm(native, auto_timeframes=["M15", "H1"], max_concurrent=1).status_code == 200
+    first = submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+                   signal=signal(), now=NOW(), origin="AUTO")
+    assert first["status"] == "UNCERTAIN"
+    second = submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+                    signal=signal(nonce="canonical-nonce-2"), now=NOW(), origin="AUTO")
+    assert second["status"] in ("BLOCKED", "DUPLICATE")  # one open intent occupies the slot
+    assert len(commands_published(native)["commands"]) == 1

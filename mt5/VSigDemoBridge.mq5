@@ -240,6 +240,28 @@ void Receipt(const string id, const uint retcode, const ulong order,
    Publish("VSignalDemoReceipt.part", "VSignalDemoReceipt_"+id+".txt", body);
 }
 
+#ifdef VSIGNAL_DEMO_ORDER_SEND
+// 4B-2: an ordinary command needs the native session the host mirrored here.
+// Same session id, same account binding, not expired, entries not paused
+// (a protective close still passes). The one-order UAT keeps its own approval.
+const string SESSION_FILE = "VSignalDemoSession.txt";
+bool SessionAllows(const string body, const bool closing)
+{
+   if(Field(body,"uat_only") == "1") return true;
+   if(!FileIsExist(SESSION_FILE)) return false;
+   int file = FileOpen(SESSION_FILE, FILE_READ|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(file == INVALID_HANDLE) return false;
+   string session = "";
+   while(!FileIsEnding(file)) session += FileReadString(file)+"\n";
+   FileClose(file);
+   string id = Field(session,"session_id");
+   if(id == "" || id != Field(body,"session_id")) return false;
+   if(Field(session,"account_binding") != AccountBinding) return false;
+   if(TimeGMT() > (datetime)StringToInteger(Field(session,"expires_epoch"))) return false;
+   return closing || Field(session,"entries") == "1";
+}
+#endif
+
 void ProcessCommand()
 {
 #ifndef VSIGNAL_DEMO_ORDER_SEND
@@ -364,6 +386,8 @@ void ProcessCommand()
    if((fill == "ORDER_FILLING_IOC" && (modes & SYMBOL_FILLING_IOC)==0)
       || (fill == "ORDER_FILLING_FOK" && (modes & SYMBOL_FILLING_FOK)==0))
    { Refuse(id, "FILL_UNSUPPORTED"); return; }
+   // Revalidated immediately before the claim and the broker call.
+   if(!SessionAllows(body, closing)) { Refuse(id, "SESSION_NOT_CURRENT"); return; }
    // Claim before broker call. A crash can strand one intent, never replay it.
    if(!Publish("VSignalDemoClaim.part", claim, id, false))
    { Refuse(id, "CLAIM_PUBLISH_FAILED"); return; }

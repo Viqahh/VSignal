@@ -415,5 +415,64 @@ describe("account console", () => {
     expect(send).toContain("host dan EA belum terverifikasi");
     expect(send).toContain("bukan bukti order dapat terkirim");
   });
+
+  it("shows the native Demo session with host and EA readiness never labelled verified", async () => {
+    const board = ready();
+    board.execution.session = {
+      state: "ARMED", detail: "ACTIVE", session_id: "20261124T010000Z-0a1b2c3d",
+      valid_until_utc: "2026-11-24T02:30:00+00:00", timeframes: ["M15"], max_lot: "0.10",
+      max_concurrent: 2,
+      policy: { review_id: "owner-policy-review", valid_until_utc: "2026-11-30T00:00:00+00:00",
+        account_masked: "****258", max_session_minutes: 90 },
+      readiness: { engine: "READY", host: "UNKNOWN", ea: "UNKNOWN" },
+      instructions: null,
+    };
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    const panel = screen.getByLabelText("Sesi eksekusi Demo").textContent ?? "";
+    expect(panel).toContain("Sesi eksekusi Demo: ARMED");
+    expect(panel).toContain("20261124T010000Z-0a1b2c3d");
+    expect(panel).toContain("host: belum diketahui");
+    expect(panel).toContain("EA: belum diketahui");
+    expect(panel).toContain("hanya dari VSignal.app");
+  });
+
+  it("explains a missing Demo policy instead of offering a session", async () => {
+    const board = ready();
+    board.execution.session = {
+      state: "OFF", detail: "NO_SESSION", session_id: null, valid_until_utc: null,
+      timeframes: [], max_lot: null, max_concurrent: null, policy: null,
+      readiness: { engine: "NOT_READY", host: "UNKNOWN", ea: "UNKNOWN" },
+      instructions: "No owner-approved Demo execution policy is provisioned.",
+    };
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    expect(screen.getByLabelText("Sesi eksekusi Demo").textContent).toContain(
+      "No owner-approved Demo execution policy is provisioned.",
+    );
+  });
+
+  it("disables settings the selected modes do not use", async () => {
+    const board = ready();
+    board.execution.settings = {
+      ...board.execution.settings, lot_mode: "AUTO_COMPOUND", exit_mode: "DYNAMIC",
+      session_mode: "BROKER_HOURS",
+    };
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    expect(screen.getByLabelText("Lot manual")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Jarak take profit")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Jarak stop loss")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Mulai sesi")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Batas posisi bersamaan")).toHaveProperty("disabled", false);
+
+    fireEvent.change(screen.getAllByRole("combobox")[2], { target: { value: "MANUAL" } });
+    expect(screen.getByLabelText("Lot manual")).toHaveProperty("disabled", false);
+  });
 });
 

@@ -255,6 +255,39 @@ class Workspace:
             return None
         return approval if approval.user_id == self.user_id else None
 
+    # --- 4B-2 native Demo execution session (read here, never written here) ----
+
+    def demo_execution_policy_path(self) -> Path:
+        return self.root / "demo-execution-policy.json"
+
+    def demo_session_grant_path(self) -> Path:
+        return self.root / "demo-execution-session.json"
+
+    def _owner_only_model(self, path: Path, model):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 4096):
+                    return None
+                value = model.model_validate_json(os.read(fd, 4097))
+            finally:
+                os.close(fd)
+        except (OSError, ValidationError, ValueError):
+            return None
+        return value if value.user_id == self.user_id else None
+
+    def demo_execution_policy(self):
+        from app.platform.demo_bridge import DemoExecutionPolicy
+
+        return self._owner_only_model(self.demo_execution_policy_path(), DemoExecutionPolicy)
+
+    def demo_session_grant(self):
+        from app.platform.demo_bridge import DemoSessionGrant
+
+        return self._owner_only_model(self.demo_session_grant_path(), DemoSessionGrant)
+
     def demo_state_path(self) -> Path:
         return self.root / "mt5-demo-state.json"
 

@@ -146,6 +146,14 @@ export type Dashboard = {
       state: "OFF" | "READY" | "RUNNING" | "PAUSED" | "BLOCKED"; reason: string; armed?: boolean;
       send?: { path: "SIMULATED" | "MT5_DEMO"; engine_verified: boolean; host_and_ea_verified: boolean; detail: string };
     };
+    session?: {
+      state: "OFF" | "READY" | "ARMED" | "PAUSED" | "BLOCKED" | "EXPIRED";
+      detail: string; session_id: string | null; valid_until_utc: string | null;
+      timeframes: string[]; max_lot: string | null; max_concurrent: number | null;
+      policy: { review_id: string; valid_until_utc: string; account_masked: string; max_session_minutes: number } | null;
+      readiness: { engine: string; host: string; ea: string };
+      instructions: string | null;
+    };
     authorization?: {
       review_id: string; valid_until_utc: string; current: boolean;
       max_lot: string; server: string; symbol: string;

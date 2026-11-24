@@ -67,8 +67,50 @@ def setup(account, deployment, monkeypatch):
         max_deviation_points=20, max_spread=Decimal("0.30"),
     )
     workspace.demo_approval_path().write_text(approval.model_dump_json())
+    provision_session(workspace, principal.user_id, account.device)
     workspace.store().set_killed(False)
     return store, workspace, approval
+
+
+def session_grant(*, paused: bool = False, minutes: int = 60):
+    start = NOW() - timedelta(minutes=1)
+    return demo_bridge.DemoSessionGrant(
+        scope="DEMO_EXECUTION_SESSION", session_id="20261124T000000Z-0a1b2c3d",
+        policy_review_id="owner-policy-review", user_id="a" * 32,
+        device_id="device-host-0123456789",
+        account_binding=BINDING, server="Monex-Demo", symbol="XAUUSD.m",
+        valid_from_utc=start, valid_until_utc=start + timedelta(minutes=minutes),
+        timeframes=("M15", "H1"), max_lot=Decimal("0.10"), max_concurrent=2,
+        entries_paused=paused,
+    )
+
+
+def provision_session(workspace, user_id: str, device: str, *, paused: bool = False,
+                      minutes: int = 60, start: datetime | None = None):
+    """4B-2: the owner's policy and one native session grant, as the launcher writes them."""
+    start = start or NOW() - timedelta(minutes=1)
+    policy = demo_bridge.DemoExecutionPolicy(
+        scope="DEMO_EXECUTION_POLICY", user_id=user_id, device_id=device,
+        account_binding=BINDING, account_masked="****258", server="Monex-Demo",
+        symbol="XAUUSD.m", broker_utc_offset_seconds=7200, review_id="owner-policy-review",
+        valid_from_utc=NOW() - timedelta(days=1), valid_until_utc=NOW() + timedelta(days=7),
+        timeframes=("M15", "H1"), max_lot=Decimal("0.10"), max_concurrent=2,
+        max_deviation_points=20, max_spread=Decimal("0.30"), max_session_minutes=90,
+    )
+    grant = demo_bridge.DemoSessionGrant(
+        scope="DEMO_EXECUTION_SESSION", session_id="20261124T000000Z-0a1b2c3d",
+        policy_review_id=policy.review_id, user_id=user_id, device_id=device,
+        account_binding=BINDING, server="Monex-Demo", symbol="XAUUSD.m",
+        valid_from_utc=start, valid_until_utc=start + timedelta(minutes=minutes),
+        timeframes=("M15", "H1"), max_lot=Decimal("0.10"), max_concurrent=2,
+        entries_paused=paused,
+    )
+    for path, model in ((workspace.demo_execution_policy_path(), policy),
+                        (workspace.demo_session_grant_path(), grant)):
+        path.unlink(missing_ok=True)
+        path.write_text(model.model_dump_json())
+        path.chmod(0o600)
+    return policy, grant
 
 
 def receipt(command_id: str, code: int, now: datetime, **ids):
@@ -657,10 +699,18 @@ def test_terminal_files_are_one_use_and_never_sent_by_default(tmp_path, monkeypa
         demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456")
     (tmp_path / f"VSignalDemoCommand_{key}.part").write_text("abandoned partial")
     monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
-    path = demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456")
-    assert path.read_text().count("command_id=") == 1
-    with pytest.raises(FileExistsError):
+    # 4B-2: the static capability alone is not enough without a native session.
+    with pytest.raises(PermissionError):
         demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456")
+    grant = session_grant()
+    command["session_id"] = grant.session_id
+    path = demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456",
+                                       grant=grant)
+    assert path.read_text().count("command_id=") == 1
+    assert f"session_id={grant.session_id}" in path.read_text()
+    with pytest.raises(FileExistsError):
+        demo_terminal.write_command(tmp_path, command, binding=BINDING, login="123456",
+                                    grant=grant)
     receipt_file = tmp_path / f"{demo_terminal.RECEIPT_PREFIX}{key}.txt"
     receipt_file.write_text(f"command_id={key}\nretcode=10010\norder_ticket=123\n"
                             "deal_ticket=456\nposition_id=789\n")
@@ -754,7 +804,10 @@ def test_timed_close_command_targets_only_its_owned_demo_ticket(tmp_path, monkey
     close = next(row for row in pending if row["request"].get("close_only") == "1")
     assert close["request"]["position"] == "98765"
     assert close["request"]["comment"] == intent_comment(intent)
-    path = demo_terminal.write_command(tmp_path, close, binding=BINDING, login="1234")
+    grant = session_grant(paused=True)  # a paused session still delivers protective closes
+    close["session_id"] = grant.session_id
+    path = demo_terminal.write_command(tmp_path, close, binding=BINDING, login="1234",
+                                       grant=grant)
     assert b"close_only=1" in path.read_bytes()
     assert b"position=98765" in path.read_bytes()
 

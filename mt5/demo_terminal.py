@@ -9,6 +9,7 @@ import stat
 import tempfile
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from app.local_gold_mt5_exec import classify_retcode
@@ -19,6 +20,7 @@ STATE_FILE = "VSignalDemoState.json"
 RECEIPT_PREFIX = "VSignalDemoReceipt_"
 MOBILE_FILE = "VSignalDemoMobileAlert.txt"
 MOBILE_RECEIPT_PREFIX = "VSignalDemoMobileReceipt_"
+SESSION_FILE = "VSignalDemoSession.txt"  # the EA's copy of the native session grant
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HOST_DEMO_COMMAND_AUTHORIZED = False
 HOST_DEMO_SMOKE_REVIEW_ID = ""
@@ -39,7 +41,43 @@ def _read(path: Path, limit: int) -> bytes:
         os.close(fd)
 
 
-def write_command(directory: Path, command: dict, *, binding: str, login: str) -> Path:
+def read_session_grant(path: Path | None):
+    """The host's own copy of the native session grant, or None. Never trusted blindly."""
+    from app.platform.demo_bridge import DemoSessionGrant
+
+    if path is None:
+        return None
+    try:
+        info = os.lstat(path)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600):
+            return None
+        return DemoSessionGrant.model_validate_json(_read(path, 4096))
+    except (OSError, ValueError):
+        return None
+
+
+def session_permits(grant, command: dict, binding: str, now: datetime) -> bool:
+    """Host-side rule: same session, account, window, pause state and lot cap."""
+    request = command.get("request") if isinstance(command, dict) else None
+    if grant is None or not isinstance(request, dict):
+        return False
+    closing = request.get("close_only") == "1"
+    try:
+        within_lot = closing or Decimal(str(request.get("volume"))) <= grant.max_lot
+    except InvalidOperation:
+        return False
+    return bool(
+        command.get("session_id") == grant.session_id
+        and grant.account_binding == binding
+        and grant.valid_from_utc <= now <= grant.valid_until_utc
+        and (closing or not grant.entries_paused)
+        and request.get("symbol") == grant.symbol and within_lot
+    )
+
+
+def write_command(directory: Path, command: dict, *, binding: str, login: str,
+                  grant=None) -> Path:
     """Publish one immutable command. A restart never overwrites its terminal claim."""
     key = command.get("command_id")
     request = command.get("request")
@@ -48,8 +86,12 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str) -
         authorized = bool(HOST_DEMO_SMOKE_REVIEW_ID) and (
             HOST_DEMO_SMOKE_REVIEW_ID == request.get("uat_review_id")
         )
+    elif request.get("uat_only") == "1" if isinstance(request, dict) else False:
+        authorized = HOST_DEMO_COMMAND_AUTHORIZED  # one-order UAT: its own owner approval
     else:
-        authorized = HOST_DEMO_COMMAND_AUTHORIZED
+        # 4B-2: the static capability and a current native session, both.
+        authorized = HOST_DEMO_COMMAND_AUTHORIZED and session_permits(
+            grant, command, binding, datetime.now(UTC))
     if not authorized:
         raise PermissionError("Demo terminal commands disabled in host code")
     if (not isinstance(key, str) or not HEX64.fullmatch(key)
@@ -78,6 +120,8 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str) -
     # No arbitrary strings reach the MQL parser: each value has an explicit alphabet.
     values = dict(command_id=key, account_binding=binding, account_login=login,
                   expires_epoch=str(int(expiry.timestamp())), **request)
+    if request.get("uat_only") != "1":
+        values["session_id"] = grant.session_id
     for value in values.values():
         if not re.fullmatch(r"[A-Za-z0-9:._+-]{1,96}", str(value)):
             raise ValueError("unsafe Demo command value")
@@ -130,7 +174,7 @@ class TerminalBridge:
     """A bounded polling pass from the existing host loop; terminal I/O is local only."""
 
     def __init__(self, backend, directory: Path, binding: str, login: str,
-                 *, mobile_id: str = "") -> None:
+                 *, mobile_id: str = "", session_path: Path | None = None) -> None:
         if (directory.is_symlink() or not directory.is_dir()
             or not re.fullmatch(r"[0-9a-f]{32}", binding)
             or not re.fullmatch(r"[0-9]{4,16}", login)):
@@ -138,6 +182,7 @@ class TerminalBridge:
         self.backend, self.directory = backend, directory
         self.binding, self.login = binding, login
         self.mobile_id = mobile_id
+        self.session_path = session_path
         self._last = 0.0
         self._state_mtime = 0
 
@@ -172,6 +217,7 @@ class TerminalBridge:
                 alert_path.unlink()
         self.refresh_state()
         self._mobile()
+        grant = self.sync_session()
         if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):
             return
         answer = self.backend.demo_commands()
@@ -185,9 +231,45 @@ class TerminalBridge:
                     command_path.unlink()
             return
         if command_path.exists():
+            if grant is None:
+                self._drop_unclaimed(command_path)
             return
         for command in answer.get("commands", [])[:1]:
-            write_command(self.directory, command, binding=self.binding, login=self.login)
+            request = command.get("request") if isinstance(command, dict) else None
+            ordinary = isinstance(request, dict) and request.get("uat_only") != "1"
+            if ordinary and not session_permits(grant, command, self.binding, datetime.now(UTC)):
+                return  # no current native session here: nothing is delivered
+            write_command(self.directory, command, binding=self.binding, login=self.login,
+                          grant=grant)
+
+    def _drop_unclaimed(self, command_path: Path) -> None:
+        """Withdraw a command the EA has not claimed. A claimed one stays tracked."""
+        match = re.search(rb"(?:^|\n)command_id=([0-9a-f]{64})\r?\n", _read(command_path, 2048))
+        if match and not (self.directory /
+                          f"VSignalDemoClaim_{match.group(1).decode()}.txt").exists():
+            command_path.unlink()
+
+    def sync_session(self):
+        """Keep the EA's session file equal to a current grant, and gone otherwise."""
+        grant = read_session_grant(self.session_path)
+        now = datetime.now(UTC)
+        path = self.directory / SESSION_FILE
+        if (grant is None or grant.account_binding != self.binding
+                or not grant.valid_from_utc <= now <= grant.valid_until_utc):
+            path.unlink(missing_ok=True)
+            return None
+        body = (f"session_id={grant.session_id}\r\naccount_binding={grant.account_binding}\r\n"
+                f"expires_epoch={int(grant.valid_until_utc.timestamp())}\r\n"
+                f"entries={'0' if grant.entries_paused else '1'}\r\n").encode()
+        fd, name = tempfile.mkstemp(prefix="VSignalDemoSession_", suffix=".part",
+                                    dir=self.directory)
+        try:
+            os.write(fd, body)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(name, path)
+        return grant
 
     def refresh_state(self) -> None:
         """Publish the latest broker book before a decision can reach execution."""

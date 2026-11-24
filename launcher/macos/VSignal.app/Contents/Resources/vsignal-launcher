@@ -348,7 +348,7 @@ foreign_agent() {  # an agent this launcher did not start
 }
 
 agent_wanted() {  # by config, or for the duration of an owner session
-  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || session_active
+  [[ "$VSIGNAL_AGENT_ENABLED" == "true" ]] || session_active || demo_session_active
 }
 
 start_bg() {  # start_bg <name> <logfile> <command...>
@@ -478,7 +478,7 @@ enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
 
 start_agent() {
   agent_wanted || { log "agent: off by config"; return 0 }
-  session_active && VSIGNAL_MT5_DEMO_BRIDGE=readonly
+  { session_active || demo_session_active; } && VSIGNAL_MT5_DEMO_BRIDGE=readonly
   local other=$(foreign_agent)
   [[ -n "$other" ]] && { log "agent: another vsignal_agent is already running (pid $other); leaving it alone"; return 0 }
   running agent && { log "agent: already running"; return 0 }
@@ -591,6 +591,7 @@ cmd_status() {
   print -r -- "agent   device-bound           $agent"
   print -r -- "bridge  demo book publication  $VSIGNAL_MT5_DEMO_BRIDGE"
   print -r -- "session read-only monitoring   $(session_line)"
+  print -r -- "demo    execution session      $(demo_line)"
   print -r -- "exec    ${VSIGNAL_EXECUTION_AUTHORIZATION:-OFF (no authorization configured)}"
   print -r -- "logs    $LOGDIR"
   print -r -- "note    'not ours' means this launcher did not start it; stop only ever"
@@ -680,6 +681,7 @@ cmd_check() {  # offline validation: touches nothing, starts nothing
 # --- owner read-only monitoring sessions (4B-1C) -----------------------------
 
 session_active() { [[ -f "$SUPPORT/readonly-session.json" ]] }
+demo_session_active() { [[ -f "$SUPPORT/demo-session.json" ]] }
 
 session_py() {  # the session module, with the runtime and platform environment
   env $SCRUB -C "$RUNTIME" \
@@ -693,6 +695,49 @@ session_py() {  # the session module, with the runtime and platform environment
     VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
     VSIGNAL_EXECUTION_AUTHORIZATION="$VSIGNAL_EXECUTION_AUTHORIZATION" \
     "$PY" "$RES/readonly_session.py" "$@"
+}
+
+demo_py() {  # the Demo execution session module, same environment as session_py
+  env $SCRUB -C "$RUNTIME" \
+    PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    VSIGNAL_PLATFORM_ENABLED=true \
+    VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+    VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+    VSIGNAL_STATE_DIR="$STATE" VSIGNAL_SUPPORT="$SUPPORT" \
+    VSIGNAL_MT5_FILES="$VSIGNAL_MT5_FILES" \
+    VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
+    VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
+    "$PY" "$RES/demo_session.py" "$@"
+}
+
+demo_line() {
+  demo_session_active || { print -r -- "none"; return 0 }
+  demo_py status 2>/dev/null | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["line"])' 2>/dev/null \
+    || print -r -- "unknown"
+}
+
+cmd_demo_start() {
+  running engine && running web || fail "Start VSignal first; a Demo session needs the engine and website running."
+  local plan text out
+  plan=$(demo_py summary 2>&1) || { log "Demo session refused: $plan"
+    (( GUI )) && osascript -e "display alert \"Demo execution session not started\" message \"${plan//\"/'}\"" >/dev/null 2>&1
+    return 1 }
+  text=$(print -r -- "$plan" | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["confirmation"])')
+  if (( GUI )); then
+    osascript -e "display dialog \"${text//\"/'}\" buttons {\"Cancel\", \"Start session\"} default button \"Cancel\" with title \"VSignal\"" >/dev/null 2>&1 \
+      || { log "Demo session start cancelled by the owner"; return 1 }
+  fi
+  out=$(demo_py start 2>&1) || { log "Demo session refused: $out"
+    (( GUI )) && osascript -e "display alert \"Demo execution session not started\" message \"${out//\"/'}\"" >/dev/null 2>&1
+    return 1 }
+  log "demo session: $out"
+  stop_one agent
+  start_agent
+  if ! running agent; then
+    demo_py end --reason AGENT_START_FAILED >/dev/null 2>&1
+    fail "The agent did not start, so the Demo session was ended and its grants removed."
+  fi
+  note "Demo execution session active: $(demo_line). Arm entries on the Gold page if you choose."
 }
 
 session_line() {
@@ -742,12 +787,17 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
 
 cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher.log)
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
-    local choice prompt="VSignal is running. Read-only monitoring session: $(session_line)."
-    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
+    local choice prompt="VSignal is running. Read-only monitoring: $(session_line). Demo execution: $(demo_line)."
+    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
     case "$choice" in
       "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
       "Start read-only monitoring session") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
       "End monitoring session now") cmd_session_end ;;
+      "Start Demo execution session") cmd_demo_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+      "Pause Demo entries") demo_py pause >/dev/null 2>&1 && note "Demo entries paused; open positions keep their broker SL/TP." ;;
+      "Resume Demo entries") demo_py resume >/dev/null 2>&1 && note "Demo entries resumed for this session." ;;
+      "End Demo execution session") demo_py end --reason OWNER_ENDED >/dev/null 2>&1 && note "Demo session ended: grants removed, kill switch on. Open positions are not closed." ;;
+      "Show execution session status") osascript -e "display dialog \"Demo execution: $(demo_line)\" buttons {\"OK\"} with title \"VSignal\"" >/dev/null 2>&1 ;;
       "Stop VSignal") cmd_stop ;;
     esac
     exit 0
@@ -766,7 +816,7 @@ if [[ "${1:-start}" == "gui" ]]; then
 fi
 load_config
 case "${1:-start}" in
-  start|stop|gui|session-start|session-end) acquire_lock ;;
+  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end) acquire_lock ;;
 esac
 case "${1:-start}" in
   start)  cmd_start ;;
@@ -777,6 +827,11 @@ case "${1:-start}" in
   session-start)  cmd_session_start "${2:-}" ;;
   session-end)    cmd_session_end ;;
   session-status) session_line ;;
+  demo-start)  cmd_demo_start ;;
+  demo-pause)  demo_py pause ;;
+  demo-resume) demo_py resume ;;
+  demo-end)    demo_py end --reason OWNER_ENDED ;;
+  demo-status) demo_line ;;
   config) print -r -- "$CONFIG" ;;
-  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status]"; exit 2 ;;
+  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status]"; exit 2 ;;
 esac

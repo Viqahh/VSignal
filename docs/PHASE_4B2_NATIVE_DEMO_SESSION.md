@@ -1,0 +1,93 @@
+# Phase 4B-2 — Native Demo Execution & Session-Bound Authorization
+
+Owner authorization: **complete offline integration, one PR.** No live Demo order,
+send-enabled EA, live monitoring, runtime deployment or merge. Baseline `main`
+`34ed4e1b` (PR #91 merged). Phase 3 Gate 4C, Phase 4B-1C and PR #91 behavior preserved.
+
+## Authorization model
+
+| Layer | What it is | Who writes it | Default |
+|---|---|---|---|
+| Static capability | engine `DEMO_SEND_AUTHORIZED`, host `HOST_DEMO_COMMAND_AUTHORIZED`, EA macro `VSIGNAL_DEMO_ORDER_SEND` + `ReadOnlyOnly=false` | a separately reviewed Demo-capable build, provisioned only with explicit owner approval | **off** in source and in every installed build |
+| Owner policy | `DemoExecutionPolicy` → workspace `demo-execution-policy.json` (0600): user, device, account binding, masked login, Monex-Demo, XAUUSD.m, broker offset, review id, validity (≤ 31 days), timeframes, max lot, max positions (≤ 2), deviation, spread, max session minutes (≤ 90) | the owner, once, outside VSignal | absent → nothing can start |
+| Session grant | `DemoSessionGrant` → workspace `demo-execution-session.json` (engine copy) and `state/demo-execution-session.json` (host copy), 0600; plus the derived, session-narrowed `demo-execution-approval.json` and `broker-first-execution-approval.json` | `demo_session.py start`, only after the launchd cutoff reported OK | none |
+| Terminal copy | `MQL5/Files/VSignalDemoSession.txt` (session id, binding, expiry, entries 0/1) | the host from its own grant copy; End and the cutoff delete it | none |
+| Website | arms automatic entries (`auto_execute`) inside a current session, within its timeframes, lot and position caps | the owner in the Gold Monitor | cannot mint, extend or widen a grant; no route writes one |
+
+`VSIGNAL_EXECUTION_AUTHORIZATION` is unchanged and is never a send permission by itself.
+
+## Three independent checks (same rule, separate copies)
+
+1. **Engine** (`GET /agent/demo/commands`): ordinary commands need the static capability,
+   `MT5_DEMO`, the derived approvals, **and** `session_grant_state(...)` = `ACTIVE`
+   (`PAUSED` publishes protective closes only). The grant must lie within the policy and
+   match user, host and account; lots above the grant and timeframes outside it are refused.
+   Each published command carries `session_id`. Arming (`POST /exec/settings`) needs the
+   same session.
+2. **Host** (`mt5/demo_terminal.py`): `write_command` needs `HOST_DEMO_COMMAND_AUTHORIZED`
+   **and** its own grant copy with the same session id, binding, window, pause state, symbol
+   and lot cap. Without a grant it delivers nothing and withdraws an unclaimed command;
+   a claimed one stays tracked.
+3. **EA** (`mt5/VSigDemoBridge.mq5`, send build only): immediately before the durable claim
+   and `OrderSend`, `SessionAllows()` requires the terminal copy's session id, binding,
+   unexpired window and `entries=1` (protective closes excepted). The one-order UAT and
+   transport smoke keep their own approvals.
+
+## Lifecycle
+
+- **Start** (VSignal.app → *Start Demo execution session*): policy current, same host and
+  account; no read-only or other Demo session, no stale grant, no UAT/smoke approval;
+  fresh flat bound book; owner confirms account, timeframes, max lot, positions, spread,
+  minutes and order capability → session record → launchd `com.vsignal.demo-session`
+  confirmed `OK` → grants written. A cutoff that cannot be confirmed grants nothing.
+- **Pause / Resume**: rewrites both grant copies; Pause also sets `entries=0` in the EA copy
+  at once. New entries stop; positions, broker SL/TP and protective closes are untouched.
+- **End** (app menu) and **cutoff** (deadline, grant missing/altered/outside policy, policy
+  expired, foreign UAT/smoke approval, unverifiable state): every grant copy and the EA copy
+  removed, kill switch on, mode `DISABLED`, auto entries off. Open positions, claims and
+  `RESERVED`/`UNCERTAIN` intents are never closed or cleared; they are listed in the ledger
+  record and reconciliation continues. Works without browser, engine HTTP or app UI.
+- **Restart / sleep / crash**: grants are files with absolute UTC windows; an expired or
+  missing grant fails closed at all three layers; the launchd job runs at load and every 60 s.
+
+Audit: `demo-sessions.jsonl` (STARTED, PAUSED, RESUMED, ENDED with reason and in-flight
+intents), `state/logs/demo-session.log`.
+
+## One-time provisioning (future, owner-approved, not done here)
+
+1. Owner writes `demo-execution-policy.json` (0600) in the account workspace with the
+   approved bounds; validate with `DemoExecutionPolicy.model_validate_json`.
+2. Separately reviewed Demo-capable build: engine + host capability constants and the EA
+   compiled with `VSIGNAL_DEMO_ORDER_SEND`, hashes recorded, installed only into the
+   isolated Monex-Demo terminal.
+
+**Rollback:** End the session (or delete the grant files); remove the policy file; reinstall
+the default build (capabilities off, no-send EA `a8d1633e…`). The read-only EA, runtime
+`80a3bc84` and launcher remain usable for monitoring.
+
+## Gold Monitor settings — end-to-end evidence
+
+| Setting | Persisted → engine → Demo adapter evidence |
+|---|---|
+| Lot mode MANUAL / AUTO_COMPOUND | `test_saved_settings_reach_the_demo_command` (0.03 manual; 10000/100000 = 0.10 auto); `auto_lot` tests in `tests/local_gold/test_exec_engine.py` |
+| Direction BOTH / BUY_ONLY / SELL_ONLY | same test: opposite side blocked, no command; `test_exec_api.py`, `test_risk_and_restart.py` |
+| SL / TP distances (MANUAL exit) | same test: BUY sl 2697.20 / tp 2706.20, SELL sl 2703.00 / tp 2694.00; DYNAMIC (ATR) in `test_exec_engine.py`; UI disables distances under DYNAMIC |
+| Session hours | `test_exec_engine.py`, `test_auto_exec.py` (CUSTOM window); UI disables window under BROKER_HOURS |
+| Daily profit / loss caps, trades per day | `test_exec_engine.py`, `test_auto_exec.py`, `test_risk_and_restart.py` |
+| Max concurrent (≤ 2) | `test_concurrency_and_timeframe_limits_hold_inside_the_session`; 3 refused (422) |
+| SL re-entry (bounded ≤ 10) | `test_exec_engine.py` |
+| Max spread | `test_saved_settings_reach_the_demo_command` (0.15 < quote 0.20 → blocked); EA re-checks the approval cap |
+| Exposure | `test_auto_exec.py`, `test_demo_bridge.py` |
+| 24 h close | `test_timed_close_command_targets_only_its_owned_demo_ticket` (passes while paused) |
+| M15 / H1 | session grant timeframes enforced at arming and publication |
+| TP cooldown 60 min | `test_exec_engine.py`, `test_auto_exec.py`, `test_exec_api.py` |
+
+UI: manual lot disabled under AUTO_COMPOUND, SL/TP distances under DYNAMIC, session window
+under BROKER_HOURS (`accountConsole.test.tsx`).
+
+## Outstanding before any live Demo UAT
+
+- Owner approval and provisioning of the policy and of an independently reviewed
+  Demo-capable build (compile, hash, install into the isolated terminal only).
+- Live verification of host and EA readiness (shown `UNKNOWN` until then), a bounded
+  targeted UAT window, and broker-evidence reconciliation of any fill.

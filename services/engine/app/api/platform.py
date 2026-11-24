@@ -248,6 +248,52 @@ def execution_status(
             "reason": "Configured and connected; automatic entries not started."}
 
 
+def demo_session_view(
+    session_state: str, grant, policy, settings: ExecSettings, killed: bool,
+    demo_ready: bool, engine_capable: bool,
+) -> dict:
+    """The native Demo execution session as the owner sees it. Reads only.
+
+    Host and EA readiness are never verifiable from the engine: they stay
+    `UNKNOWN` here, so nothing on this page is labelled send-verified.
+    """
+    if session_state == "NO_SESSION":
+        state = "OFF"
+    elif session_state == "EXPIRED":
+        state = "EXPIRED"
+    elif session_state not in ("ACTIVE", "PAUSED") or killed or not demo_ready:
+        state = "BLOCKED"
+    elif session_state == "PAUSED":
+        state = "PAUSED"
+    elif settings.mode == "MT5_DEMO" and settings.auto_execute:
+        state = "ARMED"
+    else:
+        state = "READY"
+    return {
+        "state": state,
+        "detail": session_state,
+        "session_id": grant.session_id if grant else None,
+        "valid_until_utc": grant.valid_until_utc.isoformat() if grant else None,
+        "timeframes": list(grant.timeframes) if grant else [],
+        "max_lot": str(grant.max_lot) if grant else None,
+        "max_concurrent": grant.max_concurrent if grant else None,
+        "policy": {
+            "review_id": policy.review_id,
+            "valid_until_utc": policy.valid_until_utc.isoformat(),
+            "account_masked": policy.account_masked,
+            "max_session_minutes": policy.max_session_minutes,
+        } if policy else None,
+        "readiness": {
+            "engine": "READY" if engine_capable and demo_ready else "NOT_READY",
+            "host": "UNKNOWN",
+            "ea": "UNKNOWN",
+        },
+        "instructions": None if policy else (
+            "No owner-approved Demo execution policy is provisioned. Start a Demo "
+            "execution session from VSignal.app only after the policy is installed."),
+    }
+
+
 @router.post("/auth/register")
 def register(request: Request, body: Credentials) -> dict:
     """Create an account, when this deployment is open to registration.
@@ -464,6 +510,20 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
             or not store.agent_bound(principal.user_id, approval.device_id, _now())
             or ledger.connection().get("kind") != "MT5_LOCAL"):
             raise HTTPException(403, "Demo execution needs current operator and device approval")
+        # 4B-2: the website never mints or extends a grant; it may only arm inside
+        # a current native session, and only within that session's bounds.
+        grant = workspace.demo_session_grant()
+        session = demo_bridge.session_grant_state(
+            grant, workspace.demo_execution_policy(), _now(), user_id=principal.user_id,
+            device_id=approval.device_id, account_binding=approval.account_binding,
+        )
+        if session not in ("ACTIVE", "PAUSED") or (body.auto_execute and (
+                session != "ACTIVE"
+                or not set(body.auto_timeframes) <= set(grant.timeframes)
+                or body.max_concurrent > grant.max_concurrent
+                or (body.lot_mode == "MANUAL" and body.manual_lot > grant.max_lot))):
+            raise HTTPException(
+                403, f"a current native Demo execution session is required ({session})")
         try:
             demo_bridge.Mt5DemoBroker(
                 workspace.demo_state_path(),
@@ -1063,6 +1123,14 @@ def agent_demo_commands(request: Request) -> dict:
         and settings.mode == "DISABLED" and not settings.auto_execute
     )
     ordinary_current = demo_bridge.DEMO_SEND_AUTHORIZED and settings.mode == "MT5_DEMO"
+    # 4B-2: ordinary sending additionally needs a current native session grant,
+    # narrower than the owner's policy and bound to this user, host and account.
+    session_grant = workspace.demo_session_grant()
+    session_state = demo_bridge.session_grant_state(
+        session_grant, workspace.demo_execution_policy(), now, user_id=principal.user_id,
+        device_id=approval.device_id, account_binding=approval.account_binding,
+    )
+    ordinary_current = ordinary_current and session_state in ("ACTIVE", "PAUSED")
     broker_first = None
     if ordinary_current and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
         broker_first = pipeline.broker_first_execution_approval(workspace, store, now)
@@ -1188,6 +1256,8 @@ def agent_demo_commands(request: Request) -> dict:
             except (KeyError, InvalidOperation, TypeError, ValueError):
                 return False
         if request.get("uat_only") != "1":
+            if session_state != "ACTIVE":  # a paused session publishes no new entry
+                return False
             owned = next((item for item in ledger.orders(500)
                           if item["intent_id"] == row["intent_id"]), None)
             if not settings.auto_execute or owned is None or owned["status"] not in (
@@ -1197,7 +1267,8 @@ def agent_demo_commands(request: Request) -> dict:
             try:
                 lot = Decimal(request["volume"])
                 return bool(
-                    lot > 0 and lot <= approval.max_lot
+                    lot > 0 and lot <= approval.max_lot and lot <= session_grant.max_lot
+                    and owned["timeframe"] in session_grant.timeframes
                     and (broker_first is None or (
                         owned["timeframe"] in broker_first.timeframes
                         and lot <= broker_first.max_lot
@@ -1220,6 +1291,10 @@ def agent_demo_commands(request: Request) -> dict:
             return False
 
     commands = [row for row in commands if permitted(row)]
+    for row in commands:
+        # The host and the EA each check this against their own copy of the grant.
+        if row["request"].get("uat_only") != "1":
+            row["session_id"] = session_grant.session_id
     return {"commands": commands,
             "state": "READY"}
 
@@ -1716,6 +1791,14 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             )
         except (BrokerUnavailable, ValueError, OSError):
             demo_ready = False
+    session_grant = workspace.demo_session_grant()
+    session_policy = workspace.demo_execution_policy()
+    session_state = demo_bridge.session_grant_state(
+        session_grant, session_policy, now, user_id=principal.user_id,
+        device_id=approval.device_id if approval else None,
+        account_binding=approval.account_binding if approval else None,
+    )
+    demo_ready = demo_ready and session_state in ("ACTIVE", "PAUSED")
     return {
         "email": principal.email,
         "synthetic_deployment": config.synthetic(),
@@ -1744,6 +1827,10 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "status": execution_status(
                 exec_settings, ledger.killed(), settings.get(EXEC_PAUSED_KEY) == "ON",
                 account is not None, broker_detail, demo_ready,
+            ),
+            "session": demo_session_view(
+                session_state, session_grant, session_policy, exec_settings,
+                ledger.killed(), demo_ready, bool(demo_bridge.DEMO_SEND_AUTHORIZED),
             ),
             "authorization": {
                 "review_id": approval.review_id,

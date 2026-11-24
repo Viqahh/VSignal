@@ -197,37 +197,53 @@ def max_minutes() -> int:
 
 # --- cutoff job --------------------------------------------------------------
 
-def install_watcher() -> None:
-    """Copy this module beside the state and register it with launchd."""
-    copy = support() / "readonly_session.py"
-    shutil.copyfile(__file__, copy)
-    os.chmod(copy, 0o600)
-    env = {k: os.environ[k] for k in (
-        "PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
-        "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
-    ) if k in os.environ}
-    log_path().parent.mkdir(parents=True, exist_ok=True)
-    plist_path().parent.mkdir(parents=True, exist_ok=True)
-    with open(plist_path(), "wb") as fh:
+WATCHER_ENV = ("PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
+               "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
+               "VSIGNAL_MT5_FILES")
+
+
+def register_job(label: str, plist: Path, log_file: Path, modules: tuple[Path, ...]) -> None:
+    """Copy the job's modules beside the state, register them with launchd and wait
+    for the first `OK`. The first module is the program; the rest are its imports.
+    Raises Refused when the job cannot be confirmed (callers then grant nothing)."""
+    copies = []
+    for module in modules:
+        copy = support() / module.name
+        shutil.copyfile(module, copy)
+        os.chmod(copy, 0o600)
+        copies.append(copy)
+    env = {k: os.environ[k] for k in WATCHER_ENV if k in os.environ}
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    with open(plist, "wb") as fh:
         plistlib.dump({
-            "Label": LABEL, "ProgramArguments": [sys.executable, str(copy), "watch"],
+            "Label": label, "ProgramArguments": [sys.executable, str(copies[0]), "watch"],
             "WorkingDirectory": os.getcwd(), "EnvironmentVariables": env,
             "StartInterval": 60, "RunAtLoad": True,
-            "StandardOutPath": str(log_path()), "StandardErrorPath": str(log_path()),
+            "StandardOutPath": str(log_file), "StandardErrorPath": str(log_file),
         }, fh)
-    mark = log_path().stat().st_size if log_path().exists() else 0
-    run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist_path())],
+    mark = log_file.stat().st_size if log_file.exists() else 0
+    run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)],
         capture_output=True, check=True)
     for _ in range(20):
-        if log_path().exists() and '"event": "OK"' in log_path().read_text()[mark:]:
+        if log_file.exists() and '"event": "OK"' in log_file.read_text()[mark:]:
             return
         time.sleep(1)
     raise Refused("the cutoff job did not report OK")
 
 
+def unregister_job(label: str, plist: Path) -> None:
+    plist.unlink(missing_ok=True)
+    run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+
+
+def install_watcher() -> None:
+    """Copy this module beside the state and register it with launchd."""
+    register_job(LABEL, plist_path(), log_path(), (Path(__file__),))
+
+
 def remove_watcher() -> None:
-    plist_path().unlink(missing_ok=True)
-    run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
+    unregister_job(LABEL, plist_path())
 
 
 # --- commands ----------------------------------------------------------------

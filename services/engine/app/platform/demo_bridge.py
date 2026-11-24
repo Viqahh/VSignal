@@ -130,6 +130,116 @@ class BrokerFirstExecutionApproval(BaseModel):
                 and self.target == mode and timeframe in self.timeframes)
 
 
+DEMO_SESSION_MAX = timedelta(minutes=90)  # 4B-2: initial native session ceiling
+
+
+class DemoExecutionPolicy(BaseModel):
+    """The owner's pre-approved Demo execution envelope (4B-2).
+
+    Provisioned once by the owner, outside the app, as `demo-execution-policy.json`
+    (0600). Nothing in VSignal writes it. A native session can only narrow it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["DEMO_EXECUTION_POLICY"]
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    timeframes: tuple[Literal["M15", "H1"], ...]
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_concurrent: int = Field(ge=1, le=2)
+    max_deviation_points: int = Field(ge=0, le=1000)
+    max_spread: Decimal = Field(gt=0)
+    max_session_minutes: int = Field(ge=1, le=90)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (not self.timeframes or len(set(self.timeframes)) != len(self.timeframes)
+            or self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= timedelta(days=31)):
+            raise ValueError("invalid Demo execution policy")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_from_utc <= now <= self.valid_until_utc
+
+
+class DemoSessionGrant(BaseModel):
+    """One native, time-bounded Demo execution session, narrower than the policy.
+
+    Written by the launcher only after its independent cutoff is verified. The
+    engine and the host each read their own copy; the EA reads the terminal copy.
+    A grant never stands alone: the static send capabilities stay authoritative.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["DEMO_EXECUTION_SESSION"]
+    session_id: str = Field(pattern=r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$")
+    policy_review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    timeframes: tuple[Literal["M15", "H1"], ...]
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_concurrent: int = Field(ge=1, le=2)
+    entries_paused: bool = False
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (not self.timeframes or len(set(self.timeframes)) != len(self.timeframes)
+            or self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= DEMO_SESSION_MAX):
+            raise ValueError("invalid Demo execution session")
+        return self
+
+    def within(self, policy: DemoExecutionPolicy) -> bool:
+        """Never wider than the owner's envelope, in any dimension."""
+        return (self.user_id == policy.user_id and self.device_id == policy.device_id
+                and self.account_binding == policy.account_binding
+                and self.policy_review_id == policy.review_id
+                and policy.valid_from_utc <= self.valid_from_utc
+                and self.valid_until_utc <= policy.valid_until_utc
+                and self.valid_until_utc - self.valid_from_utc
+                <= timedelta(minutes=policy.max_session_minutes)
+                and set(self.timeframes) <= set(policy.timeframes)
+                and self.max_lot <= policy.max_lot
+                and self.max_concurrent <= policy.max_concurrent)
+
+
+def session_grant_state(
+    grant: DemoSessionGrant | None, policy: DemoExecutionPolicy | None, now: datetime, *,
+    user_id: str, device_id: str | None, account_binding: str | None,
+) -> str:
+    """`ACTIVE`, `PAUSED`, or why a session cannot send: one rule for engine and host."""
+    if grant is None:
+        return "NO_SESSION"
+    if policy is None:
+        return "NO_POLICY"
+    if not policy.current(now) or not grant.within(policy):
+        return "OUTSIDE_POLICY"
+    if now < grant.valid_from_utc:
+        return "NOT_STARTED"
+    if now > grant.valid_until_utc:
+        return "EXPIRED"
+    if (grant.user_id != user_id or (device_id is not None and grant.device_id != device_id)
+            or (account_binding is not None and grant.account_binding != account_binding)):
+        return "BINDING_MISMATCH"
+    return "PAUSED" if grant.entries_paused else "ACTIVE"
+
+
 class DemoUatApproval(BaseModel):
     """Owner-installed authorization for exactly one canonical Demo decision."""
 

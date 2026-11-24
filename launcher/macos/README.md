@@ -88,3 +88,17 @@ session** or **End monitoring session now**. From a shell:
 - **EA challenge timing (4B-1C fix).** `VSigGoldAutoSnapshot` arms a capture
   challenge on a 500 ms timer (was 5 s), so the post-nonce tick lands well
   inside the approved 5 s quote-age bound; idle refusals print once per candle.
+
+## Phase 4B-2 — native Demo execution sessions
+
+Menu: **Start Demo execution session**, **Pause Demo entries**, **Resume Demo entries**,
+**End Demo execution session**, **Show execution session status** (shell:
+`vsignal-launcher demo-start | demo-pause | demo-resume | demo-end | demo-status`).
+Separate from read-only monitoring; the two never run together. Start needs an
+owner-provisioned `demo-execution-policy.json`, confirms the bounds with the owner,
+registers and confirms the launchd cutoff `com.vsignal.demo-session`, and only then
+writes the session grants (≤ 90 min, never wider than the policy). End and the cutoff
+remove every grant and the EA's session file, engage the kill switch and disarm entries;
+open positions and uncertain intents stay tracked. Sending still needs a separately
+reviewed Demo-capable build; the default build sends nothing. See
+`docs/PHASE_4B2_NATIVE_DEMO_SESSION.md`.
