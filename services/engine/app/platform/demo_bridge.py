@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_UP, Decimal
@@ -778,6 +779,9 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     uat_approval: DemoUatApproval | None = None
     smoke_approval: DemoSmokeApproval | None = None
     session_id: str | None = None  # 4B-2: stamped on ordinary commands at creation
+    # Reads the owner's current daily loss limit (None = no current policy). A callable, so
+    # the reservation reads it inside its own lock rather than trusting an earlier copy.
+    owner_daily_loss: Callable[[], Decimal | None] | None = None
     provenance = "MT5_DEMO"
 
     def spec(self) -> SymbolSpec:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_DOWN, ROUND_UP, Decimal, InvalidOperation
@@ -423,8 +424,20 @@ def _stops_today(db, day: str) -> tuple[int, Decimal | None, set[str]]:
             {row[1] for row in rows if row[1]})
 
 
-def reentry_ceiling(risk_budget: Decimal) -> Decimal:
-    return (risk_budget * RISK_LIMITED_SHARE).quantize(Decimal("0.01"))
+def reentry_ceiling(
+    risk_budget: Decimal, account_mode: str,
+    owner_daily_loss: Callable[[], Decimal | None] | None,
+) -> Decimal | None:
+    """Half of the strictest applicable daily loss limit: the saved setting's and, for a
+    Demo account, the owner policy's. None when a Demo account has no readable current
+    owner limit: an unknown limit is refused, never treated as absent.
+    """
+    if account_mode == "MT5_DEMO":
+        owner = owner_daily_loss() if owner_daily_loss is not None else None
+        if owner is None:
+            return None
+        risk_budget = min(risk_budget, owner)
+    return (risk_budget * RISK_LIMITED_SHARE).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
 
 
 def external_positions(
@@ -705,6 +718,7 @@ class ExecStore:
         external: tuple[BrokerPosition, ...] = (),
         origin: str = "MANUAL",
         entry_buffer: Decimal = Decimal("0"),
+        owner_daily_loss: Callable[[], Decimal | None] | None = None,
     ) -> tuple[str | None, str]:
         """Claim a durable, unique intent for one decision before anything is sent.
 
@@ -816,7 +830,12 @@ class ExecStore:
                 if signal.bar_open_utc and bar in stopped_bars:
                     return None, "This decision bar was already stopped out today."
                 if live.reentry_mode == "RISK_LIMITED":
-                    ceiling = reentry_ceiling(risk_budget)
+                    ceiling = reentry_ceiling(risk_budget, account_mode, owner_daily_loss)
+                    if ceiling is None:
+                        return None, (
+                            "Risk-limited re-entry: no current owner daily loss limit could be "
+                            "read, so the ceiling is unknown."
+                        )
                     if plan.lot > stopped_lot:
                         return None, (
                             f"Risk-limited re-entry: {plan.lot} lot exceeds the {stopped_lot} lot "
@@ -826,7 +845,7 @@ class ExecStore:
                         return None, (
                             f"Risk-limited re-entry: {exposure['used'] + outside_risk} already "
                             f"lost or at risk plus {risk} exceeds {ceiling}, half the "
-                            f"{risk_budget} daily loss budget."
+                            "strictest applicable daily loss limit."
                         )
             if exposure["used"] + outside_risk + risk > risk_budget:
                 return None, (
@@ -1334,9 +1353,14 @@ def plan_entry(
         gates.append(Gate("Risk budget", "INFO", "Not evaluated: no valid volume."))
 
     if settings.reentry_mode == "RISK_LIMITED" and stats["stops"]:
-        ceiling = reentry_ceiling(loss_budget)
+        ceiling = reentry_ceiling(
+            loss_budget, broker.provenance, getattr(broker, "owner_daily_loss", None))
         at_risk = max(-realized, Decimal("0")) + committed
-        if lot is None:
+        if ceiling is None:
+            gates.append(Gate("Risk-limited re-entry", "BLOCK",
+                              "No current owner daily loss limit could be read, so the "
+                              "re-entry ceiling is unknown. Refused."))
+        elif lot is None:
             gates.append(Gate("Risk-limited re-entry", "INFO",
                               "Not evaluated: no valid volume."))
         else:
@@ -1347,7 +1371,8 @@ def plan_entry(
             gates.append(Gate(
                 "Risk-limited re-entry", "PASS" if fits else "BLOCK",
                 f"{at_risk} already lost or at risk + {this.quantize(Decimal('0.01'))} for "
-                f"{lot} lot against {ceiling} (half the {loss_budget} daily loss budget)."
+                f"{lot} lot against {ceiling} (half the strictest applicable daily loss "
+                "limit)."
                 + ("" if fits else " Refused.")))
 
     reference = quote.ask if signal.direction == "BUY" else quote.bid
@@ -1463,6 +1488,7 @@ def submit(
         entry_buffer=(2 * broker.approval.max_deviation_points *
                       Decimal(str(broker._data["symbol_spec"]["point"])))
                      if account_mode == "MT5_DEMO" else Decimal("0"),
+        owner_daily_loss=getattr(broker, "owner_daily_loss", None),
     )
     if intent_id is None:
         return {

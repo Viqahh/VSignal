@@ -13,11 +13,25 @@ places, proposes and authorizes nothing.
 - **Record:** every canonical signal as a trade (entry, exit, MFE/MAE, regime, spread, costs, entry delay,
   outcome) or a refusal with its reason. Trades are written only after their exit is known.
 - **Integrity:** hash-chained append-only file per candidate in `~/VSignal-data/shadow`; changed code,
-  definition, bar or line is refused. (The chain detects edits, not truncation of the newest lines.)
+  definition, bar or line is refused. (Before a verdict the chain detects edits, not truncation of the newest lines; a verdict also detects truncation.)
 - **Latency:** `entry_delay_s` is modelled from bars. `evaluation_lag_s` is when the batch ran, not
   execution speed. Real latency exists only in MT5_DEMO evidence.
 - **Gates:** frozen in each file (100 trades, 180 days, PF 1.3, positive CI, better than control, ...).
-  Judged once. A pass asks for owner review; nothing promotes itself.
+  A pass asks for owner review; nothing promotes itself.
+- **Stopping rule (enforced):** observation ends at the first instant both minimums hold (100th trade
+  closed and 180 days), or 18 calendar months after `forward_from` (25 May 2028), whichever is first. The
+  point comes from exits and the calendar, so running the judge late gives the same verdict. Nothing is
+  judged earlier; `--report` shows observations only. At 18 months without the minimums the result is a
+  terminal `FORWARD_FAIL`.
+- **Matched control:** candidate and control are read over the same window; a trade still open at the stop
+  is in neither sample. Both ledgers must match the bars through the stop, or the judge refuses.
+- **Final verdict:** one sealed file (0444) plus the last chained ledger row, pinning both ledgers. It
+  closes the ledger and is never recomputed. An altered, missing or truncated verdict is refused.
+  Deleting every file of a candidate is still possible for the owner of the disk; keep a copy.
+- **Two kinds of cost stress:** the verdict uses `stress_full_replay` (bars replayed under each cost
+  case, delay included, so stops, targets and later trades can change). `--report` shows
+  `cost_restatement_approximate_exp_r` (recorded trades re-priced; same entries and exits), which never
+  decides anything.
 - **Run** (manual; not scheduled, not deployed), from `services/engine`:
   `python -m research.shadow.run`, then `--report` or `--verify`.
 - **Data:** the local MT5 terminal's history files, read only. Bars arrive when the terminal writes them.

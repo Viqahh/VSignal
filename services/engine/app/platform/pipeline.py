@@ -174,6 +174,7 @@ def broker_for(
                 workspace.demo_state_path(), DemoCommands(platform.open, workspace.user_id),
                 approval, approval.device_id, datetime.now(UTC),
                 session_id=grant.session_id if grant else None,
+                owner_daily_loss=workspace.owner_daily_loss,
             )
         path = workspace.mt5_account_path()
         if not path.exists():

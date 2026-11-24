@@ -372,7 +372,7 @@ def test_a_stop_settled_after_planning_caps_the_lot_and_the_ceiling(store, broke
     q = plan(store, broker, small.model_copy(update={"reentry_mode": "LIMITED"}))
     assert q.allowed  # planned without the ceiling: only the lock can refuse it
     intent, reason = reserve(store, broker, small, q, signal())
-    assert intent is None and "half the" in reason
+    assert intent is None and "strictest applicable" in reason
 
 
 def test_the_stopped_bar_is_refused_under_the_lock(store, broker):

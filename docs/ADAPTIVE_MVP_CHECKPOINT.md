@@ -26,5 +26,9 @@ live order, UAT/runtime, credential or owner-policy change.
 - Extra rejected/diagnostic: walk-forward FULL_ELIGIBILITY reading (post-hoc, H1 only) is a lead, not a pass.
 - Plan: `ADAPTIVE_SHADOW_AND_RESEARCH_PLAN.md`.
 
+## Final targeted corrections (after `0cb3482`)
+- Owner limit in the locked re-entry ceiling; enforced shadow stopping rule and immutable verdict.
+  Frozen candidates, engine digest, pre-registration and holdout unchanged.
+
 ## Next exact action
 Owner review of PR 94 (its head is the current SHA). After 25 Nov 2026: run `research.shadow.run`.

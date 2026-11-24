@@ -33,6 +33,8 @@ cause (Start confirmation, duplicate label, BLOCKED for unapproved) were correct
 | Limits show strictest owner policy | Uses the publication check itself; binding figures named | `test_demo_session_integration.py` |
 | Found while fixing: owner daily entry limit did not count unresolved entries at publication | Counts claimed entries, this one included | `test_the_owner_daily_entry_limit_...` |
 | Found while fixing: timed close crashed on a broker outage (missing import) | Reported, position kept | `test_a_broker_outage_during_the_timed_close_...` |
+| Re-entry ceiling ignored the owner's daily limit | Half of the strictest limit; owner policy read inside the lock; unknown refuses | `test_the_reentry_ceiling_...`, `test_the_owner_limit_is_read_again_...` |
+| Shadow stopping rule not enforced | Single final verdict, matched window, 18-month terminal, full stress replay | `tests/shadow` |
 | Forward shadow | Candidate and control frozen; framework tested | `tests/shadow` |
 
 ## Limitations

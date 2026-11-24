@@ -168,7 +168,8 @@ def adapter(native) -> Mt5DemoBroker:
     grant = ws.demo_session_grant()  # what pipeline.broker_for stamps at creation
     return Mt5DemoBroker(ws.demo_state_path(), DemoCommands(native["store"].open, native["user"]),
                          ws.demo_approval(), native["account"].device, NOW(),
-                         session_id=grant.session_id if grant else None)
+                         session_id=grant.session_id if grant else None,
+                         owner_daily_loss=ws.owner_daily_loss)
 
 
 # --------------------------------------------------------------------------- #
@@ -468,6 +469,78 @@ def test_a_lot_beyond_the_owner_cash_limit_is_shown_before_it_is_refused(native)
     submit(store=native["ws"].store(), broker=adapter(native),
            settings=native["ws"].store().settings(), signal=signal(), now=NOW(), origin="AUTO")
     assert commands_published(native)["commands"] == []
+
+
+def stopped(ws, net, lot="0.02"):
+    from app.local_gold_exec import trading_day
+    with ws.store()._connect() as db:
+        db.execute("INSERT INTO exec_orders (intent_id,created,trade_day,account_mode,direction,"
+                   "lot,entry,sl,tp,status,signal_bar,signal_nonce,closed,exit_reason,net)"
+                   " VALUES ('stopped',?,?,'MT5_DEMO','BUY',?,'2700','2696','2706','CLOSED',"
+                   "'2020-01-01T00:00:00+00:00','old',?,'SL',?)",
+                   (NOW().isoformat(), trading_day(NOW()).isoformat(), lot, NOW().isoformat(),
+                    net))
+
+
+def reentry(native, **overrides):
+    started(native)
+    assert arm(native, reentry_mode="RISK_LIMITED", lot_mode="MANUAL", manual_lot="0.02",
+               max_trades_per_day=5, **overrides).status_code == 200
+    return native["ws"], native["ws"].store().settings()
+
+
+@pytest.mark.parametrize(("form", "net", "allowed"), [
+    # Owner limit 200 -> ceiling 100; the 4-dollar stop at 0.02 lot plans under 10.
+    ("1000", "-85", True), ("1000", "-95", False),   # the owner is stricter
+    ("100", "-35", True), ("100", "-45", False),     # the form is stricter
+])
+def test_the_reentry_ceiling_is_half_the_strictest_daily_limit(native, form, net, allowed):
+    ws, saved = reentry(native, daily_limit_unit="USD", daily_loss_limit_usd=form)
+    from app.local_gold_exec import plan_entry
+    broker = adapter(native)
+    plan = plan_entry(store=ws.store(), broker=broker, settings=saved, signal=signal(), now=NOW(),
+                      positions=())  # planned before the stop is settled
+    assert plan.allowed, plan.refusals
+    stopped(ws, net)
+    intent, reason = ws.store().reserve_intent(
+        signal=signal(), plan=plan, now=NOW(), account_mode="MT5_DEMO", spec=broker.spec(),
+        risk_budget=plan.risk_budget, settings=saved, owner_daily_loss=broker.owner_daily_loss)
+    assert (intent is not None) is allowed, reason
+    if not allowed:
+        assert "strictest applicable" in reason
+        preview = plan_entry(store=ws.store(), broker=broker, settings=saved, signal=signal(),
+                             now=NOW(), positions=())
+        assert any("strictest applicable" in item for item in preview.refusals)
+
+
+@pytest.mark.parametrize("change", ["tightened", "removed", "expired"])
+def test_the_owner_limit_is_read_again_inside_the_lock(native, change):
+    ws, saved = reentry(native, daily_limit_unit="USD", daily_loss_limit_usd="1000")
+    stopped(ws, "-20")
+    broker = adapter(native)
+    from app.local_gold_exec import plan_entry
+    plan = plan_entry(store=ws.store(), broker=broker, settings=saved, signal=signal(), now=NOW(),
+                      positions=())
+    assert plan.allowed, plan.refusals
+    path, policy_now = ws.demo_execution_policy_path(), ws.demo_execution_policy()
+    if change == "removed":
+        path.unlink()
+    else:
+        update = ({"max_daily_loss": Decimal("30")} if change == "tightened" else
+                  {"valid_until_utc": NOW() - timedelta(seconds=1)})
+        path.write_text(policy_now.model_copy(update=update).model_dump_json())
+        path.chmod(0o600)
+    intent, reason = ws.store().reserve_intent(
+        signal=signal(), plan=plan, now=NOW(), account_mode="MT5_DEMO", spec=broker.spec(),
+        risk_budget=plan.risk_budget, settings=saved, owner_daily_loss=broker.owner_daily_loss)
+    assert intent is None and "Risk-limited re-entry" in reason
+
+
+def test_the_real_adapter_carries_the_owner_limit(native):
+    from app.platform import pipeline
+    ws, _ = reentry(native)
+    broker = pipeline.broker_for(ws, ws.store(), ws.ledger_journal(), native["store"])
+    assert broker.owner_daily_loss() == Decimal("200")
 
 
 def test_a_paused_session_is_an_actionable_block_reason(native):
