@@ -29,8 +29,9 @@ HOLD = timedelta(hours=24)
 GAP_HOLD = timedelta(days=7)
 STALE_AFTER = timedelta(hours=36)  # market-open hours, weekends excluded
 KEEP_BACKUPS = 30
-ATTENTION = {"STALE_DATA", "SOURCE_MISSING", "SOURCE_UNSTABLE", "DATA_GAP_HOLD", "REVISED",
-             "ERROR"}
+EXPECTED_SERVER, EXPECTED_SYMBOL = "Monex-Demo", "XAUUSD.m"
+ATTENTION = {"STALE_DATA", "SOURCE_MISSING", "SOURCE_MISMATCH", "SOURCE_UNSTABLE",
+             "DATA_GAP_HOLD", "REVISED", "ERROR"}
 
 
 def market_open_seconds(a: int, b: int) -> int:
@@ -59,6 +60,18 @@ def gaps(utc: np.ndarray, since: int) -> list[tuple[int, int]]:
     return out
 
 
+def identity(path: Path) -> tuple[str, str, str]:
+    """(server folder, symbol, kind) of one terminal history file, from its own header."""
+    with path.open("rb") as f:
+        head = f.read(0xE4)
+    if len(head) < 0xE4:
+        raise ValueError("history file has no header")
+
+    def text(a, b):
+        return head[a:b].decode("utf-16-le").split("\0")[0]
+    return path.parents[2].name, text(0xA4, 0xE4), text(0x84, 0xA4)
+
+
 def stable_bars(forward_from: int, now: datetime):
     """(bars, None) or (None, reason). A file that changes while read is not used."""
     def signature():
@@ -69,10 +82,13 @@ def stable_bars(forward_from: int, now: datetime):
         if not any(name == f"{now.year}.hcc" for name, _, _ in before) and now.timetuple(
                 ).tm_yday > 5:
             return None, "SOURCE_MISSING"
+        if any(identity(p) != (EXPECTED_SERVER, EXPECTED_SYMBOL, "History")
+               for p in data.SOURCE.glob("*.hcc")):
+            return None, "SOURCE_MISMATCH"
         m1 = run.bars(forward_from, now)
         if signature() != before:
             return None, "SOURCE_UNSTABLE"
-    except (OSError, ValueError):
+    except (OSError, ValueError):  # unreadable or undecodable: nothing is used
         return None, "SOURCE_MISSING"
     return (m1, None) if len(m1) else (None, "SOURCE_MISSING")
 
@@ -172,6 +188,8 @@ def collect(now: datetime | None = None, root: Path | None = None,
             else:
                 utc = data.to_utc(m1["t"])
                 newest = int(utc[-1])
+                status["source"] = {"server": EXPECTED_SERVER, "symbol": EXPECTED_SYMBOL,
+                                    "path": str(data.SOURCE)}
                 status["data_through_utc"] = datetime.fromtimestamp(newest, UTC).isoformat()
                 stale = market_open_seconds(newest, int(now.timestamp()))
                 status["market_hours_behind"] = round(stale / 3600, 1)

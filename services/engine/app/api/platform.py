@@ -2064,14 +2064,13 @@ def _performance(workspace: Workspace) -> dict:
         except WorkspaceError:
             history = []
         # Simulated and Demo outcomes are different evidence: with both present no combined
-        # net or win rate exists, only each class's own figures.
-        mixed = len(modes) > 1
-        combined = _figures(rows, timeframe)
+        # figure of any kind exists, only each class's own.
+        single = by_mode[modes[0]] if len(modes) == 1 else _figures([], timeframe)
         per_timeframe[timeframe] = {
-            **combined,
-            **({"net": None, "win_rate": None,
+            **(dict.fromkeys(single) | {
                 "limitations": f"{' and '.join(modes)} results are kept apart below."}
-               if mixed else {}),
+               if len(modes) > 1 else single),
+            "account_mode": modes[0] if len(modes) == 1 else None,
             "by_account_mode": by_mode,
             "coverage": {
                 "cycles_recorded": sum(

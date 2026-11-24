@@ -190,10 +190,22 @@ def test_before_the_window_nothing_is_recorded(world):
     assert not s["needs_attention"]
 
 
-def test_a_source_changing_while_read_is_not_used(tmp_path, monkeypatch):
-    f = tmp_path / "2025.hcc"
-    f.write_bytes(b"x")
-    monkeypatch.setattr(data, "SOURCE", tmp_path)
+def history(folder, symbol="XAUUSD.m", kind="History", year=2025):
+    folder.mkdir(parents=True, exist_ok=True)
+    head = bytearray(0xE4)
+    head[0x84:0x84 + 2 * len(kind)] = kind.encode("utf-16-le")
+    head[0xA4:0xA4 + 2 * len(symbol)] = symbol.encode("utf-16-le")
+    f = folder / f"{year}.hcc"
+    f.write_bytes(bytes(head))
+    return f
+
+
+def test_a_source_changing_while_read_or_absent_is_not_used(tmp_path, monkeypatch):
+    folder = tmp_path / "Monex-Demo/history/XAUUSD.m"
+    f = history(folder)
+    monkeypatch.setattr(data, "SOURCE", folder)
+    monkeypatch.setattr(run, "bars", lambda *_: FULL)
+    assert collect.stable_bars(0, NOW)[1] is None
 
     def read(*_):
         os.utime(f, (1, 1))
@@ -202,6 +214,55 @@ def test_a_source_changing_while_read_is_not_used(tmp_path, monkeypatch):
     assert collect.stable_bars(0, NOW) == (None, "SOURCE_UNSTABLE")
     f.unlink()
     assert collect.stable_bars(0, NOW) == (None, "SOURCE_MISSING")
+
+
+@pytest.mark.parametrize(("folder", "symbol", "kind", "state"), [
+    ("Monex-Live/history/XAUUSD.m", "XAUUSD.m", "History", "SOURCE_MISMATCH"),
+    ("Monex-Demo/history/XAUUSD.m", "XAUUSD", "History", "SOURCE_MISMATCH"),
+    ("Monex-Demo/history/XAUUSD.m", "XAUUSD.m", "HistoryCache", "SOURCE_MISMATCH"),
+])
+def test_another_server_symbol_or_file_kind_is_refused(
+    tmp_path, monkeypatch, folder, symbol, kind, state,
+):
+    history(tmp_path / folder, symbol, kind)
+    monkeypatch.setattr(data, "SOURCE", tmp_path / folder)
+    monkeypatch.setattr(run, "bars", lambda *_: FULL)
+    assert collect.stable_bars(0, NOW) == (None, state)
+
+
+def test_an_unusable_source_appends_nothing_and_asks_for_attention(world, monkeypatch):
+    world.pass_(NOW)
+    before = ledger(world)
+    for state in ("SOURCE_MISSING", "SOURCE_UNSTABLE", "SOURCE_MISMATCH"):
+        monkeypatch.setattr(collect, "stable_bars", lambda *_, s=state: (None, s))
+        s = world.pass_(NOW + timedelta(days=3))
+        assert s["state"] == state and s["needs_attention"] and s["results"] == {}
+        assert ledger(world) == before
+
+
+def test_a_stale_pass_appends_only_what_was_already_settled(world):
+    """Documented: STALE_DATA warns about the future, it does not discard settled bars."""
+    world.m1 = FULL[data.to_utc(FULL["t"]) <= sim.ts("2025-01-13")]
+    s = world.pass_(NOW + timedelta(days=2))
+    assert s["state"] == "STALE_DATA" and s["results"]["cand"]["appended"] > 0
+    again = world.pass_(NOW + timedelta(days=3))
+    assert again["state"] == "STALE_DATA" and again["results"]["cand"]["appended"] == 0
+
+
+def test_stale_outranks_a_gap_hold_and_the_hold_still_applies(world):
+    t = data.to_utc(FULL["t"])
+    a, b = sim.ts("2025-01-13") + 3600, sim.ts("2025-01-13") + 5 * 3600
+    world.m1 = FULL[((t < a) | (t > b)) & (t <= sim.ts("2025-01-14"))]
+    s = world.pass_(NOW + timedelta(days=3))
+    assert s["state"] == "STALE_DATA" and len(s["gaps"]) == 1
+    assert all(json.loads(x)["record"]["signal_utc"] <= a for x in ledger(world).splitlines())
+
+
+def test_the_frozen_source_is_the_default_terminal_not_the_isolated_one():
+    path = str(data.SOURCE)
+    assert path.endswith("net.metaquotes.wine.metatrader5/drive_c/Program Files/MetaTrader 5/"
+                         "Bases/Monex-Demo/history/XAUUSD.m")
+    assert "VSignal-MT5-Demo-Offline" not in path
 
 
 def test_a_definition_changed_after_freezing_records_nothing(tmp_path, monkeypatch):

@@ -53,6 +53,7 @@ export type Agent = {
 
 export type Order = {
   intent_id: string;
+  account_mode?: string;
   created: string;
   direction: string;
   lot: string;
@@ -163,15 +164,16 @@ export type Research = {
 };
 
 export type PerTimeframePerformance = {
-  intents: number;
-  blocked: number;
-  closed_trades: number;
-  wins: number;
-  losses: number;
-  targets: number;
-  stops: number;
+  intents: number | null;
+  blocked: number | null;
+  closed_trades: number | null;
+  wins: number | null;
+  losses: number | null;
+  targets: number | null;
+  stops: number | null;
   net: string | null;
   win_rate: string | null;
+  account_mode?: string | null;
   by_account_mode?: Record<string, {
     closed_trades: number; wins: number; losses: number; targets: number; stops: number;
     net: string; win_rate: string | null; blocked: number; limitations: string;
@@ -216,7 +218,13 @@ export type Dashboard = {
     positions: Record<string, string>[];
     unavailable_detail: string | null;
     orders: Order[];
-    day: Record<string, string | number>;
+    day: {
+      [key: string]: unknown; entries?: number; realized?: string;
+      by_account_mode?: Record<string, {
+        entries: number; closed: number; targets: number; stops: number; blocked: number;
+        realized: string;
+      }>;
+    };
     session_notice: string | null;
     live_send: { state: string; detail: string };
     status?: {

@@ -604,8 +604,14 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
         )}
         <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Tile label="Posisi VSignal terbuka" value={execution.positions.length} />
-          <Tile label="Entri hari ini" value={String(execution.day.entries ?? 0)} />
-          <Tile label="Hasil hari ini" value={String(execution.day.realized ?? "0.00")} />
+          {Object.keys(execution.day.by_account_mode ?? {}).length === 0 && <>
+            <Tile label="Entri hari ini" value={String(execution.day.entries ?? 0)} />
+            <Tile label="Hasil hari ini" value={String(execution.day.realized ?? "0.00")} />
+          </>}
+          {Object.entries(execution.day.by_account_mode ?? {}).map(([mode, item]) => (
+            <Tile key={mode} label={`Hari ini · ${mode}`} value={item.realized}
+              note={`${item.entries} entri, target ${item.targets} / stop ${item.stops}`} />
+          ))}
           <Tile
             label="Saldo broker"
             value={execution.connected_account?.balance ?? execution.account?.balance ?? "—"}
@@ -649,7 +655,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
                   </td>
                   <td className="py-1">
                     <Badge kind={badge(order.status)}>{order.status}</Badge>
-                    <span className="ml-2 text-xs text-muted-foreground">{order.origin}</span>
+                    <span className="ml-2 text-xs text-muted-foreground">{order.origin}{order.account_mode ? ` · ${order.account_mode}` : ""}</span>
                   </td>
                   <td className="py-1 tabular-nums">{order.ticket ?? "—"}</td>
                   <td className="py-1 tabular-nums">{order.net ?? "—"}</td>
@@ -720,17 +726,21 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
               <div key={frame} className="rounded-lg border border-border p-3">
                 <h3 className="font-semibold">{frame}</h3>
                 <dl className="mt-2 grid grid-cols-2 gap-2 text-sm">
-                  <Figure label="Transaksi selesai" value={row.closed_trades} />
-                  <Figure label="Menang / kalah" value={`${row.wins} / ${row.losses}`} />
-                  <Figure label="Target / stop" value={`${row.targets} / ${row.stops}`} />
-                  <Figure label="Net" value={row.net ?? "lihat per kelas"} />
-                  <Figure label="Rasio menang" value={row.win_rate ?? "—"} />
-                  <Figure label="Niat terblokir" value={row.blocked} />
+                  {row.closed_trades !== null && <>
+                    {row.account_mode && <Figure label="Kelas" value={row.account_mode} />}
+                    <Figure label="Transaksi selesai" value={row.closed_trades} />
+                    <Figure label="Menang / kalah" value={`${row.wins} / ${row.losses}`} />
+                    <Figure label="Target / stop" value={`${row.targets} / ${row.stops}`} />
+                    <Figure label="Net" value={row.net ?? "—"} />
+                    <Figure label="Rasio menang" value={row.win_rate ?? "—"} />
+                    <Figure label="Niat terblokir" value={row.blocked ?? 0} />
+                  </>}
                   <Figure label="Siklus tercatat" value={row.coverage.cycles_recorded} />
                   <Figure label="Terverifikasi" value={row.coverage.verified} />
                 </dl>
                 <p className="mt-2 text-xs text-muted-foreground">{row.limitations}</p>
-                {Object.entries(row.by_account_mode ?? {}).map(([mode, item]) => (
+                {row.closed_trades === null
+                  && Object.entries(row.by_account_mode ?? {}).map(([mode, item]) => (
                   <p key={mode} className="mt-1 text-sm" aria-label={`${frame} ${mode}`}>
                     <strong>{mode}</strong>: {item.closed_trades} selesai, {item.wins} menang / {item.losses} kalah, target {item.targets} / stop {item.stops}, net {item.net}, rasio {item.win_rate ?? "—"}, terblokir {item.blocked}
                   </p>
@@ -1192,7 +1202,7 @@ function LimitsPanel({ execution, performance }: {
       )}
       {limits?.available && (
         <p className="mt-1 text-muted-foreground">
-          Profil {limits.profile} · ekuitas awal hari {limits.day_open_equity} · realisasi hari ini {limits.realized_today}
+          Profil {limits.profile} · ekuitas awal hari {limits.day_open_equity} · realisasi untuk batas risiko (semua kelas pada akun ini, bukan kinerja) {limits.realized_today}
         </p>
       )}
       {limits?.available && TIMEFRAMES.map((frame) => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AccountConsole } from "../../app/account/AccountConsole";
 import type { Dashboard, Monitoring, PerTimeframePerformance } from "../../app/account/types";
 
@@ -595,15 +595,30 @@ describe("account console", () => {
       blocked: 0, limitations: "small",
     });
     board.performance.by_timeframe.M15 = {
-      ...figures, net: null, win_rate: null,
+      ...figures, intents: null, blocked: null, closed_trades: null, wins: null, losses: null,
+      targets: null, stops: null, net: null, win_rate: null, account_mode: null,
+      limitations: "MT5_DEMO and SIMULATED results are kept apart below.",
       by_account_mode: { MT5_DEMO: item("-9.05"), SIMULATED: item("4.00") },
+    };
+    const day = (realized: string) => ({
+      entries: 1, closed: 1, targets: 0, stops: 1, blocked: 0, realized,
+    });
+    board.execution.day = {
+      entries: 2, realized: "-5.05",
+      by_account_mode: { MT5_DEMO: day("-9.05"), SIMULATED: day("4.00") },
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
     await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
     expect(screen.getByLabelText("M15 MT5_DEMO").textContent).toContain("net -9.05");
     expect(screen.getByLabelText("M15 SIMULATED").textContent).toContain("net 4.00");
-    expect(screen.getByText("lihat per kelas")).toBeTruthy();
+    const m15 = screen.getByLabelText("M15 MT5_DEMO").parentElement!;
+    for (const total of ["Transaksi selesai", "Menang / kalah", "Target / stop", "Net"]) {
+      expect(within(m15).queryByText(total)).toBeNull();
+    }
+    expect(screen.getByText("Hari ini · MT5_DEMO")).toBeTruthy();
+    expect(screen.getByText("Hari ini · SIMULATED")).toBeTruthy();
+    expect(screen.queryByText("Hasil hari ini")).toBeNull();
     expect(screen.queryByText("-5.05")).toBeNull();
   });
 });

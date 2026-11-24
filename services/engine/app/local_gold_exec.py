@@ -1842,7 +1842,24 @@ def performance(store: ExecStore) -> dict:
 def day_summary(store: ExecStore, now: datetime | None = None) -> dict:
     now = now or datetime.now(UTC)
     stats = _day_stats(store, now)
+    # The totals are the account-wide risk ledger's, which every gate counts. They are not
+    # performance: each evidence class is also reported on its own.
+    by_mode: dict[str, dict] = {}
+    for row in store.day_rows(trading_day(now)):
+        item = by_mode.setdefault(row["account_mode"], {
+            "entries": 0, "closed": 0, "targets": 0, "stops": 0, "blocked": 0,
+            "realized": Decimal("0")})
+        item["entries"] += row["status"] in ("OPEN", "CLOSED")
+        item["blocked"] += row["status"] == "BLOCKED"
+        if row["status"] == "CLOSED" and row["net"]:
+            item["closed"] += 1
+            item["targets"] += row["exit_reason"] == "TP"
+            item["stops"] += row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+            item["realized"] += Decimal(row["net"])
+    for item in by_mode.values():
+        item["realized"] = str(item["realized"].quantize(Decimal("0.01")))
     return {
+        "by_account_mode": by_mode,
         "trade_day": trading_day(now).isoformat(),
         "entries": stats["entries"],
         "closed": stats["closed"],
