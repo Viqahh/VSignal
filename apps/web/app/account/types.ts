@@ -142,7 +142,10 @@ export type Dashboard = {
     day: Record<string, string | number>;
     session_notice: string | null;
     live_send: { state: string; detail: string };
-    status?: { state: "OFF" | "READY" | "RUNNING" | "PAUSED" | "BLOCKED"; reason: string };
+    status?: {
+      state: "OFF" | "READY" | "RUNNING" | "PAUSED" | "BLOCKED"; reason: string; armed?: boolean;
+      send?: { path: "SIMULATED" | "MT5_DEMO"; engine_verified: boolean; host_and_ea_verified: boolean; detail: string };
+    };
     authorization?: {
       review_id: string; valid_until_utc: string; current: boolean;
       max_lot: string; server: string; symbol: string;
@@ -184,5 +187,6 @@ export type LotPreviewAnswer = {
   volume_min: string;
   volume_step: string;
   volume_max: string;
+  hypothetical: boolean;
   note: string;
 };

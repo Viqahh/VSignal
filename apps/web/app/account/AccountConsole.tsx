@@ -470,6 +470,13 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
             {execution.kill_switch ? " · kill switch ON" : ""} — {execution.status.reason}
           </p>
         )}
+        {execution.status?.send && (
+          <p className="mb-2 text-xs text-amber-200" aria-label="Kesiapan kirim">
+            {execution.status.send.path === "SIMULATED"
+              ? "Simulasi: tidak ada order yang dikirim ke broker."
+              : `Kesiapan kirim Demo: engine ${execution.status.send.engine_verified ? "terverifikasi" : "belum terverifikasi"}; host dan EA belum terverifikasi dari sini. ${execution.status.armed ? "Aktif (armed) bukan bukti order dapat terkirim." : ""}`}
+          </p>
+        )}
         <p className="mb-2 text-xs text-muted-foreground" aria-label="Persetujuan Demo">
           {execution.authorization
             ? `Persetujuan Demo ${execution.authorization.review_id}: ${execution.authorization.current ? "berlaku" : "tidak berlaku"} s.d. ${new Date(execution.authorization.valid_until_utc).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" })} WIB · ${execution.authorization.server} ${execution.authorization.symbol} · maks ${execution.authorization.max_lot} lot`
@@ -1046,7 +1053,7 @@ function LotPreview({ disabled }: { disabled: boolean }) {
   return (
     <div className="mt-3 rounded-md border border-border p-3 text-sm" aria-label="Pratinjau lot">
       <label className="flex flex-wrap items-center gap-2">
-        <span>Modal untuk pratinjau lot (USD)</span>
+        <span>Modal hipotetis untuk pratinjau lot (USD) — tidak disimpan, tidak mengubah ukuran order</span>
         <input inputMode="decimal" aria-label="Modal untuk pratinjau lot (USD)" value={capital}
           onChange={(event) => setCapital(event.target.value)}
           className="w-32 rounded-md border border-border bg-background px-2 py-1" />
@@ -1057,7 +1064,7 @@ function LotPreview({ disabled }: { disabled: boolean }) {
       </label>
       {answer && (
         <p className={`mt-2 ${answer.blocked ? "text-amber-200" : ""}`}>
-          {answer.blocked ? "Di bawah lot minimum broker: entri akan ditolak, lot tidak dinaikkan otomatis. " : `Lot usulan ${answer.lot}. `}
+          {answer.blocked ? "Hipotetis: di bawah lot minimum broker, entri seperti ini akan ditolak; lot tidak dinaikkan otomatis. " : `Hipotetis: lot ${answer.lot}. `}
           {answer.detail} Langkah broker {answer.volume_step}, minimum {answer.volume_min}, maksimum {answer.volume_max}. {answer.note}
         </p>
       )}

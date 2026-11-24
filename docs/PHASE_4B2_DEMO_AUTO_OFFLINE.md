@@ -31,6 +31,19 @@ DONE = already implemented and tested before this phase; reused unchanged.
 | Explicit activation confirmation | **NEW** | Start asks for confirmation with mode, timeframes, direction, lot and max positions; MT5_DEMO says it may send to Monex-Demo; no outcome promised |
 | Positions, uncertain intents, history, refusal reasons | DONE | `execution.positions`, `orders` (intent statuses incl. `UNCERTAIN`), `day`, performance; ticket/fill vs intent distinguished |
 
+## Review corrections (PR #91)
+
+- The pause record is written only after Start/Pause/Stop has been saved; a refused
+  Start leaves the state label unchanged.
+- `execution.status` carries `armed` and `send` (`path`, `engine_verified`,
+  `host_and_ea_verified`). The engine can verify its own Demo approval, bound host and
+  terminal book, but never the host command gate or the send-enabled EA, so
+  `host_and_ea_verified` is always `false` and an armed Demo state is never shown as
+  verified sending. SIMULATED is labelled as never reaching a broker.
+- The lot preview is **hypothetical** (`hypothetical: true`): the capital is not saved
+  and does not change order sizing, which stays broker balance (AUTO_COMPOUND) or the
+  manual lot.
+
 ## Owner decisions needed (not implemented)
 
 1. **Demo execution permission from the app.** Today a Demo execution window needs an

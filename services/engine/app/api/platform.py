@@ -214,24 +214,38 @@ def execution_status(
     """One owner-facing state for automatic execution. A label, never a permission:
     every entry is still decided by the execution gates themselves."""
     if settings.mode == "DISABLED":
-        return {"state": "OFF", "reason": (
+        return {"state": "OFF", "armed": False, "reason": (
             "Execution mode is DISABLED and the kill switch is engaged; nothing is placed."
             if killed else "Execution mode is DISABLED; nothing is placed.")}
     if killed:
-        return {"state": "BLOCKED", "reason": "The kill switch is engaged; no entry is placed."}
+        return {"state": "BLOCKED", "armed": False,
+                "reason": "The kill switch is engaged; no entry is placed."}
     if settings.mode == "MT5_DEMO" and not demo_ready:
-        return {"state": "BLOCKED", "reason": (
+        return {"state": "BLOCKED", "armed": False, "reason": (
             "Demo sending lacks a current operator approval, a bound host or a verified "
             "terminal book.")}
     if not broker_ready:
-        return {"state": "BLOCKED", "reason": broker_detail or "No connected broker account."}
+        return {"state": "BLOCKED", "armed": False,
+                "reason": broker_detail or "No connected broker account."}
+    # What the engine can and cannot vouch for. The host command gate and the
+    # terminal's send-enabled EA build are outside it, so a Demo state is never
+    # "send verified" here; SIMULATED never reaches a broker at all.
+    send = ({"path": "SIMULATED", "engine_verified": False, "host_and_ea_verified": False,
+             "detail": "Simulated adapter; no broker order is ever sent."}
+            if settings.mode == "SIMULATED" else
+            {"path": "MT5_DEMO", "engine_verified": demo_ready, "host_and_ea_verified": False,
+             "detail": "Engine-side Demo approval, bound host and terminal book are current. "
+                       "The host command gate and the send-enabled EA are not verifiable "
+                       "here: armed is not proof that an order can reach the broker."})
     if settings.auto_execute:
-        return {"state": "RUNNING", "reason": (
+        return {"state": "RUNNING", "armed": True, "send": send, "reason": (
             "Automatic entries are armed for " + ", ".join(settings.auto_timeframes)
             + "; each still needs a fresh canonical BUY/SELL and every risk gate.")}
     if paused:
-        return {"state": "PAUSED", "reason": "Paused by the owner; no new entries."}
-    return {"state": "READY", "reason": "Configured and connected; automatic entries not started."}
+        return {"state": "PAUSED", "armed": False, "send": send,
+                "reason": "Paused by the owner; no new entries."}
+    return {"state": "READY", "armed": False, "send": send,
+            "reason": "Configured and connected; automatic entries not started."}
 
 
 @router.post("/auth/register")
@@ -478,16 +492,17 @@ def execution_control(request: Request, body: ExecutionControl) -> dict:
     workspace = _workspace(principal)
     ledger = workspace.store()
     settings = ledger.settings()
-    # Display state only: a pause is the owner's own record, never a permission.
-    store.set_setting(principal.user_id, EXEC_PAUSED_KEY, "ON" if body.action == "PAUSE" else "OFF")
     if body.action == "START":
-        return save_exec_settings(
-            request, settings.model_copy(update={"auto_execute": True})
-        )
-    ledger.save_settings(settings.model_copy(update={
-        "auto_execute": False,
-        "mode": "DISABLED" if body.action == "STOP" else settings.mode,
-    }))
+        # A refused start raises here and leaves the pause record untouched.
+        save_exec_settings(request, settings.model_copy(update={"auto_execute": True}))
+    else:
+        ledger.save_settings(settings.model_copy(update={
+            "auto_execute": False,
+            "mode": "DISABLED" if body.action == "STOP" else settings.mode,
+        }))
+    # Display state only, written after the change it describes was saved; a
+    # pause is the owner's own record, never a permission.
+    store.set_setting(principal.user_id, EXEC_PAUSED_KEY, "ON" if body.action == "PAUSE" else "OFF")
     return _dashboard(store, principal, workspace)
 
 
@@ -521,8 +536,10 @@ def lot_preview(request: Request, body: LotPreviewRequest) -> dict:
         "volume_min": str(spec.volume_min),
         "volume_step": str(spec.volume_step),
         "volume_max": str(spec.volume_max),
-        "note": "A preview only. Each entry is sized from the broker balance (or the manual "
-                "lot) and must still pass the cash-risk, margin, exposure and broker limits.",
+        "hypothetical": True,
+        "note": "Hypothetical: this capital is not saved and does not change order sizing. "
+                "Entries size from the broker balance (AUTO_COMPOUND) or the manual lot, and "
+                "must still pass the cash-risk, margin, exposure and broker limits.",
     }
 
 

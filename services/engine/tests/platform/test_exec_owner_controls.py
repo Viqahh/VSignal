@@ -6,6 +6,9 @@ SIMULATED adapter; no Demo order, send gate or terminal command is involved.
 
 from __future__ import annotations
 
+from fastapi import HTTPException
+
+from app.api import platform as platform_api
 from app.api.platform import execution_status
 from app.local_gold_exec import ExecSettings
 
@@ -97,3 +100,48 @@ def test_lot_preview_needs_a_session_a_broker_and_a_clean_body(client, account):
     assert account.post("/exec/lot-preview", {"capital": "-1"}).status_code == 422
     assert account.post("/exec/lot-preview",
                         {"capital": "1000", "lot": "5"}).status_code == 422
+
+
+def test_a_refused_start_leaves_the_pause_record_untouched(account, monkeypatch):
+    account.arm_execution()
+    account.post("/exec/control", {"action": "PAUSE"})
+    assert status(account)["state"] == "PAUSED"
+
+    def refuse(_request, _settings):
+        raise HTTPException(403, "refused for this test")
+
+    monkeypatch.setattr(platform_api, "save_exec_settings", refuse)
+    assert account.post("/exec/control", {"action": "START"}).status_code == 403
+    assert status(account)["state"] == "PAUSED"
+    assert account.dashboard()["execution"]["settings"]["auto_execute"] is False
+
+
+def test_armed_execution_is_never_reported_as_verified_sending():
+    demo = execution_status(ExecSettings(mode="MT5_DEMO", auto_execute=True), killed=False,
+                            paused=False, broker_ready=True, broker_detail=None,
+                            demo_ready=True)
+    assert demo["state"] == "RUNNING" and demo["armed"] is True
+    assert demo["send"]["engine_verified"] is True
+    assert demo["send"]["host_and_ea_verified"] is False
+    assert "not proof" in demo["send"]["detail"]
+
+    simulated = execution_status(ExecSettings(mode="SIMULATED", auto_execute=True),
+                                 killed=False, paused=False, broker_ready=True,
+                                 broker_detail=None, demo_ready=False)
+    assert simulated["send"]["path"] == "SIMULATED"
+    assert simulated["send"]["engine_verified"] is False
+    assert execution_status(ExecSettings(), killed=True, paused=False, broker_ready=False,
+                            broker_detail=None, demo_ready=False)["armed"] is False
+
+
+def test_the_lot_preview_is_hypothetical_and_never_changes_sizing(account):
+    account.arm_execution(lot_mode="MANUAL", manual_lot="0.02")
+    before = account.dashboard()["execution"]["settings"]
+
+    body = account.post("/exec/lot-preview", {"capital": "250000"}).json()
+
+    assert body["hypothetical"] is True
+    assert "does not change order sizing" in body["note"]
+    assert body["lot"] == "2.50"
+    after = account.dashboard()["execution"]["settings"]
+    assert after == before and after["manual_lot"] == "0.02"

@@ -395,8 +395,25 @@ describe("account console", () => {
     fireEvent.change(screen.getByLabelText("Modal untuk pratinjau lot (USD)"), { target: { value: "500" } });
     fireEvent.click(screen.getByRole("button", { name: "Pratinjau lot" }));
 
-    expect(await screen.findByText(/Di bawah lot minimum broker/)).toBeTruthy();
+    expect(await screen.findByText(/Hipotetis: di bawah lot minimum broker/)).toBeTruthy();
     expect(bodyOf("/api/platform/exec-lot-preview")).toEqual({ capital: "500" });
     expect(fetchMock.mock.calls.some(([at]) => /exec-(settings|control)$/.test(String(at)))).toBe(false);
   });
+
+  it("never presents an armed Demo state as verified send readiness", async () => {
+    const running = ready();
+    running.execution.settings = { ...running.execution.settings, mode: "MT5_DEMO", auto_execute: true };
+    running.execution.status = {
+      state: "RUNNING", armed: true, reason: "Automatic entries are armed for M15.",
+      send: { path: "MT5_DEMO", engine_verified: true, host_and_ea_verified: false, detail: "" },
+    };
+    fetchMock.mockImplementation(() => answer(running));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+
+    const send = screen.getByLabelText("Kesiapan kirim").textContent ?? "";
+    expect(send).toContain("host dan EA belum terverifikasi");
+    expect(send).toContain("bukan bukti order dapat terkirim");
+  });
 });
+
