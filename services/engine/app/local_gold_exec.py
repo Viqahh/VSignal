@@ -52,6 +52,49 @@ BROKER_HOURS_NOTICE = (
 )
 
 
+class TimeframeSettings(BaseModel):
+    """One timeframe's own parameters. A field left `None` uses the account-wide value."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    direction: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] | None = None
+    exit_mode: Literal["MANUAL", "DYNAMIC"] | None = None
+    sl_distance: Decimal | None = Field(default=None, gt=0, le=500)
+    tp_distance: Decimal | None = Field(default=None, gt=0, le=500)
+    manual_lot: Decimal | None = Field(default=None, gt=0, le=50)
+    max_trades_per_day: int | None = Field(default=None, ge=1, le=50)
+    max_spread: Decimal | None = Field(default=None, gt=0, le=50)
+
+
+# A preset only fixes risk controls and manual distances that already exist; it adds no
+# signal rule. The 2026 research promoted no strategy, so neither preset is a validated
+# edge: they trade less and risk less, nothing more. Everything a preset does not name
+# (mode, side, session, auto timeframes, spread) stays the owner's own saved value.
+PRESETS: dict[str, dict] = {
+    "CONSERVATIVE": {
+        "lot_mode": "RISK_PCT", "risk_per_trade_pct": Decimal("0.25"), "max_trades_per_day": 1,
+        "max_concurrent": 1, "reentry_mode": "OFF", "exit_mode": "MANUAL",
+        "daily_limit_unit": "PCT", "daily_loss_limit_pct": Decimal("1"),
+        "daily_profit_target_pct": Decimal("1.5"),
+    },
+    "BALANCED": {
+        "lot_mode": "RISK_PCT", "risk_per_trade_pct": Decimal("0.5"), "max_trades_per_day": 2,
+        "max_concurrent": 1, "reentry_mode": "RISK_LIMITED", "exit_mode": "MANUAL",
+        "daily_limit_unit": "PCT", "daily_loss_limit_pct": Decimal("2"),
+        "daily_profit_target_pct": Decimal("3"),
+    },
+}
+# Distances a preset uses per timeframe (pre-registered FIX_TF geometry).
+PRESET_TIMEFRAMES = {
+    "M15": {"sl_distance": Decimal("8"), "tp_distance": Decimal("12")},
+    "H1": {"sl_distance": Decimal("16"), "tp_distance": Decimal("24")},
+}
+# RISK_LIMITED re-entry: hard stop count, and the share of the daily loss budget that
+# realized loss plus the new order's stop-out may use.
+RISK_LIMITED_MAX_STOPS = 3
+RISK_LIMITED_SHARE = Decimal("0.5")
+
+
 class ExecSettings(BaseModel):
     """Owner-configured execution policy. Rejected outright if inconsistent."""
 
@@ -59,7 +102,7 @@ class ExecSettings(BaseModel):
 
     mode: Literal["DISABLED", "SIMULATED", "MT5_DEMO"] = "DISABLED"
     direction: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] = "BOTH"
-    lot_mode: Literal["AUTO_COMPOUND", "MANUAL"] = "AUTO_COMPOUND"
+    lot_mode: Literal["AUTO_COMPOUND", "MANUAL", "RISK_PCT"] = "AUTO_COMPOUND"
     manual_lot: Decimal = Field(default=Decimal("0.01"), gt=0, le=50)
     equity_divisor: Literal[100_000] = 100_000
     exit_mode: Literal["MANUAL", "DYNAMIC"] = "MANUAL"
@@ -84,6 +127,61 @@ class ExecSettings(BaseModel):
     # ledger and risk budget across all of them.
     auto_execute: bool = False
     auto_timeframes: tuple[Literal["M15", "H1"], ...] = ("M15",)
+    # Adaptive MVP. Every default below is the behavior that existed before it, so a
+    # settings row saved by an earlier build means exactly what it meant then.
+    strategy_profile: Literal["CUSTOM", "CONSERVATIVE", "BALANCED"] = "CUSTOM"
+    risk_per_trade_pct: Decimal = Field(default=Decimal("0.5"), gt=0, le=2)
+    reentry_mode: Literal["LIMITED", "RISK_LIMITED", "OFF"] = "LIMITED"
+    daily_limit_unit: Literal["PCT", "USD"] = "PCT"
+    daily_profit_target_usd: Decimal = Field(default=Decimal("100"), gt=0, le=1_000_000)
+    daily_loss_limit_usd: Decimal = Field(default=Decimal("50"), gt=0, le=1_000_000)
+    m15: TimeframeSettings | None = None
+    h1: TimeframeSettings | None = None
+
+    def effective(self, timeframe: str) -> ExecSettings:
+        """The policy one timeframe's entry is actually judged against.
+
+        CUSTOM: account-wide values with that timeframe's own overrides. A preset
+        replaces the fields it names and ignores the overrides, which stay saved.
+        `max_trades_per_day` here is the account-wide cap; the timeframe's own cap is
+        an additional limit (`timeframe_trades`), never a wider one.
+        """
+        if self.strategy_profile != "CUSTOM":
+            changes = {**PRESETS[self.strategy_profile],
+                       **PRESET_TIMEFRAMES.get(timeframe, {})}
+            # A preset never loosens what the owner already saved as a ceiling.
+            for name in ("max_trades_per_day", "max_concurrent", "risk_per_trade_pct",
+                         "daily_loss_limit_pct", "daily_profit_target_pct"):
+                changes[name] = min(changes[name], getattr(self, name))
+            if self.daily_limit_unit == "USD":
+                for name in ("daily_limit_unit", "daily_loss_limit_pct",
+                             "daily_profit_target_pct"):
+                    del changes[name]
+            if self.reentry_mode == "OFF":
+                changes["reentry_mode"] = "OFF"
+            return self.model_copy(update=changes)
+        own = self.override(timeframe)
+        if own is None:
+            return self
+        changes = own.model_dump(exclude_none=True, exclude={"max_trades_per_day"})
+        return self.model_copy(update=changes)
+
+    def override(self, timeframe: str) -> TimeframeSettings | None:
+        if self.strategy_profile != "CUSTOM":
+            return None
+        return {"M15": self.m15, "H1": self.h1}.get(timeframe)
+
+    def timeframe_trades(self, timeframe: str) -> int | None:
+        own = self.override(timeframe)
+        return own.max_trades_per_day if own else None
+
+    def daily_limits(self, anchor: Decimal) -> tuple[Decimal, Decimal]:
+        """(loss budget, profit target) in account currency for a day-open equity."""
+        if self.daily_limit_unit == "USD":
+            return self.daily_loss_limit_usd, self.daily_profit_target_usd
+        cent = Decimal("0.01")
+        return ((anchor * self.daily_loss_limit_pct / Decimal(100)).quantize(cent),
+                (anchor * self.daily_profit_target_pct / Decimal(100)).quantize(cent))
 
     @field_validator("session_start", "session_end")
     @classmethod
@@ -102,6 +200,11 @@ class ExecSettings(BaseModel):
         # the target would make every trade a guaranteed loss on noise.
         if self.sl_distance >= self.tp_distance * 5:
             raise ValueError("stop distance is implausibly wide against the target")
+        for frame in (self.m15, self.h1):
+            if frame and (frame.sl_distance or self.sl_distance) >= (
+                frame.tp_distance or self.tp_distance
+            ) * 5:
+                raise ValueError("stop distance is implausibly wide against the target")
         if not self.auto_timeframes or len(set(self.auto_timeframes)) != len(
             self.auto_timeframes
         ):
@@ -275,6 +378,11 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
         f"({', '.join('?' * len(DAY_ENTRIES))})",
         (day, *DAY_ENTRIES),
     ).fetchone()
+    frame_entries = dict(db.execute(
+        f"SELECT timeframe, COUNT(*) FROM exec_orders WHERE trade_day=? AND status IN "  # noqa: S608
+        f"({', '.join('?' * len(DAY_ENTRIES))}) GROUP BY timeframe",
+        (day, *DAY_ENTRIES),
+    ).fetchall())
     realized = Decimal("0")
     for net, in db.execute(
         "SELECT net FROM exec_orders WHERE trade_day=? AND status='CLOSED' AND net IS NOT NULL",
@@ -291,6 +399,7 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
         "live_directions": directions,
         "unpriced": unpriced,
         "day_entries": day_entries,
+        "timeframe_entries": frame_entries,
         "realized": realized,
         "used": committed + max(-realized, Decimal("0")),
     }
@@ -400,6 +509,9 @@ class ExecStore:
                            "DEFAULT 'MANUAL'")
             if "planned_entry" not in columns:
                 db.execute("ALTER TABLE exec_orders ADD COLUMN planned_entry TEXT")
+            if "profile" not in columns:
+                db.execute("ALTER TABLE exec_orders ADD COLUMN profile TEXT NOT NULL "
+                           "DEFAULT 'CUSTOM'")
 
     def state(self, key: str, default: str = "") -> str:
         with self._connect() as db:
@@ -449,7 +561,7 @@ class ExecStore:
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
                 " lot, entry, planned_entry, sl, tp, status, refusals, signal_bar, signal_nonce, timeframe,"
-                " origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?)",
+                " origin, profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BLOCKED', ?, ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot or Decimal("0")),
@@ -458,10 +570,9 @@ class ExecStore:
                     str(plan.sl) if plan.sl else None, str(plan.tp) if plan.tp else None,
                     json.dumps(list(plan.refusals)),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
-                    signal.nonce, signal.timeframe, origin,
+                    signal.nonce, signal.timeframe, origin, settings.strategy_profile,
                 ),
             )
-        _ = settings
         return intent_id
 
     def decision_used(self, nonce: str | None) -> bool:
@@ -635,7 +746,15 @@ class ExecStore:
                 (signal.nonce,),
             ).fetchone():
                 return None, "This decision has already been acted on."
+            live = live.effective(signal.timeframe)
             exposure = _exposure(db, spec, day)
+            frame_cap = settings.timeframe_trades(signal.timeframe)
+            frame_entries = exposure["timeframe_entries"].get(signal.timeframe, 0)
+            if frame_cap is not None and frame_entries >= frame_cap:
+                return None, (
+                    f"{frame_entries} of {frame_cap} {signal.timeframe} entries for {day} "
+                    "(Asia/Jakarta) are already claimed."
+                )
             if exposure["unpriced"] or unbounded:
                 return None, (
                     "Committed risk cannot be computed: a live intent or a broker position has no "
@@ -678,14 +797,14 @@ class ExecStore:
                 )
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
-                " lot, entry, planned_entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?)",
+                " lot, entry, planned_entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin,"
+                " profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot), str(worst_entry), str(plan.reference_price),
                     str(plan.sl), str(plan.tp),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
-                    signal.nonce, signal.timeframe, origin,
+                    signal.nonce, signal.timeframe, origin, live.strategy_profile,
                 ),
             )
         return intent_id, "Reserved."
@@ -718,6 +837,7 @@ class ExecStore:
             "planned_entry",
             "sl", "tp", "status", "retcode", "ticket", "refusals", "signal_bar", "signal_nonce",
             "closed", "exit_price", "exit_reason", "gross", "fees", "net", "timeframe", "origin",
+            "profile",
         )
         with self._connect() as db:
             rows = db.execute(
@@ -770,6 +890,11 @@ def _day_stats(store: ExecStore, now: datetime) -> dict:
         "last_target_close": max(
             (row["closed"] for row in closed if row["exit_reason"] == "TP"), default=None
         ),
+        "last_stop_lot": max(
+            ((row["closed"] or "", row["lot"]) for row in closed
+             if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")),
+            default=("", None),
+        )[1],
         "last_stop_bar": max(
             (row["signal_bar"] or "" for row in closed
              if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")),
@@ -790,6 +915,7 @@ def plan_entry(
     transport_smoke: bool = False,
     broker_first_approval=None,
     exit_candles: list[dict] | None = None,
+    persist_anchor: bool = True,
 ) -> Plan:
     """Every pre-trade check, evaluated together so the owner sees all of them.
 
@@ -797,6 +923,8 @@ def plan_entry(
     into an order or flip a direction.
     """
     gates: list[Gate] = []
+    saved = settings
+    settings = saved.effective(signal.timeframe)
     account = broker.account()
     spec = broker.spec()
     quote = broker.quote()
@@ -989,19 +1117,21 @@ def plan_entry(
              "(Asia/Jakarta), counting any still unresolved.")
     )
 
+    frame_cap = saved.timeframe_trades(signal.timeframe)
+    if frame_cap is not None:
+        used = exposure["timeframe_entries"].get(signal.timeframe, 0)
+        gates.append(Gate(
+            f"{signal.timeframe} trades today", "PASS" if used < frame_cap else "BLOCK",
+            f"{used} of {frame_cap} {signal.timeframe} entries claimed today (Asia/Jakarta)."))
+
     anchor_raw = store.state(f"day_anchor:{trading_day(now).isoformat()}")
     try:
         anchor_equity = Decimal(anchor_raw) if anchor_raw else account.equity
     except (InvalidOperation, ValueError):
         anchor_equity = account.equity
-    if not anchor_raw:
+    if not anchor_raw and persist_anchor:
         store.set_state(f"day_anchor:{trading_day(now).isoformat()}", str(anchor_equity))
-    loss_budget = (anchor_equity * settings.daily_loss_limit_pct / Decimal(100)).quantize(
-        Decimal("0.01")
-    )
-    profit_target = (anchor_equity * settings.daily_profit_target_pct / Decimal(100)).quantize(
-        Decimal("0.01")
-    )
+    loss_budget, profit_target = settings.daily_limits(anchor_equity)
     realized = stats["realized"]
     loss_hit = realized <= -loss_budget
     gates.append(
@@ -1043,10 +1173,18 @@ def plan_entry(
             signal.bar_open_utc is not None
             and stats["last_stop_bar"] == signal.bar_open_utc.isoformat()
         )
-        reentry_ok = stats["stops"] <= settings.max_reentry_after_sl and not same_bar
+        if settings.reentry_mode == "OFF":
+            allowed = 0
+        elif settings.reentry_mode == "RISK_LIMITED":
+            allowed = RISK_LIMITED_MAX_STOPS
+        else:
+            allowed = settings.max_reentry_after_sl
+        reentry_ok = stats["stops"] <= allowed and not same_bar
         reentry_detail = (
-            f"{stats['stops']} stop(s) today; up to {settings.max_reentry_after_sl} re-entry "
+            f"{stats['stops']} stop(s) today; up to {allowed} re-entry "
             "allowed, and only on a new decision bar."
+        ) if settings.reentry_mode != "OFF" else (
+            f"{stats['stops']} stop(s) today and re-entry is OFF."
         )
         if same_bar:
             reentry_detail += " This is the same bar that was stopped out. Refused."
@@ -1082,6 +1220,25 @@ def plan_entry(
     # --- sizing -------------------------------------------------------------
     if settings.lot_mode == "AUTO_COMPOUND":
         lot, sizing_detail = auto_lot(account.balance, settings.equity_divisor, spec)
+    elif settings.lot_mode == "RISK_PCT":
+        budget = (anchor_equity * settings.risk_per_trade_pct / Decimal(100)).quantize(
+            Decimal("0.01"), rounding=ROUND_DOWN)
+        lot = risk_cap(budget, stop_distance, spec) if exit_available else Decimal("0")
+        sizing_detail = (
+            f"{settings.risk_per_trade_pct}% of {anchor_equity} day-open equity is {budget}; "
+            f"at a {stop_distance} stop that is {lot} lot, commission included."
+        )
+        # Only ever downwards: a separate approval or the adapter's own cap.
+        caps = [item.max_lot for item in (broker_first_approval,
+                                          getattr(broker, "approval", None))
+                if getattr(item, "max_lot", None) is not None]
+        if caps and lot > min(caps):
+            lot = round_down_to_step(min(caps), spec.volume_step)
+            sizing_detail += f" Reduced to the separate approval cap {lot}."
+        if lot < spec.volume_min:
+            sizing_detail += (f" Below the broker minimum {spec.volume_min}. Blocked; the lot is "
+                              "never raised for you.")
+            lot = None
     else:
         lot = round_down_to_step(settings.manual_lot, spec.volume_step)
         if lot < spec.volume_min:
@@ -1132,6 +1289,23 @@ def plan_entry(
                                  .quantize(Decimal('0.01'))}."))
     else:
         gates.append(Gate("Risk budget", "INFO", "Not evaluated: no valid volume."))
+
+    if settings.reentry_mode == "RISK_LIMITED" and stats["stops"]:
+        ceiling = (loss_budget * RISK_LIMITED_SHARE).quantize(Decimal("0.01"))
+        at_risk = max(-realized, Decimal("0")) + committed
+        if lot is None:
+            gates.append(Gate("Risk-limited re-entry", "INFO",
+                              "Not evaluated: no valid volume."))
+        else:
+            # Never larger than the trade that was stopped: no recovery sizing.
+            lot = min(lot, Decimal(stats["last_stop_lot"]))
+            this = stop_distance * lot * spec.contract_size + spec.settled_commission(lot)
+            fits = at_risk + this <= ceiling
+            gates.append(Gate(
+                "Risk-limited re-entry", "PASS" if fits else "BLOCK",
+                f"{at_risk} already lost or at risk + {this.quantize(Decimal('0.01'))} for "
+                f"{lot} lot against {ceiling} (half the {loss_budget} daily loss budget)."
+                + ("" if fits else " Refused.")))
 
     reference = quote.ask if signal.direction == "BUY" else quote.bid
     if not exit_available:
@@ -1390,6 +1564,87 @@ def reconcile(
             ]))
             notes.append(f"{intent} outcome still unknown")
     return notes
+
+
+# Gates that judge one decision rather than the account. Without a decision they say
+# nothing, so the standing view leaves them out.
+DECISION_GATES = frozenset({
+    "Canonical decision", "Execution eligibility", "Decision timeframe", "Signal freshness",
+    "Decision identity", "Demo approval lot",
+})
+
+
+def limits_view(
+    *, store: ExecStore, broker: BrokerAdapter | None, settings: ExecSettings, now: datetime,
+    candles: dict[str, list[dict]], broker_first_approval=None,
+) -> dict:
+    """Effective limits, what is left today and why an entry would be blocked. Read-only.
+
+    Runs the real `plan_entry` for each timeframe and side without persisting anything, so
+    the page can never show a different rule from the one an order meets.
+    """
+    if broker is None:
+        return {"available": False, "detail": "No connected broker account.", "timeframes": {}}
+    spec, account = broker.spec(), broker.account()
+    positions = broker.positions()
+    exposure = store.exposure(spec, now)
+    outside = external_positions(store, positions)
+    outside_risk, outside_lots, unbounded = external_risk(outside, spec)
+    anchor_raw = store.state(f"day_anchor:{trading_day(now).isoformat()}")
+    try:
+        anchor = Decimal(anchor_raw) if anchor_raw else account.equity
+    except InvalidOperation:
+        anchor = account.equity
+    frames: dict[str, dict] = {}
+    for timeframe in EXEC_TIMEFRAMES:
+        eff = settings.effective(timeframe)
+        budget, target = eff.daily_limits(anchor)
+        used = exposure["used"] + outside_risk
+        blocks: dict[str, str] = {}
+        sides: dict[str, dict] = {}
+        for side in ("BUY", "SELL"):
+            plan = plan_entry(
+                store=store, broker=broker, settings=settings, now=now, positions=positions,
+                signal=ExecSignal(side, now, None, "PREVIEW", None, timeframe),
+                exit_candles=candles.get(timeframe), persist_anchor=False,
+                broker_first_approval=broker_first_approval,
+            )
+            found = {g.name: g.detail for g in plan.gates
+                     if g.state == "BLOCK" and g.name not in DECISION_GATES}
+            sides[side] = {"blocked": bool(found) or (eff.direction != "BOTH"
+                                                      and not eff.direction.startswith(side)),
+                           "lot": str(plan.lot) if plan.lot is not None else None,
+                           "sl": str(plan.sl) if plan.sl else None,
+                           "tp": str(plan.tp) if plan.tp else None}
+            blocks.update(found)
+        if eff.direction != "BOTH":
+            blocks["Direction filter"] = f"Only {eff.direction} entries are allowed."
+        cap = settings.timeframe_trades(timeframe)
+        taken = exposure["timeframe_entries"].get(timeframe, 0)
+        left = max(0, eff.max_trades_per_day - exposure["day_entries"])
+        frames[timeframe] = {
+            "enabled": timeframe in settings.auto_timeframes,
+            "effective": eff.model_dump(mode="json", include={
+                "direction", "lot_mode", "manual_lot", "risk_per_trade_pct", "exit_mode",
+                "sl_distance", "tp_distance", "reentry_mode", "max_reentry_after_sl",
+                "max_trades_per_day", "max_concurrent", "max_spread", "max_exposure_lots",
+                "daily_limit_unit"}),
+            "timeframe_trades_cap": cap,
+            "daily_loss_limit": str(budget), "daily_profit_target": str(target),
+            "daily_risk_used": str(used.quantize(Decimal("0.01"))),
+            "daily_risk_remaining": str(max(Decimal(0), budget - used).quantize(Decimal("0.01")))
+            if not (unbounded or exposure["unpriced"]) else None,
+            "trades_remaining": min(left, max(0, cap - taken)) if cap is not None else left,
+            "positions_remaining": max(
+                0, eff.max_concurrent - exposure["live_intents"] - len(outside)),
+            "exposure_lots_remaining": str(max(
+                Decimal(0), eff.max_exposure_lots - exposure["live_lots"] - outside_lots)),
+            "sides": sides,
+            "blocks": [{"gate": k, "detail": v} for k, v in blocks.items()],
+        }
+    return {"available": True, "profile": settings.strategy_profile,
+            "day_open_equity": str(anchor), "realized_today": str(exposure["realized"]),
+            "timeframes": frames}
 
 
 def settle_closures(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:

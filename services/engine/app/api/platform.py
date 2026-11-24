@@ -18,11 +18,13 @@ turning it on does not by itself expose it.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -40,6 +42,7 @@ from app.local_gold_exec import (
     ExecSignal,
     auto_lot,
     day_summary,
+    limits_view,
     plan_entry,
     performance,
     submit,
@@ -196,6 +199,10 @@ def _workspace(principal: Principal) -> Workspace:
 
 
 # --- authentication ----------------------------------------------------------
+
+
+# Historical research, read-only and kept apart from forward results.
+RESEARCH_SUMMARY = Path(__file__).parents[1] / "adaptive_research.json"
 
 
 class Credentials(BaseModel):
@@ -497,7 +504,8 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
     if body.auto_execute and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
         approval = pipeline.broker_first_execution_approval(workspace, store, _now())
         if (approval is None or body.mode not in ("SIMULATED", "MT5_DEMO")
-            or body.max_concurrent > approval.max_concurrent
+            or any(body.effective(frame).max_concurrent > approval.max_concurrent
+                   for frame in body.auto_timeframes)
             or any(not approval.current(_now(), mode=body.mode, timeframe=frame)
                    for frame in body.auto_timeframes)):
             raise HTTPException(403, "separate bound broker-first Demo execution approval required")
@@ -522,12 +530,18 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
                 403, f"a current native Demo execution session is required ({session})")
         if body.auto_execute:
             envelope = workspace.demo_execution_policy()
+            # What an entry is judged against, not only what was typed: presets and
+            # per-timeframe values meet the same owner envelope.
+            frames = [body.effective(frame) for frame in body.auto_timeframes]
             beyond = [name for name, wider in (
                 ("timeframes", not set(body.auto_timeframes) <= set(grant.timeframes)),
-                ("max_concurrent", body.max_concurrent > grant.max_concurrent),
-                ("max_trades_per_day", body.max_trades_per_day > envelope.max_trades_per_day),
-                ("max_exposure_lots", body.max_exposure_lots > envelope.max_exposure_lots),
-                ("manual_lot", body.lot_mode == "MANUAL" and body.manual_lot > grant.max_lot),
+                ("max_concurrent", any(e.max_concurrent > grant.max_concurrent for e in frames)),
+                ("max_trades_per_day",
+                 any(e.max_trades_per_day > envelope.max_trades_per_day for e in frames)),
+                ("max_exposure_lots",
+                 any(e.max_exposure_lots > envelope.max_exposure_lots for e in frames)),
+                ("manual_lot", any(e.lot_mode == "MANUAL" and e.manual_lot > grant.max_lot
+                                   for e in frames)),
             ) if wider]
             if beyond:
                 raise HTTPException(
@@ -1868,6 +1882,16 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         "agents": agents,
         "execution": {
             "settings": exec_settings.as_dict(),
+            "limits": _limits(workspace, store, ledger, broker, exec_settings, now),
+            "owner_policy": {
+                "max_cash_loss_per_order": str(session_policy.max_cash_loss_per_order),
+                "max_daily_loss": str(session_policy.max_daily_loss),
+                "max_trades_per_day": session_policy.max_trades_per_day,
+                "max_exposure_lots": str(session_policy.max_exposure_lots),
+                "max_lot": str(session_policy.max_lot),
+                "max_concurrent": session_policy.max_concurrent,
+                "current": session_policy.current(now),
+            } if session_policy is not None else None,
             "connection": connection,
             "kill_switch": ledger.killed(),
             "account": account,
@@ -1936,6 +1960,20 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
     }
 
 
+def _limits(workspace, store, ledger, broker, settings: ExecSettings, now) -> dict:
+    """The standing limits view. A read that fails is reported, never guessed."""
+    try:
+        return limits_view(
+            store=ledger, broker=broker, settings=settings, now=now,
+            candles={frame: journal.closed_candles(15)
+                     for frame, journal in workspace.journals().items() if journal is not None},
+            broker_first_approval=pipeline.broker_first_execution_approval(workspace, store, now)
+            if settings.mode == "MT5_DEMO" else None,
+        )
+    except Exception as exc:  # noqa: BLE001 - reported as unavailable
+        return {"available": False, "detail": type(exc).__name__, "timeframes": {}}
+
+
 def _market_data_state() -> dict:
     try:
         source = pipeline.market_data()
@@ -1948,6 +1986,20 @@ def _market_data_state() -> dict:
 def account_performance(request: Request) -> dict:
     _, principal = _session(request)
     return _performance(_workspace(principal))
+
+
+def _by_profile(orders: list[dict]) -> list[dict]:
+    """Closed trades by the profile that was in force, timeframe and account mode."""
+    groups: dict[tuple, list[Decimal]] = {}
+    for row in orders:
+        if (row["status"] == "CLOSED" and row["net"]
+            and row["origin"] != "DEMO_TRANSPORT_SMOKE"):
+            key = (row["profile"], row["timeframe"], row["account_mode"])
+            groups.setdefault(key, []).append(Decimal(row["net"]))
+    return [{"profile": key[0], "timeframe": key[1], "account_mode": key[2],
+             "closed_trades": len(nets), "wins": sum(net > 0 for net in nets),
+             "net": str(sum(nets, Decimal(0)).quantize(Decimal("0.01")))}
+            for key, nets in sorted(groups.items())]
 
 
 def _performance(workspace: Workspace) -> dict:
@@ -2005,6 +2057,8 @@ def _performance(workspace: Workspace) -> dict:
     return {
         "by_timeframe": per_timeframe,
         "by_account_mode": performance(ledger),
+        "by_profile": _by_profile(orders),
+        "research": json.loads(RESEARCH_SUMMARY.read_text()),
         "boundary": (
             "Forward and simulated outcomes only, recorded by this account's own execution "
             "ledger. Historical backtest results are reported separately and are never "

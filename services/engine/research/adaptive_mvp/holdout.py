@@ -64,7 +64,7 @@ def portfolio(mk, configs: dict, span, start=10_000.0, risk_pct=0.5) -> dict:
     def block(name):
         blocked[name] = blocked.get(name, 0) + 1
 
-    for t, tf, d, stop_d, tgt_d, vh in events:
+    for t, tf, d, stop_d, tgt_d, _vh in events:
         settle(t)
         if sim.weekend(t):
             continue
@@ -89,7 +89,8 @@ def portfolio(mk, configs: dict, span, start=10_000.0, risk_pct=0.5) -> dict:
         if realized <= -0.02 * anchor or realized >= 0.03 * anchor:
             block("DAILY_LIMIT")
             continue
-        lot = np.floor(anchor * risk_pct / 100 / (stop_d + sim.COMMISSION) / 100 / 0.01 + 1e-9) / 100
+        budget = anchor * risk_pct / 100
+        lot = np.floor(budget / (stop_d + sim.COMMISSION) / 100 / 0.01 + 1e-9) / 100
         if lot < 0.01:
             block("MIN_LOT")
             continue

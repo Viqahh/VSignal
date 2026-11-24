@@ -390,6 +390,12 @@ def test_default_build_capabilities_stay_off():
     ({"max_spread": "0.15"}, "BUY", None),
     ({"direction": "BUY_ONLY"}, "SELL", None),
     ({"direction": "SELL_ONLY"}, "BUY", None),
+    # Adaptive MVP: presets, per-timeframe values and risk sizing reach the same command.
+    ({"strategy_profile": "CONSERVATIVE"}, "BUY",
+     {"sl": "2692.20", "tp": "2712.20", "volume": "0.03"}),
+    ({"lot_mode": "RISK_PCT", "risk_per_trade_pct": "0.3"}, "BUY", {"volume": "0.07"}),
+    ({"lot_mode": "RISK_PCT", "risk_per_trade_pct": "2"}, "BUY", {"volume": "0.10"}),
+    ({"daily_limit_unit": "USD", "daily_loss_limit_usd": "3"}, "BUY", None),
 ])
 def test_saved_settings_reach_the_demo_command(native, overrides, direction, expected):
     ws, account = native["ws"], native["account"]
@@ -409,6 +415,19 @@ def test_saved_settings_reach_the_demo_command(native, overrides, direction, exp
     request = commands[0]["request"]
     for key, value in expected.items():
         assert Decimal(request[key]) == Decimal(value), (key, request[key])
+
+
+def test_per_timeframe_values_reach_the_demo_command_and_stay_inside_the_envelope(native):
+    ws = native["ws"]
+    started(native)
+    assert arm(native, lot_mode="MANUAL", m15={"manual_lot": "0.50"}).status_code == 403
+    assert arm(native, lot_mode="MANUAL", m15={"manual_lot": "0.02", "sl_distance": "3"}
+               ).status_code == 200
+    submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+           signal=signal(), now=NOW(), origin="AUTO")
+    request = commands_published(native)["commands"][0]["request"]
+    assert Decimal(request["volume"]) == Decimal("0.02")
+    assert Decimal(request["sl"]) == Decimal("2697.20")
 
 
 def test_concurrency_and_timeframe_limits_hold_inside_the_session(native):

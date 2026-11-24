@@ -607,7 +607,7 @@ def _risk_alerts(
 ) -> None:
     """One alert per trading day on which a daily risk limit actually bound."""
     summary = day_summary(store, now)
-    exec_settings = store.settings()
+    exec_settings = store.settings().effective("M15")
     realized = Decimal(summary["realized"])
     day = trading_day(now).isoformat()
     if summary["entries"] >= exec_settings.max_trades_per_day:
@@ -628,7 +628,10 @@ def _risk_alerts(
             subject="The account is down on the day",
             detail=(
                 f"Realized {realized} on {day}. The daily loss limit of "
-                f"{exec_settings.daily_loss_limit_pct}% is enforced by the entry gates."
+                + (f"{exec_settings.daily_loss_limit_usd} USD"
+                   if exec_settings.daily_limit_unit == "USD"
+                   else f"{exec_settings.daily_loss_limit_pct}%")
+                + " is enforced by the entry gates."
             ),
             now=now, context={"trade_day": day, "realized": str(realized)}, recorded=recorded,
         )

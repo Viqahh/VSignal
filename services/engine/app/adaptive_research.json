@@ -1,0 +1,99 @@
+{
+ "verdict": "NO_STRATEGY_PASSED",
+ "holdout": "2026-01-01..2026-11-20",
+ "timeframes": {
+  "M15": {
+   "baseline_2022_2025": {
+    "trades": 2197,
+    "win_rate_pct": 36.0,
+    "expectancy_r": -0.21,
+    "profit_factor": 0.71,
+    "max_drawdown_r": 469.4
+   },
+   "baseline_holdout_2026": {
+    "trades": 613,
+    "win_rate_pct": 37.7,
+    "expectancy_r": -0.156,
+    "profit_factor": 0.77,
+    "max_drawdown_r": 105.6
+   },
+   "preset_distances_2022_2025": {
+    "trades": 1821,
+    "win_rate_pct": 40.2,
+    "expectancy_r": -0.057,
+    "profit_factor": 0.91,
+    "max_drawdown_r": 131.5
+   },
+   "best_rejected": {
+    "name": "MTF+BREAKOUT + ATR3_2R",
+    "status": "REJECTED",
+    "holdout_2026": {
+     "trades": 194,
+     "win_rate_pct": 37.1,
+     "expectancy_r": 0.087,
+     "profit_factor": 1.13,
+     "max_drawdown_r": 16.1
+    },
+    "pooled_oos": {
+     "trades": 920,
+     "win_rate_pct": 38.8,
+     "expectancy_r": -0.003,
+     "profit_factor": 0.99,
+     "max_drawdown_r": 32.1
+    },
+    "failed_gates": [
+     "selected_was_eligible_candidate",
+     "holdout_win_rate",
+     "holdout_profit_factor",
+     "pooled_ci_low",
+     "positive_quarters"
+    ]
+   }
+  },
+  "H1": {
+   "baseline_2022_2025": {
+    "trades": 2277,
+    "win_rate_pct": 37.9,
+    "expectancy_r": -0.16,
+    "profit_factor": 0.77,
+    "max_drawdown_r": 368.2
+   },
+   "baseline_holdout_2026": {
+    "trades": 594,
+    "win_rate_pct": 40.7,
+    "expectancy_r": -0.077,
+    "profit_factor": 0.88,
+    "max_drawdown_r": 58.6
+   },
+   "preset_distances_2022_2025": {
+    "trades": 940,
+    "win_rate_pct": 42.6,
+    "expectancy_r": 0.005,
+    "profit_factor": 1.01,
+    "max_drawdown_r": 42.7
+   },
+   "best_rejected": {
+    "name": "MTF+BREAKOUT + FIX_TF",
+    "status": "REJECTED",
+    "holdout_2026": {
+     "trades": 114,
+     "win_rate_pct": 46.5,
+     "expectancy_r": 0.137,
+     "profit_factor": 1.25,
+     "max_drawdown_r": 10.4
+    },
+    "pooled_oos": {
+     "trades": 395,
+     "win_rate_pct": 44.8,
+     "expectancy_r": 0.093,
+     "profit_factor": 1.16,
+     "max_drawdown_r": 17.5
+    },
+    "failed_gates": [
+     "holdout_profit_factor",
+     "pooled_ci_low"
+    ]
+   }
+  }
+ }
+}

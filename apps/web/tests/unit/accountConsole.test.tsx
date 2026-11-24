@@ -39,6 +39,9 @@ const dashboard = (over: Partial<Dashboard> = {}): Dashboard => ({
       max_concurrent: 2, cooldown_minutes_after_tp: 60, max_reentry_after_sl: 1,
       close_after_24h: false, max_spread: "1.0", max_exposure_lots: "0.10",
       auto_execute: false, auto_timeframes: ["M15"],
+      strategy_profile: "CUSTOM", risk_per_trade_pct: "0.5", reentry_mode: "LIMITED",
+      daily_limit_unit: "PCT", daily_profit_target_usd: "100", daily_loss_limit_usd: "50",
+      m15: null, h1: null,
     },
     connection: {},
     kill_switch: true,
@@ -471,8 +474,113 @@ describe("account console", () => {
     expect(screen.getByLabelText("Mulai sesi")).toHaveProperty("disabled", true);
     expect(screen.getByLabelText("Batas posisi bersamaan")).toHaveProperty("disabled", false);
 
-    fireEvent.change(screen.getAllByRole("combobox")[2], { target: { value: "MANUAL" } });
+    fireEvent.change(screen.getByLabelText("Ukuran lot"), { target: { value: "MANUAL" } });
     expect(screen.getByLabelText("Lot manual")).toHaveProperty("disabled", false);
   });
-});
 
+  it("sends every adaptive control to the engine and disables what a mode ignores", async () => {
+    const board = ready();
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    const put = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const off = (label: string) =>
+      (screen.getByLabelText(label) as HTMLInputElement).disabled;
+
+    expect(off("Risiko per entri %")).toBe(true);
+    expect(off("Batas rugi harian USD")).toBe(true);
+    put("Ukuran lot", "RISK_PCT");
+    put("Satuan batas harian", "USD");
+    expect(off("Risiko per entri %")).toBe(false);
+    expect(off("Batas rugi harian USD")).toBe(false);
+    expect(off("Batas rugi harian %")).toBe(true);
+    expect(off("M15 lot manual")).toBe(true);
+    put("Risiko per entri %", "0.4");
+    put("Batas rugi harian USD", "25");
+    put("Target laba harian USD", "40");
+    put("Entri ulang", "RISK_LIMITED");
+    expect(off("Entri ulang setelah stop")).toBe(true);
+    put("M15 stop loss", "8");
+    put("M15 entri per hari", "1");
+    put("H1 arah", "SELL_ONLY");
+    put("H1 aturan keluar", "DYNAMIC");
+    expect(off("H1 stop loss")).toBe(true);
+    expect(off("M15 stop loss")).toBe(false);
+    fireEvent.click(screen.getByText("Simpan pengaturan eksekusi"));
+    await waitFor(() => expect(fetchMock.mock.calls.some(
+      ([url]) => String(url).includes("exec-settings"))).toBe(true));
+    const call = fetchMock.mock.calls.find(([url]) => String(url).includes("exec-settings"))!;
+    const sent = JSON.parse(String((call[1] as RequestInit).body));
+    expect(sent).toMatchObject({
+      strategy_profile: "CUSTOM", lot_mode: "RISK_PCT", risk_per_trade_pct: "0.4",
+      daily_limit_unit: "USD", daily_loss_limit_usd: "25", daily_profit_target_usd: "40",
+      reentry_mode: "RISK_LIMITED", sl_distance: "3.0", manual_lot: "0.01",
+      m15: { sl_distance: "8", max_trades_per_day: 1, direction: null },
+      h1: { direction: "SELL_ONLY", exit_mode: "DYNAMIC" },
+    });
+  });
+
+  it("locks preset-owned fields with the reason and restores them under CUSTOM", async () => {
+    const board = ready();
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    const profile = screen.getByLabelText("Profil strategi");
+    fireEvent.change(profile, { target: { value: "CONSERVATIVE" } });
+    for (const label of ["Ukuran lot", "Aturan keluar", "Entri ulang", "Jarak stop loss",
+      "M15 stop loss", "H1 arah"]) {
+      expect(screen.getByLabelText(label)).toHaveProperty("disabled", true);
+    }
+    expect(screen.getAllByText(/ditetapkan profil CONSERVATIVE/).length).toBeGreaterThan(5);
+    expect(screen.getByLabelText("Keterangan profil").textContent).toContain("bukan strategi");
+    expect(screen.getByLabelText("Eksekusi")).toHaveProperty("disabled", false);
+    fireEvent.change(profile, { target: { value: "CUSTOM" } });
+    expect(screen.getByLabelText("Jarak stop loss")).toHaveProperty("disabled", false);
+  });
+
+  it("shows effective limits, block reasons and that no strategy passed", async () => {
+    const board = ready();
+    const frame = {
+      enabled: true,
+      effective: {
+        direction: "BOTH" as const, lot_mode: "MANUAL" as const, manual_lot: "0.01",
+        risk_per_trade_pct: "0.5", exit_mode: "MANUAL" as const, sl_distance: "8",
+        tp_distance: "12", reentry_mode: "OFF" as const, max_reentry_after_sl: 1,
+        max_trades_per_day: 1, max_concurrent: 1, max_spread: "0.5", max_exposure_lots: "0.1",
+        daily_limit_unit: "PCT" as const,
+      },
+      timeframe_trades_cap: null, daily_loss_limit: "200.00", daily_profit_target: "300.00",
+      daily_risk_used: "10.00", daily_risk_remaining: "190.00", trades_remaining: 0,
+      positions_remaining: 1, exposure_lots_remaining: "0.09",
+      sides: {
+        BUY: { blocked: true, lot: "0.01", sl: null, tp: null },
+        SELL: { blocked: true, lot: null, sl: null, tp: null },
+      },
+      blocks: [{ gate: "Trades today", detail: "1 of 1 entries claimed today" }],
+    };
+    board.execution.limits = {
+      available: true, profile: "CONSERVATIVE", day_open_equity: "10000", realized_today: "-10",
+      timeframes: { M15: frame, H1: frame },
+    };
+    const r = {
+      trades: 10, win_rate_pct: 40, expectancy_r: -0.1, profit_factor: 0.8, max_drawdown_r: 9,
+    };
+    const row = {
+      baseline_2022_2025: r, baseline_holdout_2026: r, preset_distances_2022_2025: r,
+      best_rejected: {
+        name: "X", status: "REJECTED", holdout_2026: r, pooled_oos: r, failed_gates: ["pf"],
+      },
+    };
+    board.performance.research = {
+      verdict: "NO_STRATEGY_PASSED", holdout: "2026", timeframes: { M15: row, H1: row },
+    };
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    const text = screen.getByLabelText("Batas risiko efektif").textContent!;
+    expect(text).toContain("sisa risiko harian 190.00 dari 200.00");
+    expect(text).toContain("Trades today: 1 of 1 entries claimed today");
+    expect(text).toContain("Tidak ada strategi yang lulus");
+  });
+});
