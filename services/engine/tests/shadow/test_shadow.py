@@ -244,8 +244,8 @@ def test_frozen_candidates_are_current_future_dated_and_disabled_by_code_change(
 
 def test_shadow_cannot_reach_the_application_a_broker_or_the_network():
     allowed = {"research", "numpy"}
-    stdlib = {"argparse", "calendar", "bisect", "dataclasses", "datetime", "fcntl", "hashlib", "json",
-              "os", "pathlib", "sys", "__future__"}
+    stdlib = {"argparse", "calendar", "bisect", "dataclasses", "datetime", "fcntl", "hashlib",
+              "json", "os", "pathlib", "sys", "__future__"}
     for f in Path(run.__file__).parent.glob("*.py"):
         for node in ast.walk(ast.parse(f.read_text())):
             names = ([a.name for a in node.names] if isinstance(node, ast.Import)
