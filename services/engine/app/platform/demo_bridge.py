@@ -130,6 +130,168 @@ class BrokerFirstExecutionApproval(BaseModel):
                 and self.target == mode and timeframe in self.timeframes)
 
 
+DEMO_SESSION_MAX = timedelta(minutes=90)  # 4B-2: initial native session ceiling
+
+
+class DemoExecutionPolicy(BaseModel):
+    """The owner's pre-approved Demo execution envelope (4B-2).
+
+    Provisioned once by the owner, outside the app, as `demo-execution-policy.json`
+    (0600). Nothing in VSignal writes it. A native session can only narrow it.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["DEMO_EXECUTION_POLICY"]
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    timeframes: tuple[Literal["M15", "H1"], ...]
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_concurrent: int = Field(ge=1, le=2)
+    max_deviation_points: int = Field(ge=0, le=1000)
+    max_spread: Decimal = Field(gt=0)
+    max_session_minutes: int = Field(ge=1, le=90)
+    # Owner-approved cash envelope. Required, never defaulted: the engine enforces
+    # these at publication whatever the website settings say.
+    max_cash_loss_per_order: Decimal = Field(gt=0)
+    max_daily_loss: Decimal = Field(gt=0)
+    max_trades_per_day: int = Field(ge=1, le=50)
+    max_exposure_lots: Decimal = Field(gt=0, le=100)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (not self.timeframes or len(set(self.timeframes)) != len(self.timeframes)
+            or self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= timedelta(days=31)):
+            raise ValueError("invalid Demo execution policy")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_from_utc <= now <= self.valid_until_utc
+
+
+class DemoSessionGrant(BaseModel):
+    """One native, time-bounded Demo execution session, narrower than the policy.
+
+    Written by the launcher only after its independent cutoff is verified. The
+    engine and the host each read their own copy; the EA reads the terminal copy.
+    A grant never stands alone: the static send capabilities stay authoritative.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["DEMO_EXECUTION_SESSION"]
+    session_id: str = Field(pattern=r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$")
+    policy_review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    server: Literal["Monex-Demo"]
+    symbol: Literal["XAUUSD.m"]
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    timeframes: tuple[Literal["M15", "H1"], ...]
+    max_lot: Decimal = Field(gt=0, le=10)
+    max_concurrent: int = Field(ge=1, le=2)
+    entries_paused: bool = False
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (not self.timeframes or len(set(self.timeframes)) != len(self.timeframes)
+            or self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= DEMO_SESSION_MAX):
+            raise ValueError("invalid Demo execution session")
+        return self
+
+    def within(self, policy: DemoExecutionPolicy) -> bool:
+        """Never wider than the owner's envelope, in any dimension."""
+        return (self.user_id == policy.user_id and self.device_id == policy.device_id
+                and self.account_binding == policy.account_binding
+                and self.policy_review_id == policy.review_id
+                and policy.valid_from_utc <= self.valid_from_utc
+                and self.valid_until_utc <= policy.valid_until_utc
+                and self.valid_until_utc - self.valid_from_utc
+                <= timedelta(minutes=policy.max_session_minutes)
+                and set(self.timeframes) <= set(policy.timeframes)
+                and self.max_lot <= policy.max_lot
+                and self.max_concurrent <= policy.max_concurrent)
+
+
+ACTIVE_ORDER = ("RESERVED", "UNCERTAIN", "OPEN")
+
+
+def envelope_refusal(policy: DemoExecutionPolicy, grant: DemoSessionGrant, request: dict,
+                     orders: list[dict], day_entries: int, realized_today: Decimal,
+                     spec: SymbolSpec, point: Decimal,
+                     positions: tuple[BrokerPosition, ...]) -> str:
+    """Why a new Demo entry would leave the owner's cash envelope, or "" if it fits.
+
+    `orders` already holds this entry's own reservation. Exposure is the broker's
+    actual book (every position on the account, VSignal's or not) plus every ledger
+    intent the book does not show yet (RESERVED, UNCERTAIN, unreconciled OPEN). Each
+    item's planned loss is its stop distance widened by the approved slippage on
+    entry and on the stop, on its lot, plus round-trip commission. This is a
+    planning bound, not a guaranteed ceiling: a stop can fill beyond any slippage
+    allowance (gaps, fast markets), and swaps are not included.
+    """
+    slip = 2 * policy.max_deviation_points * point
+    volume = Decimal(str(request["volume"]))
+    if (Decimal(str(request["max_cash_loss"])) + spec.settled_commission(volume)
+            > policy.max_cash_loss_per_order):
+        return "MAX_CASH_LOSS_PER_ORDER"
+    shown = {position.intent_id for position in positions if position.intent_id}
+    exposure = [(position.lot, position.entry, position.sl) for position in positions]
+    for order in orders:
+        if order["status"] in ("RESERVED", "UNCERTAIN") or (
+                order["status"] == "OPEN" and order["intent_id"] not in shown):
+            exposure.append((Decimal(order["lot"]), order.get("planned_entry")
+                             or order.get("entry"), order.get("sl")))
+    if len(exposure) > grant.max_concurrent:
+        return "MAX_CONCURRENT"
+    if sum((lot for lot, _, _ in exposure), Decimal(0)) > policy.max_exposure_lots:
+        return "MAX_EXPOSURE_LOTS"
+    if day_entries > policy.max_trades_per_day:
+        return "MAX_TRADES_PER_DAY"
+    planned = Decimal(0)
+    for lot, entry, sl in exposure:
+        if not entry or not sl or Decimal(str(sl)) <= 0:
+            return "UNPRICED_OPEN_RISK"  # no stop, so no bound: fails closed
+        stop = abs(Decimal(str(entry)) - Decimal(str(sl))) + slip
+        planned += stop * lot * spec.contract_size + spec.settled_commission(lot)
+    if max(Decimal(0), -realized_today) + planned > policy.max_daily_loss:
+        return "MAX_DAILY_LOSS"
+    return ""
+
+
+def session_grant_state(
+    grant: DemoSessionGrant | None, policy: DemoExecutionPolicy | None, now: datetime, *,
+    user_id: str, device_id: str | None, account_binding: str | None,
+) -> str:
+    """`ACTIVE`, `PAUSED`, or why a session cannot send: one rule for engine and host."""
+    if grant is None:
+        return "NO_SESSION"
+    if policy is None:
+        return "NO_POLICY"
+    if not policy.current(now) or not grant.within(policy):
+        return "OUTSIDE_POLICY"
+    if now < grant.valid_from_utc:
+        return "NOT_STARTED"
+    if now > grant.valid_until_utc:
+        return "EXPIRED"
+    if (grant.user_id != user_id or (device_id is not None and grant.device_id != device_id)
+            or (account_binding is not None and grant.account_binding != account_binding)):
+        return "BINDING_MISMATCH"
+    return "PAUSED" if grant.entries_paused else "ACTIVE"
+
+
 class DemoUatApproval(BaseModel):
     """Owner-installed authorization for exactly one canonical Demo decision."""
 
@@ -373,10 +535,16 @@ class DemoCommands:
             """)
             db.execute("INSERT OR IGNORE INTO demo_uat_claims_v2 "
                        "SELECT user_id, review_id, intent_id FROM demo_uat_claims")
+            # 4B-2: the native session an ordinary command was created under. Set
+            # once at creation and never rewritten; NULL means no session (UAT,
+            # smoke, or legacy), which the publisher never delivers as ordinary.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(demo_commands)")}
+            if "session_id" not in columns:
+                db.execute("ALTER TABLE demo_commands ADD COLUMN session_id TEXT")
 
     def queue(self, intent_id: str, request: dict, now: datetime,
               review_id: str | None = None,
-              expires_at: datetime | None = None) -> str:
+              expires_at: datetime | None = None, session_id: str | None = None) -> str:
         if (request.get("uat_only") == "1") != (review_id is not None):
             raise BrokerUnavailable("Demo UAT command lacks a one-order claim")
         command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
@@ -391,10 +559,12 @@ class DemoCommands:
                     db.execute("INSERT INTO demo_uat_claims_v2 VALUES (?, ?, ?)",
                                (self.user_id, review_id, intent_id))
                 db.execute(
-                    "INSERT INTO demo_commands VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                    "INSERT INTO demo_commands (user_id, command_id, intent_id, created_utc, "
+                    "expires_utc, request_json, receipt_json, session_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
                     (self.user_id, command_id, intent_id, now.isoformat(),
                      min(now + COMMAND_LIFETIME, expires_at or now + COMMAND_LIFETIME).isoformat(),
-                     json.dumps(request, sort_keys=True)),
+                     json.dumps(request, sort_keys=True), session_id),
                 )
             except sqlite3.IntegrityError as exc:
                 raise BrokerUnavailable("Demo command or one-order UAT claim already exists") from exc
@@ -403,26 +573,27 @@ class DemoCommands:
     def pending(self, now: datetime) -> list[dict]:
         with self.connect() as db:
             rows = db.execute(
-                "SELECT command_id, intent_id, created_utc, expires_utc, request_json "
-                "FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
+                "SELECT command_id, intent_id, created_utc, expires_utc, request_json, "
+                "session_id FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
                 "ORDER BY created_utc LIMIT 10", (self.user_id,),
             ).fetchall()
         return [dict(command_id=key, intent_id=intent, created_utc=created,
-                     expires_utc=expires, request=json.loads(raw))
-                for key, intent, created, expires, raw in rows
+                     expires_utc=expires, request=json.loads(raw), session_id=session)
+                for key, intent, created, expires, raw, session in rows
                 if datetime.fromisoformat(expires) >= now]
 
     def row(self, command_id: str) -> dict | None:
         with self.connect() as db:
             row = db.execute(
-                "SELECT intent_id, created_utc, expires_utc, request_json, receipt_json "
-                "FROM demo_commands WHERE user_id=? AND command_id=?",
+                "SELECT intent_id, created_utc, expires_utc, request_json, receipt_json, "
+                "session_id FROM demo_commands WHERE user_id=? AND command_id=?",
                 (self.user_id, command_id),
             ).fetchone()
         if row is None:
             return None
         return dict(intent_id=row[0], created_utc=row[1], expires_utc=row[2],
-                    request=json.loads(row[3]), receipt=json.loads(row[4]) if row[4] else None)
+                    request=json.loads(row[3]), receipt=json.loads(row[4]) if row[4] else None,
+                    session_id=row[5])
 
     def for_intent(self, intent_id: str) -> dict | None:
         command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
@@ -499,6 +670,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     now: datetime
     uat_approval: DemoUatApproval | None = None
     smoke_approval: DemoSmokeApproval | None = None
+    session_id: str | None = None  # 4B-2: stamped on ordinary commands at creation
     provenance = "MT5_DEMO"
 
     def spec(self) -> SymbolSpec:
@@ -622,6 +794,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             review_id=(self.smoke_approval.review_id if self.smoke_approval else
                        self.uat_approval.review_id if self.uat_approval else None),
             expires_at=self.smoke_approval.valid_until_utc if self.smoke_approval else None,
+            session_id=None if payload.get("uat_only") == "1" else self.session_id,
         )
         return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
 
@@ -654,7 +827,7 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             "tick_size": str(raw_spec.tick_size),
             "comment": intent_comment(intent_id), "type_time": "ORDER_TIME_GTC",
             "type_filling": filling,
-        }, now)
+        }, now, session_id=self.session_id)
         return None
 
     def quote(self):

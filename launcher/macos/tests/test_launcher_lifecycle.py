@@ -106,5 +106,53 @@ class NativeLaunch(unittest.TestCase):
             self.assertIn("app opened at", log)
             self.assertIn("ERROR: Set VSIGNAL_RUNTIME_DIR", log)
 
+
+class DemoSessionStop(unittest.TestCase):
+    def test_stop_vsignal_ends_a_demo_session_before_stopping_services(self):
+        body = function("cmd_stop")
+        end = body.index("demo_py end --reason STOP_VSIGNAL")
+        self.assertLess(end, body.index("stop_one agent"))
+        self.assertIn("demo_session_active &&", body)
+
+
+
+class DemoCapableColdStart(unittest.TestCase):
+    """4B-2: a reviewed Demo-capable build starts on the owner's policy alone, with
+    the kill switch still engaged and no authorization claimed."""
+
+    def run_check(self, armed: str, verifier_rc: int, bridge: str = "readonly"):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "py"
+            stub.write_text(f'#!/bin/sh\necho "verifier $*"\nexit {verifier_rc}\n')
+            stub.chmod(0o755)
+            script = (PRELUDE + "typeset -ga SCRUB=()\n" + function("check_demo_capable_cold_start")
+                      + f'PY={stub}; RES=/res; RUNTIME={tmp}; STATE=/state\n'
+                      + f'VSIGNAL_MT5_DEMO_BRIDGE={bridge}\n'
+                      + 'VSIGNAL_MT5_DEMO_BINDING=' + "a" * 32 + '\n'
+                      + 'VSIGNAL_MT5_DEMO_LOGIN=1004819258\n'
+                      + 'check_demo_capable_cold_start "$1"; print -r -- "STARTED"\n')
+            return zsh(script, "zsh", armed)  # -c: the first argument is $0
+
+    def test_only_the_owner_policy_lets_a_capable_build_start(self):
+        both = "DEMO_SEND_AUTHORIZED=True\nHOST_DEMO_COMMAND_AUTHORIZED=True"
+        ok = self.run_check(both, 0)
+        self.assertIn("STARTED", ok.stdout)
+        self.assertIn("verifier /res/verify_demo_authorization.py --policy /state/workspaces", ok.stdout)
+        self.assertIn("kill switch engaged", ok.stdout)
+        for armed, rc, bridge in ((both, 1, "readonly"),       # no current owner policy
+                                  (both, 0, "off"),            # account not observed
+                                  ("DEMO_SMOKE_SEND_REVIEW_ID='x'", 0, "readonly"),
+                                  ("HOST_MOBILE_SEND_AUTHORIZED=True", 0, "readonly")):
+            refused = self.run_check(armed, rc, bridge)
+            self.assertIn("FAIL:", refused.stdout)
+            self.assertNotIn("STARTED", refused.stdout)
+
+    def test_the_cold_start_claims_no_authorization_and_keeps_the_kill_switch(self):
+        self.assertNotIn("AUTHORIZED=1", function("check_demo_capable_cold_start"))
+        self.assertNotIn("AUTHORIZED=1", function("check_runtime_sending_off"))
+        start = function("cmd_start")
+        self.assertLess(start.index("check_runtime_sending_off"), start.index("engage_kill_switch"))
+
+
 if __name__ == "__main__":
     unittest.main()

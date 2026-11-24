@@ -54,11 +54,14 @@ async function call<T>(action: string, body?: unknown): Promise<T> {
 const BADGE_FOR: Record<string, "good" | "bad" | "warn" | "flat"> = {
   RUNNING: "good", LIVE: "good", VERIFIED: "good", OPEN: "good",
   DEGRADED: "warn", NOT_REPORTING: "warn", STALE: "warn", UNCERTAIN: "warn",
-  READY: "flat", PAUSED: "warn", OFF: "flat",
+  READY: "flat", PAUSED: "warn", OFF: "flat", ARMED: "warn", EXPIRED: "bad",
   BLOCKED: "bad", REVOKED: "bad", MISMATCH: "bad", UNAVAILABLE: "bad", REJECTED: "bad",
   STOPPED: "flat",
 };
 const badge = (value: string | null | undefined) => BADGE_FOR[value ?? ""] ?? "flat";
+const wib = (value: string | null | undefined) => value
+  ? new Date(value).toLocaleString("id-ID", { timeZone: "Asia/Jakarta", dateStyle: "short", timeStyle: "short" })
+  : "—";
 
 type SmokePreview = {
   account_masked: string; server: string; symbol: string; side: "BUY" | "SELL";
@@ -476,6 +479,26 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
               ? "Simulasi: tidak ada order yang dikirim ke broker."
               : `Kesiapan kirim Demo: engine ${execution.status.send.engine_verified ? "terverifikasi" : "belum terverifikasi"}; host dan EA belum terverifikasi dari sini. ${execution.status.armed ? "Aktif (armed) bukan bukti order dapat terkirim." : ""}`}
           </p>
+        )}
+        {execution.session && (
+          <div className="mb-2 rounded-md border border-border p-2 text-xs" aria-label="Sesi eksekusi Demo">
+            <p>
+              <strong>Sesi eksekusi Demo: {execution.session.state}</strong>
+              {execution.session.session_id
+                ? ` · ${execution.session.session_id} · berakhir ${wib(execution.session.valid_until_utc)} WIB · ${execution.session.timeframes.join(", ")} · maks ${execution.session.max_lot} lot, ${execution.session.max_concurrent} posisi`
+                : " · tidak ada sesi aktif"}
+              {execution.session.policy
+                ? ` · kebijakan ${execution.session.policy.review_id} (${execution.session.policy.account_masked}) s.d. ${wib(execution.session.policy.valid_until_utc)} WIB`
+                : ""}
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Kesiapan — engine: {execution.session.readiness.engine}; host: {execution.session.readiness.host === "UNKNOWN" ? "belum diketahui" : execution.session.readiness.host}; EA: {execution.session.readiness.ea === "UNKNOWN" ? "belum diketahui" : execution.session.readiness.ea}. Status tidak diketahui tidak pernah berarti terverifikasi.
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              {execution.session.instructions
+                ?? "Sesi dimulai, dijeda dan diakhiri hanya dari VSignal.app. Tombol Mulai di halaman ini hanya mengaktifkan entri di dalam sesi yang sudah berlaku."}
+            </p>
+          </div>
         )}
         <p className="mb-2 text-xs text-muted-foreground" aria-label="Persetujuan Demo">
           {execution.authorization
@@ -901,6 +924,11 @@ const NUMBERS: { key: keyof ExecSettings; label: string; step?: string }[] = [
   { key: "max_exposure_lots", label: "Batas eksposur (lot)", step: "0.01" },
 ];
 
+// A setting the selected mode does not use is shown disabled, never silently applied.
+const inactive = (key: keyof ExecSettings, draft: ExecSettings): boolean =>
+  (key === "manual_lot" && draft.lot_mode !== "MANUAL")
+  || ((key === "tp_distance" || key === "sl_distance") && draft.exit_mode === "DYNAMIC");
+
 function Settings({ settings, busy, demoReady, onSave }: {
   settings: ExecSettings;
   busy: boolean;
@@ -945,22 +973,26 @@ function Settings({ settings, busy, demoReady, onSave }: {
           options={["BROKER_HOURS", "CUSTOM"]}
           onChange={(value) => set("session_mode", value as ExecSettings["session_mode"])} />
         <label className="flex flex-col gap-1 text-sm">
-          <span>Jendela sesi (Asia/Jakarta)</span>
+          <span>Jendela sesi (Asia/Jakarta){draft.session_mode !== "CUSTOM" ? " — tidak dipakai pada BROKER_HOURS" : ""}</span>
           <span className="flex gap-2">
-            <input type="time" value={draft.session_start}
+            <input type="time" value={draft.session_start} aria-label="Mulai sesi"
+              disabled={draft.session_mode !== "CUSTOM"}
               onChange={(event) => set("session_start", event.target.value)}
-              className={`${control} w-full border border-border bg-background`} />
-            <input type="time" value={draft.session_end}
+              className={`${control} w-full border border-border bg-background disabled:opacity-50`} />
+            <input type="time" value={draft.session_end} aria-label="Akhir sesi"
+              disabled={draft.session_mode !== "CUSTOM"}
               onChange={(event) => set("session_end", event.target.value)}
-              className={`${control} w-full border border-border bg-background`} />
+              className={`${control} w-full border border-border bg-background disabled:opacity-50`} />
           </span>
         </label>
         {NUMBERS.map((field) => (
           <label key={field.key} className="flex flex-col gap-1 text-sm">
-            <span>{field.label}</span>
+            <span>{field.label}{inactive(field.key, draft) ? " — tidak dipakai pada mode ini" : ""}</span>
             <input
               type="number"
+              aria-label={field.label}
               step={field.step}
+              disabled={inactive(field.key, draft)}
               value={String(draft[field.key])}
               onChange={(event) =>
                 set(
@@ -970,7 +1002,7 @@ function Settings({ settings, busy, demoReady, onSave }: {
                     : event.target.value) as ExecSettings[typeof field.key],
                 )
               }
-              className={`${control} border border-border bg-background`}
+              className={`${control} border border-border bg-background disabled:opacity-50`}
             />
           </label>
         ))}

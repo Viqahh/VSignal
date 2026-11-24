@@ -703,6 +703,8 @@ def main(argv: list[str] | None = None) -> int:
         terminal_bridge = TerminalBridge(
             backend, args.mt5_files, binding, login,
             mobile_id=os.environ.get("VSIGNAL_MT5_MOBILE_ID", ""),
+            # The host's own copy of the native session grant, written by the launcher.
+            session_path=args.state.parent / "demo-execution-session.json",
         )
     pipeline = Pipeline(
         backend, SyntheticCapture() if args.synthetic_capture else Mt5FileCapture(args.mt5_files),

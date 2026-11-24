@@ -40,3 +40,21 @@ def test_manual_close_uses_owned_entry_not_exit_deal_magic():
     assert 'EntryFeeShare((ulong)HistoryDealGetInteger(ticket,DEAL_POSITION_ID)' in export
     assert 'HistoryDealGetInteger(ticket, DEAL_MAGIC)' not in export
     assert 'HistoryDealGetInteger(deal, DEAL_MAGIC) != VSIGNAL_MAGIC' in SOURCE
+
+
+def test_send_build_requires_the_native_session_immediately_before_the_claim():
+    gate = SOURCE.index("#ifdef VSIGNAL_DEMO_ORDER_SEND")
+    session_fn = SOURCE.index("bool SessionAllows(")
+    assert gate < session_fn < SOURCE.index("#endif", gate)
+    check = SOURCE.index('if(!SessionAllows(body, closing)) { Refuse(id, "SESSION_NOT_CURRENT")')
+    claim = SOURCE.index('Publish("VSignalDemoClaim.part"')
+    send = SOURCE.index("OrderSend(request,result)")
+    assert check < claim < send
+    for rule in ('id != Field(body,"session_id")',
+                 'Field(session,"account_binding") != AccountBinding',
+                 'TimeGMT() > (datetime)StringToInteger(Field(session,"expires_epoch"))',
+                 'return closing || Field(session,"entries") == "1";'):
+        assert rule in SOURCE
+    # The no-send build still compiles OrderSend out and keeps ReadOnlyOnly true.
+    assert "#ifndef VSIGNAL_DEMO_ORDER_SEND\n   return;" in SOURCE
+    assert "input bool ReadOnlyOnly = true" in SOURCE

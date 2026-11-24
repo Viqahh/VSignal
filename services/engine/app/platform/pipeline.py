@@ -169,9 +169,11 @@ def broker_for(
                 raise BrokerUnavailable("No current Demo execution authorization")
             if not platform.agent_bound(workspace.user_id, approval.device_id, datetime.now(UTC)):
                 raise BrokerUnavailable("Approved Demo host is not reporting")
+            grant = workspace.demo_session_grant()
             return Mt5DemoBroker(
                 workspace.demo_state_path(), DemoCommands(platform.open, workspace.user_id),
                 approval, approval.device_id, datetime.now(UTC),
+                session_id=grant.session_id if grant else None,
             )
         path = workspace.mt5_account_path()
         if not path.exists():

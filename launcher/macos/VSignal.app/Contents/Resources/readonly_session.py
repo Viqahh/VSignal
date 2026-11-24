@@ -197,43 +197,91 @@ def max_minutes() -> int:
 
 # --- cutoff job --------------------------------------------------------------
 
-def install_watcher() -> None:
-    """Copy this module beside the state and register it with launchd."""
-    copy = support() / "readonly_session.py"
-    shutil.copyfile(__file__, copy)
-    os.chmod(copy, 0o600)
-    env = {k: os.environ[k] for k in (
-        "PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
-        "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
-    ) if k in os.environ}
-    log_path().parent.mkdir(parents=True, exist_ok=True)
-    plist_path().parent.mkdir(parents=True, exist_ok=True)
-    with open(plist_path(), "wb") as fh:
+WATCHER_ENV = ("PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
+               "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
+               "VSIGNAL_MT5_FILES")
+
+
+def register_job(label: str, plist: Path, log_file: Path, modules: tuple[Path, ...]) -> None:
+    """Copy the job's modules beside the state, register them with launchd and wait
+    for the first `OK`. The first module is the program; the rest are its imports.
+    Raises Refused when the job cannot be confirmed (callers then grant nothing)."""
+    copies = []
+    for module in modules:
+        copy = support() / module.name
+        shutil.copyfile(module, copy)
+        os.chmod(copy, 0o600)
+        copies.append(copy)
+    env = {k: os.environ[k] for k in WATCHER_ENV if k in os.environ}
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    with open(plist, "wb") as fh:
         plistlib.dump({
-            "Label": LABEL, "ProgramArguments": [sys.executable, str(copy), "watch"],
+            "Label": label, "ProgramArguments": [sys.executable, str(copies[0]), "watch"],
             "WorkingDirectory": os.getcwd(), "EnvironmentVariables": env,
             "StartInterval": 60, "RunAtLoad": True,
-            "StandardOutPath": str(log_path()), "StandardErrorPath": str(log_path()),
+            "StandardOutPath": str(log_file), "StandardErrorPath": str(log_file),
         }, fh)
-    mark = log_path().stat().st_size if log_path().exists() else 0
-    run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist_path())],
+    mark = log_file.stat().st_size if log_file.exists() else 0
+    run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)],
         capture_output=True, check=True)
     for _ in range(20):
-        if log_path().exists() and '"event": "OK"' in log_path().read_text()[mark:]:
+        if log_file.exists() and '"event": "OK"' in log_file.read_text()[mark:]:
             return
         time.sleep(1)
     raise Refused("the cutoff job did not report OK")
 
 
+def unregister_job(label: str, plist: Path) -> None:
+    plist.unlink(missing_ok=True)
+    run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+
+
+def install_watcher() -> None:
+    """Copy this module beside the state and register it with launchd."""
+    register_job(LABEL, plist_path(), log_path(), (Path(__file__),))
+
+
 def remove_watcher() -> None:
-    plist_path().unlink(missing_ok=True)
-    run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], capture_output=True)
+    unregister_job(LABEL, plist_path())
 
 
 # --- commands ----------------------------------------------------------------
 
-def start(minutes: int) -> dict:
+def owner_template() -> dict:
+    """The owner-placed monitoring policy template: proofs and bounds, no window."""
+    try:
+        info = os.lstat(template_path())
+    except OSError:
+        raise Refused("no owner-placed policy template") from None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077):
+        raise Refused("the policy template must be an owner-only regular file (0600)")
+    template = json.loads(template_path().read_text())
+    if any(field in template for field in WINDOW_FIELDS):
+        raise Refused("the policy template must not carry a window or identifiers")
+    return template
+
+
+def checked_drift(template: dict) -> float:
+    drift = ntp_offset()
+    if drift >= float(template.get("max_host_clock_drift_seconds", 0)):
+        raise Refused(f"host clock drift {drift:.3f}s exceeds the approved bound")
+    return drift
+
+
+def monitoring_policies(template: dict, session_id: str, start, end, timeframes) -> dict:
+    """Separately authorized M15/H1 monitoring approvals for one session window."""
     from app.local_gold import ApprovedPolicy
+
+    return {tf: ApprovedPolicy.model_validate({
+        **template, "approval_id": f"owner-session-{session_id}-{tf}", "timeframe": tf,
+        "valid_from_utc": start, "valid_until_utc": end,
+        "host_clock_proof_id": f"ntp-time.apple.com-{session_id}",
+    }) for tf in timeframes}
+
+
+def start(minutes: int) -> dict:
     from app.platform.demo_bridge import ReadOnlyFullBookApproval
 
     if not 1 <= minutes <= max_minutes():
@@ -254,30 +302,15 @@ def start(minutes: int) -> dict:
         if db.execute("SELECT 1 FROM user_settings WHERE user_id=? AND key LIKE 'monitoring:%' "
                       "AND value!='OFF'", (user,)).fetchone():
             raise Refused("monitoring must be OFF before a new session")
-    try:
-        info = os.lstat(template_path())
-    except OSError:
-        raise Refused("no owner-placed policy template") from None
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) & 0o077):
-        raise Refused("the policy template must be an owner-only regular file (0600)")
-    template = json.loads(template_path().read_text())
-    if any(field in template for field in WINDOW_FIELDS):
-        raise Refused("the policy template must not carry a window or identifiers")
+    template = owner_template()
     now = now_utc().replace(microsecond=0)
     book = fresh_book(now)
-    drift = ntp_offset()
-    if drift >= float(template.get("max_host_clock_drift_seconds", 0)):
-        raise Refused(f"host clock drift {drift:.3f}s exceeds the approved bound")
+    drift = checked_drift(template)
     end = now + timedelta(minutes=minutes)
     session_id = now.strftime("%Y%m%dT%H%M%SZ")
     if session_id in used_session_ids():
         raise Refused("session identifier already used")
-    policies = {tf: ApprovedPolicy.model_validate({
-        **template, "approval_id": f"owner-session-{session_id}-{tf}", "timeframe": tf,
-        "valid_from_utc": now, "valid_until_utc": end,
-        "host_clock_proof_id": f"ntp-time.apple.com-{session_id}",
-    }) for tf in TIMEFRAMES}
+    policies = monitoring_policies(template, session_id, now, end, TIMEFRAMES)
     full_book = ReadOnlyFullBookApproval(
         scope="READ_ONLY_FULL_BOOK", user_id=user, device_id=device,
         account_binding=book["account_binding"], account_masked=book["login_masked"],
