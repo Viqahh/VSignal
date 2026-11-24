@@ -158,6 +158,12 @@ class DemoExecutionPolicy(BaseModel):
     max_deviation_points: int = Field(ge=0, le=1000)
     max_spread: Decimal = Field(gt=0)
     max_session_minutes: int = Field(ge=1, le=90)
+    # Owner-approved cash envelope. Required, never defaulted: the engine enforces
+    # these at publication whatever the website settings say.
+    max_cash_loss_per_order: Decimal = Field(gt=0)
+    max_daily_loss: Decimal = Field(gt=0)
+    max_trades_per_day: int = Field(ge=1, le=50)
+    max_exposure_lots: Decimal = Field(gt=0, le=100)
 
     @model_validator(mode="after")
     def bounded(self):
@@ -217,6 +223,38 @@ class DemoSessionGrant(BaseModel):
                 and set(self.timeframes) <= set(policy.timeframes)
                 and self.max_lot <= policy.max_lot
                 and self.max_concurrent <= policy.max_concurrent)
+
+
+ACTIVE_ORDER = ("RESERVED", "UNCERTAIN", "OPEN")
+
+
+def envelope_refusal(policy: DemoExecutionPolicy, grant: DemoSessionGrant, request: dict,
+                     orders: list[dict], day_entries: int, realized_today: Decimal,
+                     contract_size: Decimal) -> str:
+    """Why a new Demo entry would leave the owner's cash envelope, or "" if it fits.
+
+    `orders` already holds this entry's own reservation, so every count and sum
+    below includes it. Planned risk is entry-to-stop on the planned lot.
+    """
+    if Decimal(str(request["max_cash_loss"])) > policy.max_cash_loss_per_order:
+        return "MAX_CASH_LOSS_PER_ORDER"
+    active = [order for order in orders if order["status"] in ACTIVE_ORDER]
+    if len(active) > grant.max_concurrent:
+        return "MAX_CONCURRENT"
+    if sum((Decimal(order["lot"]) for order in active), Decimal(0)) > policy.max_exposure_lots:
+        return "MAX_EXPOSURE_LOTS"
+    if day_entries > policy.max_trades_per_day:
+        return "MAX_TRADES_PER_DAY"
+    planned = Decimal(0)
+    for order in active:
+        entry = order.get("planned_entry") or order.get("entry")
+        if not entry or not order.get("sl"):
+            return "UNPRICED_OPEN_RISK"  # cannot bound it, so it fails closed
+        stop = abs(Decimal(entry) - Decimal(order["sl"]))
+        planned += stop * Decimal(order["lot"]) * contract_size
+    if max(Decimal(0), -realized_today) + planned > policy.max_daily_loss:
+        return "MAX_DAILY_LOSS"
+    return ""
 
 
 def session_grant_state(

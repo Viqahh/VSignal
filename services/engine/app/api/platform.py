@@ -517,13 +517,21 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
             grant, workspace.demo_execution_policy(), _now(), user_id=principal.user_id,
             device_id=approval.device_id, account_binding=approval.account_binding,
         )
-        if session not in ("ACTIVE", "PAUSED") or (body.auto_execute and (
-                session != "ACTIVE"
-                or not set(body.auto_timeframes) <= set(grant.timeframes)
-                or body.max_concurrent > grant.max_concurrent
-                or (body.lot_mode == "MANUAL" and body.manual_lot > grant.max_lot))):
+        if session not in ("ACTIVE", "PAUSED") or (body.auto_execute and session != "ACTIVE"):
             raise HTTPException(
                 403, f"a current native Demo execution session is required ({session})")
+        if body.auto_execute:
+            envelope = workspace.demo_execution_policy()
+            beyond = [name for name, wider in (
+                ("timeframes", not set(body.auto_timeframes) <= set(grant.timeframes)),
+                ("max_concurrent", body.max_concurrent > grant.max_concurrent),
+                ("max_trades_per_day", body.max_trades_per_day > envelope.max_trades_per_day),
+                ("max_exposure_lots", body.max_exposure_lots > envelope.max_exposure_lots),
+                ("manual_lot", body.lot_mode == "MANUAL" and body.manual_lot > grant.max_lot),
+            ) if wider]
+            if beyond:
+                raise HTTPException(
+                    403, "settings exceed the owner-approved Demo envelope: " + ", ".join(beyond))
         try:
             demo_bridge.Mt5DemoBroker(
                 workspace.demo_state_path(),
@@ -1126,8 +1134,9 @@ def agent_demo_commands(request: Request) -> dict:
     # 4B-2: ordinary sending additionally needs a current native session grant,
     # narrower than the owner's policy and bound to this user, host and account.
     session_grant = workspace.demo_session_grant()
+    session_policy = workspace.demo_execution_policy()
     session_state = demo_bridge.session_grant_state(
-        session_grant, workspace.demo_execution_policy(), now, user_id=principal.user_id,
+        session_grant, session_policy, now, user_id=principal.user_id,
         device_id=approval.device_id, account_binding=approval.account_binding,
     )
     ordinary_current = ordinary_current and session_state in ("ACTIVE", "PAUSED")
@@ -1257,6 +1266,16 @@ def agent_demo_commands(request: Request) -> dict:
                 return False
         if request.get("uat_only") != "1":
             if session_state != "ACTIVE":  # a paused session publishes no new entry
+                return False
+            # The owner's cash envelope, re-checked here whatever the settings say.
+            try:
+                summary = day_summary(ledger, now)
+                if demo_bridge.envelope_refusal(
+                        session_policy, session_grant, request, ledger.orders(500),
+                        int(summary["entries"]), Decimal(summary["realized"]),
+                        Decimal(str(terminal._data["symbol_spec"]["contract_size"]))):
+                    return False
+            except (KeyError, InvalidOperation, TypeError, ValueError):
                 return False
             owned = next((item for item in ledger.orders(500)
                           if item["intent_id"] == row["intent_id"]), None)

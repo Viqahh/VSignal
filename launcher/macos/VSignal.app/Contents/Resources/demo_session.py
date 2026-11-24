@@ -25,6 +25,8 @@ Authorization model (one owner policy, one narrower session):
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import secrets
@@ -39,6 +41,9 @@ from readonly_session import Refused  # noqa: E402
 
 LABEL = "com.vsignal.demo-session"
 SESSION_MAX_MINUTES = 90
+# STARTING: cutoff registered, no grant yet, zero send authority. A start that
+# has not finished within this bound is ended by the cutoff itself.
+STARTUP_SECONDS = 120
 
 
 def record_path() -> Path:
@@ -75,8 +80,24 @@ def workspace_of(user: str):
 
 
 def grant_files(ws) -> tuple[Path, ...]:
+    """Every file a session writes: execution grants and its M15/H1 monitoring approvals."""
+    mirror = rs.state_dir() / "approvals"
     return (ws.demo_session_grant_path(), host_grant_path(), ws.demo_approval_path(),
-            ws.broker_first_execution_path())
+            ws.broker_first_execution_path(), ws.policy_path("M15"), ws.policy_path("H1"),
+            mirror / "approval-M15.json", mirror / "approval-H1.json")
+
+
+@contextlib.contextmanager
+def session_lock():
+    """Start, pause, end and the cutoff never interleave."""
+    rs.support().mkdir(parents=True, exist_ok=True)
+    fd = os.open(rs.support() / "demo-session.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def append_ledger(record: dict) -> None:
@@ -122,6 +143,38 @@ def summary() -> dict:
 
 
 def start(minutes: int | None = None) -> dict:
+    """Preflight and STARTING record under the lock; the cutoff is confirmed with the
+    lock released (its own first pass takes it); grants are written under the lock
+    again, only if this session is still the STARTING one."""
+    with session_lock():
+        plan = _prepare(minutes)
+    record = plan["record"]
+    try:
+        rs.register_job(LABEL, plist_path(), log_path(),
+                        (Path(__file__).resolve(), Path(rs.__file__).resolve()))
+    except Exception as failure:
+        with session_lock():
+            rs.unregister_job(LABEL, plist_path())
+            record_path().unlink(missing_ok=True)
+        raise Refused(f"cutoff not verified ({failure}); nothing was granted") from failure
+    with session_lock():
+        current = json.loads(record_path().read_text()) if record_path().exists() else {}
+        if current.get("session_id") != record["session_id"] or current.get("phase") != "STARTING":
+            raise Refused("the session was ended before its grants were written")
+        # The cutoff is live: only now does any grant exist. All or nothing.
+        try:
+            for path, text in plan["files"]:
+                rs.write_private(path, text, exclusive=True)
+            record["phase"] = "ACTIVE"
+            rs.write_private(record_path(), json.dumps(record))
+        except Exception as failure:
+            _end("STARTUP_FAILED")
+            raise Refused(f"grants could not be completed ({failure}); rolled back") from failure
+        append_ledger({"event": "STARTED", **record})
+        return record
+
+
+def _prepare(minutes: int | None) -> dict:
     from app.platform.demo_bridge import (
         BrokerFirstExecutionApproval,
         DemoApproval,
@@ -148,6 +201,10 @@ def start(minutes: int | None = None) -> dict:
     book = rs.fresh_book(now)
     if book["login_masked"] != policy.account_masked:
         raise Refused("the terminal account differs from the policy")
+    # The same separately authorized M15/H1 monitoring approvals a read-only
+    # session uses, from the owner's template, for this session's window only.
+    template = rs.owner_template()
+    rs.checked_drift(template)
     end = now + timedelta(minutes=minutes)
     session_id = f"{now:%Y%m%dT%H%M%SZ}-{secrets.token_hex(4)}"
     grant = DemoSessionGrant(
@@ -173,27 +230,27 @@ def start(minutes: int | None = None) -> dict:
         target="MT5_DEMO", review_id=review, valid_from_utc=now, valid_until_utc=end,
         max_lot=policy.max_lot, max_concurrent=policy.max_concurrent,
     )
-    record = {"scope": "DEMO_EXECUTION", "session_id": session_id, "user_id": user,
-              "device_id": device, "policy_review_id": policy.review_id,
-              "valid_from_utc": now.isoformat(), "deadline_utc": end.isoformat()}
+    monitoring = rs.monitoring_policies(template, session_id, now, end, grant.timeframes)
+    record = {"scope": "DEMO_EXECUTION", "phase": "STARTING", "session_id": session_id,
+              "user_id": user, "device_id": device, "policy_review_id": policy.review_id,
+              "started_utc": now.isoformat(), "valid_from_utc": now.isoformat(),
+              "deadline_utc": end.isoformat()}
     rs.write_private(record_path(), json.dumps(record), exclusive=True)
-    try:
-        rs.register_job(LABEL, plist_path(), log_path(),
-                        (Path(__file__).resolve(), Path(rs.__file__).resolve()))
-    except Exception as failure:
-        rs.unregister_job(LABEL, plist_path())
-        record_path().unlink(missing_ok=True)
-        raise Refused(f"cutoff not verified ({failure}); nothing was granted") from failure
-    # The cutoff is live: only now does any execution grant exist.
-    for path, model in ((ws.demo_session_grant_path(), grant), (host_grant_path(), grant),
-                        (ws.demo_approval_path(), approval),
-                        (ws.broker_first_execution_path(), broker_first)):
-        rs.write_private(path, model.model_dump_json(), exclusive=True)
-    append_ledger({"event": "STARTED", **record})
-    return record
+    # Written in this order; the session grant last, so a partial set never sends.
+    files = [(ws.policy_path(tf), model.model_dump_json()) for tf, model in monitoring.items()]
+    files += [(ws.demo_approval_path(), approval.model_dump_json()),
+              (ws.broker_first_execution_path(), broker_first.model_dump_json()),
+              (host_grant_path(), grant.model_dump_json()),
+              (ws.demo_session_grant_path(), grant.model_dump_json())]
+    return {"record": record, "files": files}
 
 
 def set_paused(paused: bool) -> dict:
+    with session_lock():
+        return _set_paused(paused)
+
+
+def _set_paused(paused: bool) -> dict:
     from app.platform.demo_bridge import DemoSessionGrant
 
     if not record_path().exists():
@@ -202,7 +259,7 @@ def set_paused(paused: bool) -> dict:
     ws = workspace_of(record["user_id"])
     current = ws.demo_session_grant()
     if current is None or current.session_id != record["session_id"]:
-        end("GRANT_INVALID")
+        _end("GRANT_INVALID")
         raise Refused("the session grant was missing or altered; the session was ended")
     updated = DemoSessionGrant.model_validate({**current.model_dump(), "entries_paused": paused})
     for path in (ws.demo_session_grant_path(), host_grant_path()):
@@ -218,6 +275,11 @@ def set_paused(paused: bool) -> dict:
 
 
 def end(reason: str) -> dict:
+    with session_lock():
+        return _end(reason)
+
+
+def _end(reason: str) -> dict:
     """Revoke everything this session granted. Positions and claims are left as they are."""
     record = json.loads(record_path().read_text()) if record_path().exists() else {}
     user = record.get("user_id") or rs.bound_user()[0]
@@ -237,6 +299,8 @@ def end(reason: str) -> dict:
     with sqlite3.connect(rs.state_dir() / "platform.db") as db:
         db.execute("INSERT OR REPLACE INTO user_settings (user_id, key, value) "
                    "VALUES (?, 'exec:paused', 'OFF')", (user,))
+        db.execute("UPDATE user_settings SET value='OFF' WHERE user_id=? AND key LIKE "
+                   "'monitoring:%'", (user,))
     result = {"event": "ENDED", **record, "reason": reason, "ended_utc": rs.now_utc().isoformat(),
               "grants_removed": removed, "kill": store.killed(),
               "mode": store.settings().mode, "in_flight_or_open": in_flight,
@@ -271,19 +335,27 @@ def unsafe(record: dict) -> str:
 
 
 def watch() -> None:
-    if not record_path().exists():
-        rs.log(event="NO_SESSION")
-        rs.unregister_job(LABEL, plist_path())
-        return
-    record = json.loads(record_path().read_text())
-    try:
-        reason = unsafe(record)
-    except Exception as failure:  # an unverifiable state is a failure
-        reason = f"CHECK_FAILED:{type(failure).__name__}"
-    if reason:
-        end(reason)
-    else:
-        rs.log(event="OK", deadline_utc=record["deadline_utc"])
+    with session_lock():
+        if not record_path().exists():
+            rs.log(event="NO_SESSION")
+            rs.unregister_job(LABEL, plist_path())
+            return
+        record = json.loads(record_path().read_text())
+        try:
+            if record.get("phase") == "STARTING":
+                # No grant exists yet; only a start that never finishes is a failure.
+                started = datetime.fromisoformat(record["started_utc"])
+                reason = ("STARTUP_TIMEOUT"
+                          if (rs.now_utc() - started).total_seconds() > STARTUP_SECONDS else "")
+            else:
+                reason = unsafe(record)
+        except Exception as failure:  # an unverifiable state is a failure
+            reason = f"CHECK_FAILED:{type(failure).__name__}"
+        if reason:
+            _end(reason)
+        else:
+            rs.log(event="OK", phase=record.get("phase", "ACTIVE"),
+                   deadline_utc=record["deadline_utc"])
 
 
 def status() -> dict:

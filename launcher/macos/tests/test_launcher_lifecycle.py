@@ -106,5 +106,14 @@ class NativeLaunch(unittest.TestCase):
             self.assertIn("app opened at", log)
             self.assertIn("ERROR: Set VSIGNAL_RUNTIME_DIR", log)
 
+
+class DemoSessionStop(unittest.TestCase):
+    def test_stop_vsignal_ends_a_demo_session_before_stopping_services(self):
+        body = function("cmd_stop")
+        end = body.index("demo_py end --reason STOP_VSIGNAL")
+        self.assertLess(end, body.index("stop_one agent"))
+        self.assertIn("demo_session_active &&", body)
+
+
 if __name__ == "__main__":
     unittest.main()

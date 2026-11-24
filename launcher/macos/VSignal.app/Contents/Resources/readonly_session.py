@@ -248,8 +248,40 @@ def remove_watcher() -> None:
 
 # --- commands ----------------------------------------------------------------
 
-def start(minutes: int) -> dict:
+def owner_template() -> dict:
+    """The owner-placed monitoring policy template: proofs and bounds, no window."""
+    try:
+        info = os.lstat(template_path())
+    except OSError:
+        raise Refused("no owner-placed policy template") from None
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) & 0o077):
+        raise Refused("the policy template must be an owner-only regular file (0600)")
+    template = json.loads(template_path().read_text())
+    if any(field in template for field in WINDOW_FIELDS):
+        raise Refused("the policy template must not carry a window or identifiers")
+    return template
+
+
+def checked_drift(template: dict) -> float:
+    drift = ntp_offset()
+    if drift >= float(template.get("max_host_clock_drift_seconds", 0)):
+        raise Refused(f"host clock drift {drift:.3f}s exceeds the approved bound")
+    return drift
+
+
+def monitoring_policies(template: dict, session_id: str, start, end, timeframes) -> dict:
+    """Separately authorized M15/H1 monitoring approvals for one session window."""
     from app.local_gold import ApprovedPolicy
+
+    return {tf: ApprovedPolicy.model_validate({
+        **template, "approval_id": f"owner-session-{session_id}-{tf}", "timeframe": tf,
+        "valid_from_utc": start, "valid_until_utc": end,
+        "host_clock_proof_id": f"ntp-time.apple.com-{session_id}",
+    }) for tf in timeframes}
+
+
+def start(minutes: int) -> dict:
     from app.platform.demo_bridge import ReadOnlyFullBookApproval
 
     if not 1 <= minutes <= max_minutes():
@@ -270,30 +302,15 @@ def start(minutes: int) -> dict:
         if db.execute("SELECT 1 FROM user_settings WHERE user_id=? AND key LIKE 'monitoring:%' "
                       "AND value!='OFF'", (user,)).fetchone():
             raise Refused("monitoring must be OFF before a new session")
-    try:
-        info = os.lstat(template_path())
-    except OSError:
-        raise Refused("no owner-placed policy template") from None
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) & 0o077):
-        raise Refused("the policy template must be an owner-only regular file (0600)")
-    template = json.loads(template_path().read_text())
-    if any(field in template for field in WINDOW_FIELDS):
-        raise Refused("the policy template must not carry a window or identifiers")
+    template = owner_template()
     now = now_utc().replace(microsecond=0)
     book = fresh_book(now)
-    drift = ntp_offset()
-    if drift >= float(template.get("max_host_clock_drift_seconds", 0)):
-        raise Refused(f"host clock drift {drift:.3f}s exceeds the approved bound")
+    drift = checked_drift(template)
     end = now + timedelta(minutes=minutes)
     session_id = now.strftime("%Y%m%dT%H%M%SZ")
     if session_id in used_session_ids():
         raise Refused("session identifier already used")
-    policies = {tf: ApprovedPolicy.model_validate({
-        **template, "approval_id": f"owner-session-{session_id}-{tf}", "timeframe": tf,
-        "valid_from_utc": now, "valid_until_utc": end,
-        "host_clock_proof_id": f"ntp-time.apple.com-{session_id}",
-    }) for tf in TIMEFRAMES}
+    policies = monitoring_policies(template, session_id, now, end, TIMEFRAMES)
     full_book = ReadOnlyFullBookApproval(
         scope="READ_ONLY_FULL_BOOK", user_id=user, device_id=device,
         account_binding=book["account_binding"], account_masked=book["login_masked"],

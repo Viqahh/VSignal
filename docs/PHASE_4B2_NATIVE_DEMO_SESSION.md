@@ -85,6 +85,38 @@ the default build (capabilities off, no-send EA `a8d1633e…`). The read-only EA
 UI: manual lot disabled under AUTO_COMPOUND, SL/TP distances under DYNAMIC, session window
 under BROKER_HOURS (`accountConsole.test.tsx`).
 
+## PR #92 review fixes
+
+- **STARTING phase.** Start writes a `STARTING` record (no grant, zero send authority),
+  releases the session lock, registers the cutoff and waits for the **real watcher's**
+  first `OK` (the watcher reports OK in `STARTING`; a start not finished within 120 s is
+  ended as `STARTUP_TIMEOUT`). It then re-takes the lock, confirms the record is still
+  this `STARTING` session (a cutoff or End in between wins), writes every grant (session
+  grant last) and switches to `ACTIVE`. Any failure rolls everything back
+  (`STARTUP_FAILED`). Tests run the copied watcher as its own process, as launchd does.
+- **Monitoring approvals.** Start installs the separately authorized M15/H1
+  `ApprovedPolicy` approvals for the session window from the owner's existing monitoring
+  template (the same helper the 4B-1C read-only session uses); End/cutoff remove them and
+  switch monitoring off. Test: a decided completed candle (as a scheduler cycle stores it)
+  → platform `pipeline._execute` → `auto_tick` → Demo adapter → published command with the
+  session id; NO_TRADE adds nothing.
+- **Revocation.** The host re-reads its grant after writing the EA's session file and
+  withdraws it if Pause/End/cutoff changed the grant meanwhile. Start, Pause, End and the
+  cutoff share an exclusive lock; End is idempotent. **Stop VSignal** ends an active Demo
+  session first. Claimed commands, `UNCERTAIN` intents and open positions are kept.
+- **Owner cash envelope.** `DemoExecutionPolicy` now requires `max_cash_loss_per_order`,
+  `max_daily_loss` (USD), `max_trades_per_day` and `max_exposure_lots`. The engine re-checks
+  them at command publication (per-order cash loss; today's realized loss plus the planned
+  entry-to-stop risk of every reserved/uncertain/open intent; trades; exposure;
+  concurrency), whatever the website settings say; arming beyond trades or exposure is
+  refused with the field named.
+
+## Owner-approved values still missing
+
+The four envelope values above have **no defaults** and must be approved by the owner in
+`demo-execution-policy.json`; nothing in VSignal invents them. The policy's other values
+(max lot, positions, deviation, spread, timeframes, session minutes, validity) likewise.
+
 ## Outstanding before any live Demo UAT
 
 - Owner approval and provisioning of the policy and of an independently reviewed

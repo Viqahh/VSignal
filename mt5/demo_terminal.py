@@ -269,6 +269,12 @@ class TerminalBridge:
         finally:
             os.close(fd)
         os.replace(name, path)
+        # A Pause, End or cutoff may have changed the grant while this pass held
+        # the old copy. Re-read it: if it differs, the file just written is stale
+        # authority and is withdrawn; the next pass writes the current state.
+        if read_session_grant(self.session_path) != grant:
+            path.unlink(missing_ok=True)
+            return None
         return grant
 
     def refresh_state(self) -> None:

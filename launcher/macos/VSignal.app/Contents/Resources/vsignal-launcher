@@ -599,6 +599,10 @@ cmd_status() {
 }
 
 cmd_stop() {
+  # Stopping VSignal ends a Demo session first: grants revoked, kill engaged.
+  # Positions and uncertain intents stay tracked; nothing is closed here.
+  demo_session_active && { demo_py end --reason STOP_VSIGNAL >/dev/null 2>&1 \
+    || log "Demo session end reported a problem; the cutoff remains as fallback"; }
   stop_one agent
   stop_one web
   stop_one engine

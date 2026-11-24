@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import plistlib
 import subprocess
 import sys
@@ -27,12 +28,15 @@ from app.platform import demo_bridge
 from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 from app.platform.identity import Store
 from app.platform.workspace import Workspace
+from tests.local_gold.test_auto_exec import approval
 from tests.platform.test_demo_bridge import BINDING, NOW, state
 
 from mt5 import demo_terminal
 
 RESOURCES = (Path(__file__).resolve().parents[4]
              / "launcher/macos/VSignal.app/Contents/Resources")
+REPO = str(Path(__file__).resolve().parents[4])
+ENGINE = str(Path(__file__).resolve().parents[2])
 LOGIN = "1004819123"  # masked ****123, as the fixture book reports
 
 
@@ -54,6 +58,8 @@ def policy(user: str, device: str, **changes) -> demo_bridge.DemoExecutionPolicy
         valid_from_utc=NOW() - timedelta(days=1), valid_until_utc=NOW() + timedelta(days=7),
         timeframes=("M15", "H1"), max_lot=Decimal("0.10"), max_concurrent=2,
         max_deviation_points=20, max_spread=Decimal("0.30"), max_session_minutes=90,
+        max_cash_loss_per_order=Decimal("100"), max_daily_loss=Decimal("200"),
+        max_trades_per_day=10, max_exposure_lots=Decimal("0.20"),
     )
     return demo_bridge.DemoExecutionPolicy(**{**fields, **changes})
 
@@ -99,15 +105,27 @@ def native(account, client, deployment, monkeypatch, tmp_path):
             assert not workspace.demo_session_grant_path().exists()  # cutoff before grants
             assert not workspace.demo_approval_path().exists()
             if cutoff["ok"]:
+                # What launchd's RunAtLoad does: the copied watcher, in its own
+                # process, with the plist's environment, appending to its log.
                 with open(argv[3], "rb") as fh:
-                    log_file = Path(plistlib.load(fh)["StandardOutPath"])
-                log_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(log_file, "a") as out:
-                    out.write('{"event": "OK"}\n')
+                    job = plistlib.load(fh)
+                env = {**os.environ, **job["EnvironmentVariables"],
+                       "PYTHONPATH": os.pathsep.join([ENGINE, REPO])}
+                with open(job["StandardOutPath"], "a") as out:
+                    subprocess.run(job["ProgramArguments"], env=env, stdout=out,
+                                   stderr=subprocess.STDOUT, check=True, timeout=60)
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
     monkeypatch.setattr(rs, "run", run)
     monkeypatch.setattr(rs.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(rs, "ntp_offset", lambda: 0.02)
+    # The owner's monitoring template (synthetic test values: bounds and proofs, no window).
+    template = {k: v for k, v in json.loads(approval("M15").model_dump_json()).items()
+                if k not in ("approval_id", "timeframe", "valid_from_utc", "valid_until_utc",
+                             "host_clock_proof_id")}
+    rs.template_path().write_text(json.dumps({**template, "max_host_clock_drift_seconds": "2",
+                                              "max_host_observation_seconds": 120}))
+    rs.template_path().chmod(0o600)
     return {"ds": ds, "rs": rs, "ws": workspace, "store": store, "user": principal.user_id,
             "files": files, "calls": calls, "cutoff": cutoff, "client": client,
             "account": account, "policy": owner}
@@ -133,7 +151,8 @@ def arm(native, **overrides):
     assert account.post("/exec/kill", {"engaged": False}).status_code == 200
     settings = {**account.dashboard()["execution"]["settings"], "mode": "MT5_DEMO",
                 "auto_execute": True, "auto_timeframes": ["M15"], "lot_mode": "MANUAL",
-                "manual_lot": "0.02", "max_spread": "0.30", **overrides}
+                "manual_lot": "0.02", "max_spread": "0.30", "max_exposure_lots": "0.20",
+                **overrides}
     return account.post("/exec/settings", settings)
 
 
@@ -164,14 +183,20 @@ def test_native_session_journey_arms_publishes_reconciles_pauses_and_ends(native
     grant = ws.demo_session_grant()
     assert grant.session_id == record["session_id"] and grant.within(native["policy"])
     assert grant.valid_until_utc - grant.valid_from_utc == timedelta(minutes=30)
-    for path in ds.grant_files(ws):
+    for path in ds.grant_files(ws)[:6]:  # the approvals/ mirror is the agent's, not Start's
         assert path.exists() and oct(path.stat().st_mode & 0o777) == "0o600"
+    # Start provided the separately authorized M15/H1 monitoring approvals for the window.
+    assert {tf: p.approval_id for tf, p in ws.policies().items()} == {
+        "M15": f"owner-session-{record['session_id']}-M15",
+        "H1": f"owner-session-{record['session_id']}-H1"}
+    assert all(p.valid_until_utc == grant.valid_until_utc for p in ws.policies().values())
     session = account.dashboard()["execution"]["session"]
     assert session["state"] == "READY" and session["session_id"] == grant.session_id
     assert session["readiness"] == {"engine": "READY", "host": "UNKNOWN", "ea": "UNKNOWN"}
 
     # The website arms only inside the session, and only within its bounds.
-    assert arm(native, manual_lot="0.50").status_code == 403  # wider than the grant
+    wider = arm(native, manual_lot="0.50")
+    assert wider.status_code == 403 and "manual_lot" in wider.text  # wider than the grant
     assert arm(native).status_code == 200
     assert account.dashboard()["execution"]["session"]["state"] == "ARMED"
 
@@ -394,3 +419,180 @@ def test_concurrency_and_timeframe_limits_hold_inside_the_session(native):
                     signal=signal(nonce="canonical-nonce-2"), now=NOW(), origin="AUTO")
     assert second["status"] in ("BLOCKED", "DUPLICATE")  # one open intent occupies the slot
     assert len(commands_published(native)["commands"]) == 1
+
+
+# --------------------------------------------------------------------------- #
+# PR #92 review: startup, real pipeline, revocation, envelope
+# --------------------------------------------------------------------------- #
+
+
+def test_a_start_that_never_completes_is_ended_by_the_real_watcher(native):
+    ds, rs, ws = native["ds"], native["rs"], native["ws"]
+    record = {"scope": "DEMO_EXECUTION", "phase": "STARTING", "session_id": "x",
+              "user_id": native["user"], "device_id": native["account"].device,
+              "started_utc": (NOW() - timedelta(minutes=3)).isoformat(),
+              "valid_from_utc": NOW().isoformat(),
+              "deadline_utc": (NOW() + timedelta(minutes=30)).isoformat()}
+    rs.write_private(ds.record_path(), json.dumps(record))
+    ds.watch()
+    ended = json.loads(ds.ledger_path().read_text().splitlines()[-1])
+    assert ended["reason"] == "STARTUP_TIMEOUT"
+    assert not ds.record_path().exists() and not any(p.exists() for p in ds.grant_files(ws))
+
+
+def test_a_partial_grant_failure_rolls_everything_back(native, monkeypatch):
+    ds, rs, ws = native["ds"], native["rs"], native["ws"]
+    real = rs.write_private
+
+    def failing(path, text, **kwargs):
+        if Path(path).name == "demo-execution-session.json" and "workspaces" in str(path):
+            raise OSError("disk full")
+        return real(path, text, **kwargs)
+
+    monkeypatch.setattr(rs, "write_private", failing)
+    with pytest.raises(ds.Refused, match="rolled back"):
+        ds.start(30)
+    assert not any(p.exists() for p in ds.grant_files(ws))
+    assert not ds.record_path().exists() and not ds.plist_path().exists()
+    ended = json.loads(ds.ledger_path().read_text().splitlines()[-1])
+    assert ended["reason"] == "STARTUP_FAILED"
+
+
+def test_a_cutoff_that_ends_the_session_before_grants_wins(native, monkeypatch):
+    ds, rs, ws = native["ds"], native["rs"], native["ws"]
+    real_run = rs.run
+
+    def run(argv, **kwargs):
+        answer = real_run(argv, **kwargs)
+        if argv[:2] == ["launchctl", "bootstrap"]:
+            ds.end("CONCURRENT_CUTOFF")  # e.g. the owner's End racing the start
+        return answer
+
+    monkeypatch.setattr(rs, "run", run)
+    with pytest.raises(ds.Refused, match="ended before its grants"):
+        ds.start(30)
+    assert not any(p.exists() for p in ds.grant_files(ws))
+
+
+def test_scheduler_cycle_to_risk_engine_to_demo_adapter(native, monkeypatch):
+    """A decided completed candle, as a scheduler cycle leaves it, through the
+    platform's real post-cycle execution pass, using the monitoring approvals
+    the native Start installed."""
+    from app.local_gold import completed_bar as bar_of
+    from app.platform import alerts as alerting
+    from app.platform import pipeline
+    from tests.local_gold import test_auto_exec
+
+    ws = native["ws"]
+    monkeypatch.setenv(pipeline.MARKET_DATA_ENV, pipeline.BROKER)
+    started(native)
+    assert arm(native).status_code == 200
+    now = NOW()
+    monkeypatch.setattr(test_auto_exec, "NOW", now)
+    policies = ws.policies()
+    assert policies["M15"] is not None  # without Start's approvals nothing could execute
+    journals = ws.journals()
+    test_auto_exec.record(journals["M15"], bar=bar_of(now, "M15"), direction="BUY",
+                          verification="BROKER_VERIFIED", policy=policies["M15"])
+    view = journals["M15"].last_view()  # what a broker-first cycle stores with its verdict
+    journals["M15"].save_view({**view, "market_data_provenance": "MT5_BROKER"})
+
+    outcome = pipeline._execute(
+        platform=native["store"], workspace=ws, journal=journals["M15"],
+        policy=policies["M15"], outbox=alerting.Outbox(native["store"].open), settings={},
+        user_id=native["user"], now=now, recorded=[],
+    )
+
+    frame = outcome["timeframes"]["M15"]
+    assert frame["state"] == "ATTEMPTED", outcome
+    published = commands_published(native)["commands"]
+    assert len(published) == 1 and published[0]["session_id"] == ws.demo_session_grant().session_id
+    assert published[0]["request"]["type"] == "ORDER_TYPE_BUY"
+
+    # NO_TRADE never produces an order: a decided NO_TRADE on H1 adds nothing.
+    test_auto_exec.record(journals["H1"], bar=bar_of(now, "H1"), direction="NO_TRADE",
+                          verification="BROKER_VERIFIED", policy=policies["H1"])
+    assert len(commands_published(native)["commands"]) == 1
+
+
+def test_a_stale_host_read_never_leaves_ea_authority_after_end_or_pause(native, monkeypatch):
+    ds, files = native["ds"], native["files"]
+    started(native)
+    bridge = demo_terminal.TerminalBridge(object(), files, BINDING, LOGIN,
+                                          session_path=ds.host_grant_path())
+    stale = demo_terminal.read_session_grant(ds.host_grant_path())
+    reads = iter([stale])
+    real_read = demo_terminal.read_session_grant
+
+    def first_stale_then_real(path):
+        return next(reads, None) or real_read(path)
+
+    # End lands between the host's read and its write.
+    monkeypatch.setattr(demo_terminal, "read_session_grant", first_stale_then_real)
+    ds.end("OWNER_ENDED")
+    assert bridge.sync_session() is None
+    assert not (files / demo_terminal.SESSION_FILE).exists()
+
+    # Pause lands between the read and the write: the stale entries=1 is withdrawn.
+    monkeypatch.setattr(demo_terminal, "read_session_grant", real_read)
+    started(native)
+    stale = real_read(ds.host_grant_path())
+    reads = iter([stale])
+    monkeypatch.setattr(demo_terminal, "read_session_grant", first_stale_then_real)
+    ds.set_paused(True)
+    assert bridge.sync_session() is None
+    assert not (files / demo_terminal.SESSION_FILE).exists()
+    monkeypatch.setattr(demo_terminal, "read_session_grant", real_read)
+    bridge.sync_session()
+    assert "entries=0" in (files / demo_terminal.SESSION_FILE).read_text()
+
+
+def test_end_keeps_uncertain_intents_and_claimed_commands(native):
+    ds, ws, files = native["ds"], native["ws"], native["files"]
+    started(native)
+    assert arm(native).status_code == 200
+    queued = submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+                    signal=signal(), now=NOW(), origin="AUTO")
+    assert queued["status"] == "UNCERTAIN"
+    claimed_id, unclaimed_id = "c" * 64, "d" * 64
+    (files / f"VSignalDemoClaim_{claimed_id}.txt").write_text("claimed")
+    command = files / demo_terminal.COMMAND_FILE
+    command.write_text(f"command_id={claimed_id}\r\n")
+
+    ended = ds.end("OWNER_ENDED")
+
+    assert {"intent_id": queued["intent_id"], "status": "UNCERTAIN"} in ended["in_flight_or_open"]
+    assert ws.store().orders(1)[0]["status"] == "UNCERTAIN"  # never cleared to free risk
+    bridge = demo_terminal.TerminalBridge(object(), files, BINDING, LOGIN,
+                                          session_path=ds.host_grant_path())
+    bridge._drop_unclaimed(command)
+    assert command.exists()  # a claimed command stays for reconciliation
+    command.write_text(f"command_id={unclaimed_id}\r\n")
+    bridge._drop_unclaimed(command)
+    assert not command.exists()  # an unclaimed one is withdrawn
+
+
+@pytest.mark.parametrize("limits", [
+    {"max_cash_loss_per_order": Decimal("1")},
+    {"max_daily_loss": Decimal("1")},
+])
+def test_the_owner_cash_envelope_holds_whatever_the_settings_say(native, limits):
+    ws = native["ws"]
+    path = ws.demo_execution_policy_path()
+    path.unlink()
+    path.write_text(policy(native["user"], native["account"].device, **limits).model_dump_json())
+    path.chmod(0o600)
+    started(native)
+    assert arm(native).status_code == 200  # cash limits are not website settings
+    queued = submit(store=ws.store(), broker=adapter(native), settings=ws.store().settings(),
+                    signal=signal(), now=NOW(), origin="AUTO")
+    assert queued["status"] == "UNCERTAIN"
+    assert commands_published(native)["commands"] == []  # withheld at publication
+
+
+def test_settings_beyond_the_envelope_cannot_be_armed(native):
+    started(native)
+    refused = arm(native, max_exposure_lots="0.50")
+    assert refused.status_code == 403 and "max_exposure_lots" in refused.text
+    refused = arm(native, max_trades_per_day=20)
+    assert refused.status_code == 403 and "max_trades_per_day" in refused.text

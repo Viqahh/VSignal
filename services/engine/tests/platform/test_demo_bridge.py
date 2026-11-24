@@ -96,6 +96,8 @@ def provision_session(workspace, user_id: str, device: str, *, paused: bool = Fa
         valid_from_utc=NOW() - timedelta(days=1), valid_until_utc=NOW() + timedelta(days=7),
         timeframes=("M15", "H1"), max_lot=Decimal("0.10"), max_concurrent=2,
         max_deviation_points=20, max_spread=Decimal("0.30"), max_session_minutes=90,
+        max_cash_loss_per_order=Decimal("100"), max_daily_loss=Decimal("200"),
+        max_trades_per_day=10, max_exposure_lots=Decimal("0.20"),
     )
     grant = demo_bridge.DemoSessionGrant(
         scope="DEMO_EXECUTION_SESSION", session_id="20261124T000000Z-0a1b2c3d",
@@ -601,7 +603,8 @@ def test_command_receipt_book_and_two_user_isolation(client, account, deployment
     assert pending.json()["commands"] == []
     settings = account.dashboard()["execution"]["settings"]
     assert account.post("/exec/settings", {**settings, "mode": "MT5_DEMO",
-                                           "auto_execute": True}).status_code == 200
+                                           "auto_execute": True,
+                                           "max_exposure_lots": "0.20"}).status_code == 200
     pending = client.get(f"{agent}/commands", headers=account.agent_headers()).json()
     # A command queued outside the execution ledger never reaches the host.
     assert pending["commands"] == []
