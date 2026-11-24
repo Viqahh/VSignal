@@ -1,6 +1,6 @@
 # Gold Monitor UI/UX MVP — checkpoint
 
-Branch `claude/gold-monitor-ui-ux-cc2651`, base `9867841`. Web only; the engine is unchanged.
+Merged as `7d50ed0` (PR 97). Web only; the engine is unchanged.
 Screenshots: `docs/evidence/gold-ui/` (synthetic accounts; the owner-policy figures are illustrative).
 
 ## Where things are
@@ -39,9 +39,26 @@ evidence in `ADAPTIVE_MVP_RUNTIME_AND_SHADOW.md`; refresh persistence is tested 
 - Text the engine composes at run time (gate details, cycle reasons, alert bodies) stays English beside an Indonesian label.
 - Preset values are mirrored in `settings.ts`; a unit test fails if the engine's differ.
 - A preset keeps re-entry as the profile sets it; a saved OFF still applies.
-- Shadow results have no API and are shown as not integrated. Live MT5 Demo and the installed runtime were not exercised.
+- Shadow results have no API and are shown as not integrated. Live MT5 Demo was not exercised.
+
+## Runtime integration (24 Nov 2026)
+PR 97 merged as `7d50ed0da451bc162c7e1346de07b184bc79da29`; PR 96 closed as superseded.
+- `refresh_runtime.py` installed it as `7d50ed0da451-20261124T133322`; all earlier releases kept, previous
+  `9867841d3d7d-20261124T124655`. Backup `backup-pre-7d50ed0-20261124T203322`, checksums verified.
+- Before/after by table row and file hash: databases, settings, ledgers, credentials, config, owner policy and session
+  logs identical. Only runtime logs, PID files and, after the owner's sign-in, the `sessions` and `quota` tables differ.
+- Kill ON, mode DISABLED, auto entry off in every workspace; monitoring off; send constants off; no session grant; no agent.
+- Saved settings: Custom, manual 0.01, TP 6 / SL 4, M15 and H1, no overrides. Owner policy ends 2 Dec 2026, 23:59 WIB.
+- Signed-in page at `http://127.0.0.1:3017/gold`: five tabs, profile cards, M15/H1 inheritance, collapsible sections,
+  emergency state while scrolling, separated performance (MT5 Demo n = 2, simulated none), 375 px without overflow.
+  View and unsaved toggles only; nothing saved. With the kill switch ON the engage button is not shown (covered by the
+  browser journeys). Screenshots stay owner-local (`gold-ui-evidence-20261124`).
+- Collector: `NOT_OPEN`, no attention needed, 3 runs, last exit 0, ledgers empty; status file and job file unchanged.
+- Both MetaTrader processes kept their process ids.
+
+Minor, left for a later UI change: a status message stays in the sticky bar until the next action; changing only the
+address fragment by hand does not switch tabs until reload.
 
 ## Next exact action
-Owner reviews PR 97. It contains PR 96 (documentation): merge 97 alone and close 96, or merge 96 first and update 97
-(a squash of 96 conflicts in the master checkpoint; keep this branch's version). Master roadmap: `ADAPTIVE_MVP_CHECKPOINT.md`. Then Strategy Intelligence MVP, Smart Alerts, self-service operation, 24/7 monitoring, VPS
-(none started). The collector's first scheduled run (25 Nov) is a separate operational checkpoint.
+Strategy Intelligence MVP, then Smart Alerts, self-service operation, 24/7 monitoring, VPS (none started; each needs
+owner authorization). Collector first scheduled run (25 Nov) is a separate operational checkpoint.
