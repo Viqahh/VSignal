@@ -81,6 +81,10 @@ describe("account console", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockReset();
+    vi.stubGlobal("scrollTo", vi.fn());
+    window.history.replaceState(null, "", "/gold");
+    // jsdom has no modal dialogs; showing one is all these tests need.
+    HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   });
   afterEach(() => {
     cleanup();
@@ -92,6 +96,13 @@ describe("account console", () => {
     const call = fetchMock.mock.calls.find(([at]) => String(at) === url);
     return JSON.parse(String((call?.[1] as { body?: string } | undefined)?.body ?? "{}"));
   };
+
+  const open = (tab: string) => fireEvent.click(screen.getByRole("tab", { name: tab }));
+  const group = (name: string) => within(screen.getByRole("group", { name }));
+  const pick = (name: string, option: string) =>
+    fireEvent.click(group(name).getByRole("radio", { name: option }));
+  const put = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label, { exact: true }), { target: { value } });
 
   it("asks for a sign-in when the cookie session is gone, and never holds a token itself", async () => {
     fetchMock.mockImplementation(() => answer({ error: "sign in required" }, 401));
@@ -116,21 +127,22 @@ describe("account console", () => {
     fireEvent.change(screen.getByLabelText("Kata sandi"), { target: { value: "a".repeat(12) } });
     fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
 
-    expect(await screen.findByRole("heading", { name: "Ruang Kerja Emas" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Gold Monitor" })).toBeTruthy();
     expect(bodyOf("/api/platform/login")).toEqual({
       email: "person@example.test",
       password: "a".repeat(12),
     });
-    expect(screen.getByText(/Pantau XAU\/USD M15 dan H1/)).toBeTruthy();
+    expect(screen.getByText("XAU/USD · M15 dan H1")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("says plainly that the deployment is synthetic and that no order is sent", async () => {
     fetchMock.mockImplementation(() => answer(dashboard()));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
     expect(screen.getByText(/Lingkungan sintetis\./)).toBeTruthy();
-    expect(screen.getByText("DISABLED.")).toBeTruthy();
-    expect(screen.getByText("RECORD_ONLY.")).toBeTruthy();
+    expect(screen.getByText("Pengiriman Demo: Nonaktif.")).toBeTruthy();
+    expect(screen.getByText("Hanya dicatat.")).toBeTruthy();
     expect(
       screen.getByText(/Forward outcomes are kept apart from historical backtests/),
     ).toBeTruthy();
@@ -143,11 +155,12 @@ describe("account console", () => {
         : answer(dashboard({ monitoring: { M15: monitoring(), H1: monitoring({ approval: { approval_id: "approved", valid_until_utc: "later", active: true } }) } })),
     );
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    fireEvent.click(screen.getByRole("button", { name: "H1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Mulai pemantauan otomatis" }));
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Monitoring");
+    const h1 = within(screen.getByRole("region", { name: "Pemantauan H1" }));
+    fireEvent.click(h1.getByRole("button", { name: "Mulai pemantauan otomatis" }));
 
-    await waitFor(() => expect(screen.getByText("RUNNING")).toBeTruthy());
+    await waitFor(() => expect(h1.getByText("Berjalan")).toBeTruthy());
     expect(bodyOf("/api/platform/monitoring")).toEqual({ timeframe: "H1", enabled: true });
     expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
   });
@@ -161,11 +174,13 @@ describe("account console", () => {
       },
     })));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    fireEvent.click(screen.getByRole("button", { name: frame }));
-    expect(screen.getByText("BLOCKED")).toBeTruthy();
-    expect(screen.getByText(`Authorization required for ${frame}; monitoring is not active.`)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Mulai pemantauan otomatis" })).toBeDisabled();
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Monitoring");
+    const card = within(screen.getByRole("region", { name: `Pemantauan ${frame}` }));
+    expect(card.getByText("Diblokir")).toBeTruthy();
+    expect(card.getByText(`Otorisasi ${frame} diperlukan; pemantauan tidak aktif.`)).toBeTruthy();
+    expect(card.getByRole("button", { name: "Mulai pemantauan otomatis" })).toBeDisabled();
+    expect(card.getByRole("button", { name: "Periksa sekarang" })).toBeDisabled();
     expect(urls()).not.toContain("/api/platform/monitoring");
   });
 
@@ -188,7 +203,7 @@ describe("account console", () => {
   it("keeps account management off the monitoring workspace", async () => {
     fetchMock.mockImplementation(() => answer(dashboard()));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
     expect(screen.queryByRole("button", { name: "Daftarkan host" })).toBeNull();
     expect(screen.getByRole("link", { name: "Akun & Host" })).toBeTruthy();
   });
@@ -220,6 +235,7 @@ describe("account console", () => {
     const input = await screen.findByLabelText("MetaQuotes ID");
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input, { target: { value: "ABCD1234" } });
+    open("Peringatan Pintar");
     fireEvent.click(screen.getByRole("button", { name: "Siapkan ID" }));
     await waitFor(() => expect(bodyOf("/api/platform/alerts-mobile"))
       .toEqual({ enabled: true, metaquotes_id: "ABCD1234" }));
@@ -245,8 +261,9 @@ describe("account console", () => {
     })));
     render(<AccountConsole />);
     expect(await screen.findByText("98765")).toBeTruthy();
-    expect(screen.getByRole("option", { name: "MT5_DEMO" })).toBeTruthy();
-    expect(screen.getByText(/Koneksi Demo siap/)).toBeTruthy();
+    open("Auto Trading");
+    expect(group("Eksekusi").getByRole("radio", { name: "MT5 Demo" })).toBeEnabled();
+    expect(screen.getByText("Pengiriman Demo: Siap.")).toBeTruthy();
   });
 
   it("shows an authenticated BUY transport preview without offering order submission", async () => {
@@ -267,7 +284,7 @@ describe("account console", () => {
           ...base.execution, connection: { kind: "MT5_LOCAL" },
         } })));
     render(<AccountConsole />);
-    fireEvent.click(await screen.findByRole("button", { name: "Lihat pratinjau BUY 0,01 lot" }));
+    fireEvent.click(await screen.findByText("Lihat pratinjau BUY 0,01 lot"));
     expect((await screen.findAllByText("2700.20")).length).toBeGreaterThan(0);
     expect(screen.getByText("4.22")).toBeTruthy();
     expect(screen.getByText(/Bukan keputusan AI/)).toBeTruthy();
@@ -282,10 +299,12 @@ describe("account console", () => {
         : answer(dashboard({ execution: { ...dashboard().execution, kill_switch: false } })),
     );
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
     fireEvent.click(screen.getByRole("button", { name: "Aktifkan penghentian darurat" }));
 
-    expect(await screen.findByRole("button", { name: "Lepas penghentian darurat" })).toBeTruthy();
+    await screen.findByText("Penghentian darurat aktif");
+    open("Auto Trading");
+    expect(screen.getByRole("button", { name: "Lepas penghentian darurat" })).toBeTruthy();
     expect(bodyOf("/api/platform/exec-kill")).toEqual({ engaged: true });
     // The engine refuses a settings change while the switch is engaged; the
     // page does not offer to send one.
@@ -298,10 +317,11 @@ describe("account console", () => {
   it("records an alert kind only when the account holder opts in", async () => {
     fetchMock.mockImplementation(() => answer(dashboard()));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    const stopped = screen.getByRole("checkbox", { name: "monitoring stopped" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Peringatan Pintar");
+    const stopped = screen.getByRole("checkbox", { name: "Pemantauan berhenti" });
     expect(stopped).toHaveProperty("checked", false);
-    expect(screen.getByRole("checkbox", { name: "signal eligible" })).toHaveProperty(
+    expect(screen.getByRole("checkbox", { name: "Sinyal memenuhi syarat" })).toHaveProperty(
       "checked",
       true,
     );
@@ -324,8 +344,8 @@ describe("account console", () => {
       return signedIn ? answer(dashboard()) : answer({ error: "sign in required" }, 401);
     });
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    fireEvent.click(screen.getByRole("button", { name: "Hubungkan akun simulasi" }));
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    fireEvent.click(screen.getByText("Hubungkan akun simulasi"));
     expect(await screen.findByRole("button", { name: "Masuk" })).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("sign in required");
   });
@@ -356,27 +376,49 @@ describe("account console", () => {
 
   it("asks for confirmation before starting automatic entries and sends nothing when declined", async () => {
     fetchMock.mockImplementation(() => answer(ready()));
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Auto Trading");
+    const started = () => fetchMock.mock.calls.some(([at]) => String(at).endsWith("/exec-control"));
 
     fireEvent.click(screen.getByRole("button", { name: "Mulai" }));
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(String(confirm.mock.calls[0])).toContain("Hasil tidak dijamin");
-    expect(fetchMock.mock.calls.some(([at]) => String(at).endsWith("/exec-control"))).toBe(false);
+    const dialog = screen.getByRole("dialog", { name: "Mulai entri otomatis Simulasi?" });
+    expect(dialog.textContent).toContain("Hasil tidak dijamin");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(started()).toBe(false);
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Mulai" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ya, mulai" }));
     await waitFor(() => expect(bodyOf("/api/platform/exec-control")).toEqual({ action: "START" }));
+  });
+
+  it.each([
+    ["the native session is missing", { session: "OFF" as const, state: "READY" as const }, "Mulai tidak dapat membuat izin"],
+    ["the engine blocks execution", { session: "READY" as const, state: "BLOCKED" as const }, "Demo sending lacks"],
+  ])("does not offer Start in Demo when %s", async (_name, { session, state }, why) => {
+    const board = ready();
+    board.execution.settings = { ...board.execution.settings, mode: "MT5_DEMO" };
+    board.execution.status = { state, reason: "Demo sending lacks something new." };
+    board.execution.session = {
+      state: session, detail: "NO_SESSION", session_id: null, valid_until_utc: null, timeframes: [],
+      max_lot: null, max_concurrent: null, policy: null,
+      readiness: { engine: "NOT_READY", host: "UNKNOWN", ea: "UNKNOWN" }, instructions: null,
+    };
+    fetchMock.mockImplementation(() => answer(board));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Auto Trading");
+    expect(screen.getByRole("button", { name: "Mulai" })).toBeDisabled();
+    expect(screen.getByLabelText("Status formulir").textContent).toContain(why);
   });
 
   it("shows the execution state, its reason and the missing Demo authorization", async () => {
     fetchMock.mockImplementation(() => answer(ready()));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
 
-    expect(screen.getByLabelText("Status eksekusi").textContent).toContain("READY");
+    expect(screen.getByLabelText("Rincian status eksekusi").textContent).toContain("Siap");
     expect(screen.getByLabelText("Persetujuan Demo").textContent).toContain(
       "Belum ada persetujuan operator untuk Demo",
     );
@@ -393,10 +435,11 @@ describe("account console", () => {
         : answer(ready()),
     );
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
 
+    put("Ukuran lot", "AUTO_COMPOUND");
     fireEvent.change(screen.getByLabelText("Modal untuk pratinjau lot (USD)"), { target: { value: "500" } });
-    fireEvent.click(screen.getByRole("button", { name: "Pratinjau lot" }));
+    fireEvent.click(screen.getByText("Pratinjau lot"));
 
     expect(await screen.findByText(/Hipotetis: di bawah lot minimum broker/)).toBeTruthy();
     expect(bodyOf("/api/platform/exec-lot-preview")).toEqual({ capital: "500" });
@@ -412,7 +455,7 @@ describe("account console", () => {
     };
     fetchMock.mockImplementation(() => answer(running));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
 
     const send = screen.getByLabelText("Kesiapan kirim").textContent ?? "";
     expect(send).toContain("host dan EA belum terverifikasi");
@@ -432,10 +475,10 @@ describe("account console", () => {
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
 
     const panel = screen.getByLabelText("Sesi eksekusi Demo").textContent ?? "";
-    expect(panel).toContain("Sesi eksekusi Demo: ARMED");
+    expect(panel).toContain("Sesi eksekusi Demo: Aktif (armed)");
     expect(panel).toContain("20261124T010000Z-0a1b2c3d");
     expect(panel).toContain("host: belum diketahui");
     expect(panel).toContain("EA: belum diketahui");
@@ -452,91 +495,149 @@ describe("account console", () => {
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
     expect(screen.getByLabelText("Sesi eksekusi Demo").textContent).toContain(
       "No owner-approved Demo execution policy is provisioned.",
     );
   });
 
-  it("disables settings the selected modes do not use", async () => {
-    const board = ready();
-    board.execution.settings = {
-      ...board.execution.settings, lot_mode: "AUTO_COMPOUND", exit_mode: "DYNAMIC",
-      session_mode: "BROKER_HOURS",
-    };
+  const loaded = async (board: Dashboard) => {
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Auto Trading");
+  };
+  const saveForm = async () => {
+    fireEvent.click(screen.getByLabelText("Simpan pengaturan eksekusi"));
+    await waitFor(() => expect(urls()).toContain("/api/platform/exec-settings"));
+    return bodyOf("/api/platform/exec-settings");
+  };
+  const shown = (label: string) => screen.queryByLabelText(label, { exact: true }) !== null;
 
-    expect(screen.getByLabelText("Lot manual")).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Jarak take profit")).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Jarak stop loss")).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Mulai sesi")).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("Batas posisi bersamaan")).toHaveProperty("disabled", false);
-
-    fireEvent.change(screen.getByLabelText("Ukuran lot"), { target: { value: "MANUAL" } });
-    expect(screen.getByLabelText("Lot manual")).toHaveProperty("disabled", false);
+  it("shows only the settings the selected modes use", async () => {
+    const board = ready();
+    board.execution.settings = { ...board.execution.settings, lot_mode: "AUTO_COMPOUND", exit_mode: "DYNAMIC" };
+    await loaded(board);
+    for (const label of ["Lot manual", "Jarak take profit", "Jarak stop loss", "Mulai sesi", "Batas rugi harian USD", "Risiko per entri %"]) {
+      expect(shown(label), label).toBe(false);
+    }
+    expect(shown("Batas posisi bersamaan")).toBe(true);
+    put("Ukuran lot", "MANUAL");
+    put("Aturan keluar", "MANUAL");
+    put("Sesi perdagangan", "CUSTOM");
+    for (const label of ["Lot manual", "Jarak take profit", "Jarak stop loss", "Mulai sesi", "Akhir sesi"]) {
+      expect(shown(label), label).toBe(true);
+    }
+    expect(screen.queryByLabelText("Pratinjau lot")).toBeNull();
   });
 
-  it("sends every adaptive control to the engine and disables what a mode ignores", async () => {
-    const board = ready();
-    fetchMock.mockImplementation(() => answer(board));
-    render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    const put = (label: string, value: string) =>
-      fireEvent.change(screen.getByLabelText(label), { target: { value } });
-    const off = (label: string) =>
-      (screen.getByLabelText(label) as HTMLInputElement).disabled;
-
-    expect(off("Risiko per entri %")).toBe(true);
-    expect(off("Batas rugi harian USD")).toBe(true);
+  it("sends every adaptive control to the engine and keeps hidden values", async () => {
+    await loaded(ready());
     put("Ukuran lot", "RISK_PCT");
-    put("Satuan batas harian", "USD");
-    expect(off("Risiko per entri %")).toBe(false);
-    expect(off("Batas rugi harian USD")).toBe(false);
-    expect(off("Batas rugi harian %")).toBe(true);
-    expect(off("M15 lot manual")).toBe(true);
     put("Risiko per entri %", "0.4");
+    pick("Satuan batas harian", "USD");
+    expect(shown("Batas rugi harian %")).toBe(false);
     put("Batas rugi harian USD", "25");
     put("Target laba harian USD", "40");
     put("Entri ulang", "RISK_LIMITED");
-    expect(off("Entri ulang setelah stop")).toBe(true);
+    expect(shown("Jumlah entri ulang")).toBe(false);
+    open("M15");
+    fireEvent.click(screen.getByLabelText("M15 gunakan pengaturan umum"));
+    expect(shown("M15 lot manual")).toBe(false);
+    fireEvent.click(screen.getByLabelText("M15 stop loss ikuti umum"));
     put("M15 stop loss", "8");
+    fireEvent.click(screen.getByLabelText("M15 entri per hari ikuti umum"));
     put("M15 entri per hari", "1");
+    open("H1");
+    fireEvent.click(screen.getByLabelText("H1 gunakan pengaturan umum"));
     put("H1 arah", "SELL_ONLY");
     put("H1 aturan keluar", "DYNAMIC");
-    expect(off("H1 stop loss")).toBe(true);
-    expect(off("M15 stop loss")).toBe(false);
-    fireEvent.click(screen.getByText("Simpan pengaturan eksekusi"));
-    await waitFor(() => expect(fetchMock.mock.calls.some(
-      ([url]) => String(url).includes("exec-settings"))).toBe(true));
-    const call = fetchMock.mock.calls.find(([url]) => String(url).includes("exec-settings"))!;
-    const sent = JSON.parse(String((call[1] as RequestInit).body));
-    expect(sent).toMatchObject({
+    expect(shown("H1 stop loss")).toBe(false);
+    expect(await saveForm()).toMatchObject({
       strategy_profile: "CUSTOM", lot_mode: "RISK_PCT", risk_per_trade_pct: "0.4",
       daily_limit_unit: "USD", daily_loss_limit_usd: "25", daily_profit_target_usd: "40",
-      reentry_mode: "RISK_LIMITED", sl_distance: "3.0", manual_lot: "0.01",
-      m15: { sl_distance: "8", max_trades_per_day: 1, direction: null },
+      daily_loss_limit_pct: "2.0", reentry_mode: "RISK_LIMITED", max_reentry_after_sl: 1,
+      sl_distance: "3.0", manual_lot: "0.01",
+      m15: { sl_distance: "8", tp_distance: null, max_trades_per_day: 1, direction: null },
       h1: { direction: "SELL_ONLY", exit_mode: "DYNAMIC" },
     });
   });
 
-  it("locks preset-owned fields with the reason and restores them under CUSTOM", async () => {
+  it("states inherited M15/H1 values and restores an override that was switched off", async () => {
     const board = ready();
-    fetchMock.mockImplementation(() => answer(board));
-    render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    const profile = screen.getByLabelText("Profil strategi");
-    fireEvent.change(profile, { target: { value: "CONSERVATIVE" } });
-    for (const label of ["Ukuran lot", "Aturan keluar", "Entri ulang", "Jarak stop loss",
-      "M15 stop loss", "H1 arah"]) {
-      expect(screen.getByLabelText(label)).toHaveProperty("disabled", true);
+    board.execution.settings = { ...board.execution.settings, m15: {
+      direction: null, exit_mode: null, sl_distance: "2", tp_distance: null, manual_lot: null,
+      max_trades_per_day: null, max_spread: null,
+    } };
+    await loaded(board);
+    open("M15");
+    // A partial override loads as one: its own value editable, the rest visibly inherited.
+    expect(screen.getByLabelText("M15 stop loss")).toHaveValue(2);
+    expect(screen.getByLabelText("M15 take profit")).toHaveValue(5);
+    expect(screen.getByLabelText("M15 take profit")).toBeDisabled();
+    expect(screen.getByLabelText("Efektif M15").textContent).toContain("TP 5.0 | SL 2");
+    fireEvent.click(screen.getByLabelText("M15 gunakan pengaturan umum"));
+    expect(screen.getByLabelText("Efektif M15").textContent).toContain("TP 5.0 | SL 3.0");
+    fireEvent.click(screen.getByLabelText("M15 gunakan pengaturan umum"));
+    expect(screen.getByLabelText("M15 stop loss")).toHaveValue(2);
+    expect(screen.getByLabelText("Status formulir").textContent).toContain("tersimpan");
+    open("H1");
+    expect(screen.getByLabelText("H1 gunakan pengaturan umum")).toBeChecked();
+    expect(shown("H1 stop loss")).toBe(false);
+  });
+
+  it("shows a preset's effective values and never overwrites the custom ones", async () => {
+    const board = ready();
+    board.execution.settings = { ...board.execution.settings, reentry_mode: "LIMITED", max_trades_per_day: 4 };
+    await loaded(board);
+    pick("Profil strategi", "Conservative");
+    for (const label of ["Ukuran lot", "Aturan keluar", "Entri ulang", "Jarak stop loss"]) {
+      expect(shown(label), label).toBe(false);
     }
-    expect(screen.getAllByText(/ditetapkan profil CONSERVATIVE/).length).toBeGreaterThan(5);
+    expect(screen.getByLabelText("Efektif profil M15").textContent).toContain("8 / 12");
+    expect(screen.getByLabelText("Efektif profil H1").textContent).toContain("16 / 24");
     expect(screen.getByLabelText("Keterangan profil").textContent).toContain("BELUM TERVALIDASI untuk keuntungan");
-    expect(screen.getByLabelText("Eksekusi")).toHaveProperty("disabled", false);
-    fireEvent.change(profile, { target: { value: "CUSTOM" } });
-    expect(screen.getByLabelText("Jarak stop loss")).toHaveProperty("disabled", false);
+    expect(shown("Batas spread")).toBe(true);
+    const sent = await saveForm();
+    expect(sent).toEqual({ ...board.execution.settings, strategy_profile: "CONSERVATIVE" });
+    pick("Profil strategi", "Custom");
+    expect(screen.getByLabelText("Jarak stop loss")).toHaveValue(3);
+  });
+
+  it("keeps unsaved edits through tabs and a poll, and refuses Start until they are saved", async () => {
+    await loaded(ready());
+    put("Jarak stop loss", "2.5");
+    open("Kinerja");
+    fireEvent.click(screen.getByRole("button", { name: "Muat ulang" }));
+    await waitFor(() => expect(urls().filter((at) => at.endsWith("/dashboard")).length).toBeGreaterThan(1));
+    open("Auto Trading");
+    await waitFor(() => expect(screen.getByLabelText("Jarak stop loss")).toHaveValue(2.5));
+    expect(screen.getByLabelText("Status formulir").textContent).toContain("belum disimpan");
+    expect(screen.getByRole("button", { name: "Mulai" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByLabelText("Jarak stop loss")).toHaveValue(3);
+    expect(screen.getByRole("button", { name: "Mulai" })).toBeEnabled();
+  });
+
+  it("names an invalid value and sends nothing", async () => {
+    await loaded(ready());
+    put("Batas posisi bersamaan", "3");
+    expect(screen.getByLabelText("Status formulir").textContent).toContain("Maks. posisi bersamaan: maksimal 2");
+    expect(screen.getByLabelText("Simpan pengaturan eksekusi")).toBeDisabled();
+    put("Batas posisi bersamaan", "");
+    expect(screen.getByLabelText("Status formulir").textContent).toContain("isi angka");
+    expect(urls()).not.toContain("/api/platform/exec-settings");
+  });
+
+  it("warns where the owner policy is stricter than the form", async () => {
+    const board = ready();
+    board.execution.owner_policy = {
+      max_cash_loss_per_order: "10", max_daily_loss: "30", max_trades_per_day: 3,
+      max_exposure_lots: "0.02", max_lot: "0.01", max_concurrent: 1, current: true,
+    };
+    await loaded(board);
+    expect(screen.getByText("Kebijakan pemilik 0.02 tetap berlaku di MT5 Demo.")).toBeTruthy();
+    expect(screen.getAllByLabelText("Kebijakan pemilik")[0].textContent).toContain("$30");
   });
 
   it("shows effective limits, block reasons and that no strategy passed", async () => {
@@ -578,14 +679,18 @@ describe("account console", () => {
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
+    await screen.findByRole("heading", { name: "Gold Monitor" });
     const text = screen.getByLabelText("Batas risiko efektif").textContent!;
-    expect(text).toContain("sisa risiko harian 190.00 dari 200.00");
-    expect(text).toContain("Trades today: 1 of 1 entries claimed today");
-    expect(text).toContain("Tidak ada strategi yang lulus");
+    expect(text).toContain("$190.00 dari $200.00");
+    expect(text).toContain("Batas entri hari ini tercapai1 of 1 entries claimed today");
     expect(text).toContain("Dibatasi kebijakan pemilik: risiko harian");
-    expect(text).toContain("spread maks 0.30");
-    expect(text).toContain("Empat jenis bukti tidak pernah digabung");
+    expect(text).toContain("Spread maks.0.30");
+    open("Kinerja");
+    const history = screen.getByRole("region", { name: "Backtest historis" }).textContent!;
+    expect(history).toContain("Tidak ada strategi yang lulus");
+    expect(history).toContain("X (DITOLAK)");
+    expect(screen.getByText(/Empat jenis bukti tidak pernah digabung/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Riset shadow/ }).textContent).toContain("Belum terintegrasi");
   });
 
   it("keeps simulated and Demo results apart per timeframe", async () => {
@@ -609,15 +714,18 @@ describe("account console", () => {
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
-    await screen.findByRole("heading", { name: "Ruang Kerja Emas" });
-    expect(screen.getByLabelText("M15 MT5_DEMO").textContent).toContain("net -9.05");
-    expect(screen.getByLabelText("M15 SIMULATED").textContent).toContain("net 4.00");
-    const m15 = screen.getByLabelText("M15 MT5_DEMO").parentElement!;
-    for (const total of ["Transaksi selesai", "Menang / kalah", "Target / stop", "Net"]) {
-      expect(within(m15).queryByText(total)).toBeNull();
-    }
-    expect(screen.getByText("Hari ini · MT5_DEMO")).toBeTruthy();
-    expect(screen.getByText("Hari ini · SIMULATED")).toBeTruthy();
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Kinerja");
+    const demo = screen.getByRole("region", { name: "Eksekusi MT5 Demo" });
+    const simulated = screen.getByRole("region", { name: "Eksekusi simulasi" });
+    expect(within(demo).getByLabelText("M15 MT5_DEMO").textContent).toContain("Net-9.05");
+    expect(within(simulated).getByLabelText("M15 SIMULATED").textContent).toContain("Net4.00");
+    expect(demo.textContent).not.toContain("4.00");
+    expect(simulated.textContent).not.toContain("-9.05");
+    expect(demo.textContent).toContain("n = 2 transaksi");
+    expect(within(demo).getByLabelText("H1 MT5_DEMO").textContent).toContain("Belum ada hasil tercatat");
+    expect(screen.getByText("Hari ini · MT5 Demo")).toBeTruthy();
+    expect(screen.getByText("Hari ini · Simulasi")).toBeTruthy();
     expect(screen.queryByText("Hasil hari ini")).toBeNull();
     expect(screen.queryByText("-5.05")).toBeNull();
   });

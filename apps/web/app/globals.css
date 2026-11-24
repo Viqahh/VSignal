@@ -43,6 +43,7 @@
   --color-accent-foreground: #0f1115;
 
   --color-border: #262a33;
+  --color-input-border: #475066;
   --color-ring: var(--gold-light);
 
   /* Semantic colour is reserved for meaning, never decoration. */
@@ -186,6 +187,15 @@
   li a {
     text-decoration: underline;
   }
+
+  /* Gold Monitor: the resets Preflight would give, for that page only. */
+  .gm :where(p, dl, dd, ul, ol, fieldset, legend) {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .gm [hidden] { display: none; }
 
   :focus-visible {
     outline: none;
@@ -1607,3 +1617,22 @@ label[for="chart-file-input"]:active {
   padding: 0;
   list-style: none;
 }
+
+/* Gold Monitor (platform workspace) */
+.gm-details > summary { list-style: none; }
+.gm-details > summary::-webkit-details-marker { display: none; }
+.gm-chevron { transition: transform 150ms ease; }
+.gm-details[open] > summary .gm-chevron { transform: rotate(180deg); }
+.gm-dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+.gm-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.gm-table th { padding: 6px 12px 6px 0; text-align: left; font-size: 12px; font-weight: 600; color: var(--color-secondary-foreground); }
+.gm-table td { padding: 10px 12px 10px 0; border-top: 1px solid var(--color-border); overflow-wrap: break-word; }
+@media (max-width: 767px) {
+  .gm-table thead { display: none; }
+  .gm-table, .gm-table tbody, .gm-table tr, .gm-table td { display: block; }
+  .gm-table tr { padding: 8px 0; border-top: 1px solid var(--color-border); }
+  .gm-table td { display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; border: 0; text-align: right; }
+  .gm-table td::before { content: attr(data-label); flex-shrink: 0; color: var(--color-secondary-foreground); }
+}
+/* Focus must not land behind the sticky header or the action bar. */
+html:has(.gm) { scroll-padding: 72px 0 150px; }

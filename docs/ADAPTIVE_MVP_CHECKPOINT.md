@@ -37,3 +37,6 @@ live order, UAT/runtime, credential or owner-policy change.
 
 ## Next exact action
 Owner reviews the collector PR, then follows the owner steps in that document.
+
+## Later
+- PR 95 merged as `9867841`. Gold Monitor UI/UX: `GOLD_MONITOR_UI_UX_CHECKPOINT.md`.
