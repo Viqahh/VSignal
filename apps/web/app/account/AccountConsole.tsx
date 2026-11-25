@@ -159,6 +159,24 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   }, [observe, signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled,
     dashboard?.execution.settings.auto_execute]);
 
+  // A link into a page that is already open, and a page that was hidden, show what is true now.
+  useEffect(() => {
+    if (!signedIn) return;
+    const follow = () => {
+      const found = TABS.find((item) => item.id === window.location.hash.slice(1));
+      if (found) setTab(found.id);
+    };
+    const shown = () => { if (document.visibilityState === "visible") observe(); };
+    window.addEventListener("hashchange", follow);
+    document.addEventListener("visibilitychange", shown);
+    const timer = window.setInterval(shown, 30_000);
+    return () => {
+      window.removeEventListener("hashchange", follow);
+      document.removeEventListener("visibilitychange", shown);
+      window.clearInterval(timer);
+    };
+  }, [signedIn, observe]);
+
   // Follows what is on screen, so a write always names the account the owner was looking at.
   useEffect(() => { shownAccount = dashboard?.account_id; }, [dashboard?.account_id]);
 

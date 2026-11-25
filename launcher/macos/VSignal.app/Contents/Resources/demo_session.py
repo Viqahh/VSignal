@@ -300,6 +300,8 @@ def ea_problem(book: dict, trading: bool = False) -> str:
     if problem:
         return problem
     seen = workers.report("trader") if trading else workers.report("hub")
+    if not trading and workers.outdated():
+        return "HUB_OUTDATED"
     if trading and not (seen.get("ea") or {}).get("order_code"):
         return "TRADER_NOT_UP"
     if (seen.get("ea") or {}).get("algo_allowed") is not True:
@@ -599,6 +601,9 @@ def arm(wait: int = 90) -> dict:
         try:
             now = rs.now_utc()
             approval = ws.demo_approval()
+            if approval is None or not record_path().exists():
+                problem = "sesi diakhiri saat dimulai"
+                break
             if not store.agent_bound(who.user_id, approval.device_id, now):
                 raise Refused("host belum melapor")
             observed = Mt5DemoBroker(ws.demo_state_path(),
@@ -868,8 +873,8 @@ def status() -> dict:
                           and settings.mode == "MT5_DEMO" and settings.auto_execute), "session_id": record["session_id"],
             "deadline_utc": record["deadline_utc"],
             "minutes_left": left, "entries_paused": paused,
-            "line": f"{record['session_id']} until {deadline.astimezone():%H:%M} "
-                    f"({left} min left){', entries paused' if paused else ''}"}
+            "line": f"sampai {deadline.astimezone():%d/%m %H:%M} ({left} menit lagi)"
+                    f"{', entri dijeda' if paused else ''}"}
 
 
 def unresolved() -> bool:

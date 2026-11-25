@@ -505,13 +505,13 @@ def status() -> dict:
     start, end = (datetime.fromisoformat(entry[key]) for key in ("valid_from_utc", "deadline_utc"))
     now = rs.now_utc()
     opened = start <= now < end
-    what = ("one test" if entry.get("max_messages", 1) == 1 and not entry.get("kinds")
-            else f"up to {entry['max_messages']} alerts")
+    what = ("satu pesan uji" if entry.get("max_messages", 1) == 1 and not entry.get("kinds")
+            else f"paling banyak {entry['max_messages']} peringatan")
     return {"active": True, "open": opened, "scope": entry.get("scope"),
             "account_masked": entry.get("account_masked"), "deadline_utc": entry["deadline_utc"],
             "beside_demo": bool(entry.get("beside_demo")),
             "max_messages": entry.get("max_messages", 1), "kinds": entry.get("kinds", []), "line": (
-        f"{what}, {'open until' if opened else 'opens ' + start.astimezone().strftime('%H:%M') + ', until'}"
+        f"{what}, {'sampai' if opened else 'mulai ' + start.astimezone().strftime('%H:%M') + ', sampai'}"
         f" {end.astimezone().strftime('%H:%M')}")}
 
 

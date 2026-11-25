@@ -3,9 +3,9 @@
 The owner attaches `VSignal` once. It reads; it holds no order and no notification code. It opens
 the candle observers always, `VSignalTrader` only while a Demo session stands and
 `VSignalNotifier` only while a notification grant stands, because this module names them in
-`VSignalWorkers.txt` and puts their file and template in that terminal, and takes both away when
-the authorization ends. A worker that is not named is closed by the hub within seconds. Names,
-files and templates are not permission: the session file, the command and the grant still decide.
+`VSignalWorkers.txt` and takes the name away when the authorization ends; the hub then closes it
+within seconds. The files lie in the terminal unloaded: MetaTrader only opens an EA it found when
+it started. A name or a file is not permission: session file, command and grant still decide.
 """
 
 from __future__ import annotations
@@ -81,7 +81,7 @@ def configure(*, binding: str, login: str, server: str, symbol: str, offset: int
     import capability
 
     target = files()
-    for expert in sorted({HUB, *(EXPERTS[name] for name in ALWAYS)}):
+    for expert in sorted({HUB, *EXPERTS.values()}):
         shutil.copyfile(capability.expert(expert), experts() / expert)
         os.chmod(experts() / expert, 0o600)
     for name in EXPERTS:
@@ -122,8 +122,10 @@ def enable(name: str) -> None:
     binding = configured().get("account_binding")
     if not binding:
         raise Refused("HUB_NOT_READY")
-    shutil.copyfile(capability.expert(EXPERTS[name]), experts() / EXPERTS[name])
-    os.chmod(experts() / EXPERTS[name], 0o600)
+    path = experts() / EXPERTS[name]
+    if not path.is_file() or (
+            capability.digest(path) != capability.digest(capability.expert(EXPERTS[name]))):
+        raise Refused("HUB_OUTDATED")  # only the release's own worker is ever opened
     wanted(binding, current() | {name} | set(ALWAYS))
 
 
@@ -133,7 +135,6 @@ def disable(name: str) -> None:
         found = read(files() / "VSignalWorkers.txt")
         if found.get("account_binding"):
             wanted(found["account_binding"], (current() - {name}) | set(ALWAYS))
-        (experts() / EXPERTS[name]).unlink(missing_ok=True)
         (files() / f"VSignal{name.capitalize()}State.json").unlink(missing_ok=True)
     except (OSError, KeyError):
         pass
@@ -175,9 +176,10 @@ def outdated() -> bool:
     import capability
 
     try:
-        return capability.digest(experts() / HUB) != capability.digest(capability.expert(HUB))
+        return any(capability.digest(experts() / name) != capability.digest(
+            capability.expert(name)) for name in {HUB, *EXPERTS.values()})
     except (OSError, Refused):
-        return False
+        return True
 
 
 def offset() -> int | None:

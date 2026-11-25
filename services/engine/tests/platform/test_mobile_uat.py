@@ -54,7 +54,7 @@ def uat(deployment, monkeypatch, tmp_path: Path):
             (release / name).parent.mkdir(parents=True, exist_ok=True)
             with open(release / name, "a") as fh:
                 fh.write(f"# source\n{constant} = False\nOTHER = 1\n")
-    shipped = (mod.EA_NAME, "VSignal.ex5", "VSignalCandles.ex5")
+    shipped = (mod.EA_NAME, "VSignal.ex5", "VSignalCandles.ex5", "VSignalTrader.ex5")
     for name in shipped:
         (release / "mt5" / name).write_text("notify only")
     (release / "mt5/ea-manifest.sha256").write_text("".join(
@@ -127,7 +127,7 @@ def test_a_grant_exists_only_after_a_confirmed_cutoff_and_is_bounded(uat):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert "already exists" in refused(authorize, uat, review="review-0002")
     uat.revoke("TEST")
-    assert not installed.exists() and workers.current() == {"m15", "h1"}
+    assert workers.current() == {"m15", "h1"}  # closed by the hub; the file alone does nothing
     assert "already used" in refused(authorize, uat)  # a review id is spent for good
 
 

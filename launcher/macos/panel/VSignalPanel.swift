@@ -3,6 +3,7 @@
 // action is a launcher command. Closing the window ends nothing.
 
 import AppKit
+import CryptoKit
 import SwiftUI
 
 let gold = Color(red: 0.84, green: 0.67, blue: 0.29)
@@ -110,6 +111,7 @@ final class Model: ObservableObject {
     @Published var failed = false
     private var reading = false
     private var triedStart = false
+    private var adapted = Date.distantPast
     let launcher = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/vsignal-launcher")
     let support = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/VSignal")
@@ -151,6 +153,13 @@ final class Model: ObservableObject {
             }
             self.failed = false
             self.doc = Doc(parsed)
+            // After an authorization ended, the matching build is put back without being asked.
+            if self.doc["system"]["build_pending"].on, self.busy == nil,
+               !self.doc["trading"]["demo"]["session"]["active"].on,
+               Date().timeIntervalSince(self.adapted) > 120 {
+                self.adapted = Date()
+                self.act("Memulihkan versi biasa", ["start"])
+            }
             let services = self.doc["services"]
             if !self.triedStart {
                 self.triedStart = true
@@ -645,7 +654,7 @@ struct Content: View {
                 } else {
                     Picker("", selection: $minutes) { ForEach([30, 60, 90, 240, 480, 1440], id: \.self) { Text($0 < 120 ? "\($0) menit" : "\($0 / 60) jam") } }.frame(width: 105)
                     // The launcher shows the owner policy's own account, limits and end, and asks.
-                    Button("Mulai sesi Demo…") { model.act("Memulai sesi Demo", ["demo-start", "\(minutes)"]) }
+                    Button("Mulai sesi Demo…") { startDemo() }
                         .buttonStyle(Press(strong: true)).disabled(!ready || minutes > (policy["max_session_minutes"].int ?? 0))
                     Button(policy["current"].on ? "Ubah izin…" : "Beri izin Demo…") { authorizing = true }
                         .buttonStyle(Press()).disabled(!up || !account["local"]["fresh"].on)
@@ -662,6 +671,25 @@ struct Content: View {
                 Button("Kinerja") { openTab("kinerja") }.buttonStyle(Press())
             }.disabled(!up)
             Text("Hanya akun Demo. Order uang sungguhan tidak tersedia.").font(.caption).foregroundColor(dim)
+        }
+    }
+
+    /// The launcher words the question from the account's own policy; it is asked here, in this
+    /// window, and the start names the exact text that was shown.
+    func startDemo() {
+        model.busy = "Menyiapkan pertanyaan"
+        model.call(["demo-summary", "\(minutes)"]) { _, text in
+            model.busy = nil
+            let row = text.split(separator: "\n").last(where: { $0.hasPrefix("{") }).map(String.init) ?? "{}"
+            let answer = Doc((try? JSONSerialization.jsonObject(with: Data(row.utf8))) ?? [:])
+            guard let question = answer["confirmation"].text else {
+                model.message = "Sesi Demo belum dapat dimulai. " + (answer["refused"].text ?? "Status tidak dapat dibaca.")
+                return
+            }
+            let shown = SHA256.hash(data: Data(question.utf8)).map { String(format: "%02x", $0) }.joined()
+            model.confirm("Izinkan sesi Demo?", question, "Izinkan sesi Demo") {
+                model.act("Memulai sesi Demo", ["demo-start", "\(minutes)", shown])
+            }
         }
     }
 

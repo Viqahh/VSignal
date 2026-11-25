@@ -241,6 +241,7 @@ WORDS = (
     ("TRADER_NOT_UP", "komponen trading belum menyala di terminal; pastikan terminal terbuka "
                       "dan EA VSignal terpasang"),
     ("HUB_MISSING", "EA VSignal belum terpasang di terminal ini"),
+    ("HUB_OUTDATED", "EA di terminal versi lama; pilih Perbarui ke satu EA di Broker & Akun"),
     ("HUB_NOT_READY", "EA VSignal belum terdaftar untuk akun ini; buka Broker & Akun"),
     ("HUB_WRONG_ACCOUNT", "terminal masuk ke akun lain atau bukan akun Demo"),
     ("TERMINAL_OFFLINE", "terminal tidak tersambung ke broker"),
@@ -585,7 +586,7 @@ def status() -> dict:
     left = max(0, int((deadline - now_utc()).total_seconds() // 60))
     local = deadline.astimezone().strftime("%H:%M")
     return {"active": True, "deadline_utc": record["deadline_utc"], "minutes_left": left,
-            "line": f"active until {local} ({left} min left)"}
+            "line": f"aktif sampai {deadline.astimezone():%d/%m} {local}"}
 
 
 def main(argv: list[str] | None = None) -> int:

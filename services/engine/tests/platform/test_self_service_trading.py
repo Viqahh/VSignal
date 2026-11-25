@@ -135,11 +135,13 @@ def test_another_broker_is_authorized_armed_and_published_under_its_own_identity
     # The order-capable worker exists in the terminal only while the session stands.
     from_hub = sys.modules["workers"]
     assert from_hub.current() == {"m15", "h1", "trader"}
-    assert (other["files"].parent / "Experts/VSignalTrader.ex5").exists()
     assert from_hub.configured()["server"] == "EGlobalTrade-Demo"
     other["ds"].end("OWNER_ENDED")
     assert from_hub.current() == {"m15", "h1"}
-    assert not (other["files"].parent / "Experts/VSignalTrader.ex5").exists()
+    (other["files"].parent / "Experts/VSignalTrader.ex5").write_text("not ours")
+    with pytest.raises(other["rs"].Refused, match="HUB_OUTDATED"):
+        from_hub.enable("trader")
+    assert from_hub.current() == {"m15", "h1"}
 
 
 @pytest.mark.parametrize(("state", "why"), [
