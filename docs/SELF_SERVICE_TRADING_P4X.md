@@ -55,6 +55,9 @@ process could compute. Limit: a program running as the owner can still press a w
 - Monitoring to Demo and back is one owner action: the running session ends, the kill switch is set ON and the mode OFF by the start itself.
 - Pairing, handset evidence and the host-held ID outlive a sending grant; the same ID entered again changes nothing. The full ID is only in
   the macOS Keychain. Sending still needs its own grant.
+- The ID is kept once it matches, before the host takes it; spaces and case do not matter for the 8-digit form. For a confirmed handset with
+  nothing kept, it is read from that account's own terminal log and used only if it matches the fingerprint. A host problem is said as one.
+  A delivery grant beside Demo works without any session: the engine's 403 for the book no longer stops the host's notification pass.
 - Refusals and session endings are shown in Indonesian; codes stay in logs.
 
 ## Notifications beside orders

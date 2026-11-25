@@ -200,8 +200,10 @@ def test_the_id_is_checked_handed_over_once_and_kept_nowhere(uat, monkeypatch, c
     queue = MobileOutbox(uat.t["store"].open)
     queue.pair(user, {"id_hash": digest, "id_suffix": suffix}, datetime.now(UTC))
     assert "differs" in refused(uat.enter_id, "WRONG123")
+    assert uat.chain == {}  # a wrong one is not kept
     assert "did not take" in refused(uat.enter_id, METAQUOTES, 2)
     assert not uat.id_path().exists()
+    assert uat.chain == {"id": METAQUOTES}  # the right one is, whatever the host did
     seen = {}
 
     def host(_seconds):  # stands in for the running agent
@@ -378,3 +380,50 @@ def test_a_kept_id_is_handed_over_again_only_while_it_is_still_this_accounts(uat
     MobileOutbox(store.open).pair(user, None, datetime.now(UTC))  # deleted on the page
     refused(uat.feed)
     assert uat.chain == {}
+
+
+def test_a_confirmed_handset_is_taken_from_its_own_terminal_and_never_asked_again(uat, monkeypatch):
+    user, store = uat.t["user"], uat.t["store"]
+    mine, other = "0A1B2C3D", "FFFF0000"
+    fingerprint, suffix = mobile_id_record(mine)
+    MobileOutbox(store.open).pair(user, {"id_hash": fingerprint, "id_suffix": suffix},
+                                  datetime.now(UTC))
+    authorize(uat)
+    monkeypatch.setattr(uat.time, "sleep", lambda _s: uat.id_path().unlink(missing_ok=True))
+    files = uat.t["tmp"] / "terminal/MQL5/Files"
+    logs = uat.t["tmp"] / "terminal/logs"
+    logs.mkdir(parents=True)
+    monkeypatch.setenv("VSIGNAL_MT5_FILES", str(files))
+
+    def log(*lines):
+        (logs / "20261125.log").write_bytes("\r\n".join(lines).encode("utf-16"))
+
+    row = "MR\t0\t19:32:06.494\tNotifications\tnotification 'x' sent to '{}'"
+    log(row.format(mine))
+    assert "Keychain" in refused(uat.feed)  # not a confirmed handset yet
+    pairing = store.settings(user)["mobile:pairing_id"]
+    with store.open() as db:
+        for key, value in (("verified_at", "2026-11-25T12:31:47+00:00"),
+                           ("verified_pairing", pairing)):
+            db.execute("INSERT OR REPLACE INTO user_settings (user_id, key, value) VALUES (?,?,?)",
+                       (user, f"mobile:{key}", value))
+    log(row.format(other))
+    assert "Keychain" in refused(uat.feed)  # another handset is never believed
+    log("MR\t0\tExperts\tprinted " + mine)
+    assert "Keychain" in refused(uat.feed)  # nor text that is not MetaTrader's own line
+    log(row.format(other), row.format(mine))
+    with monkeypatch.context() as patch:
+        patch.setenv("VSIGNAL_MT5_DEMO_BINDING", "f" * 32)
+        assert "Keychain" in refused(uat.feed)  # another account's terminal
+    assert uat.feed() == {"accepted": True}
+    assert uat.chain == {"id": mine}
+
+
+def test_spaces_and_case_do_not_make_the_same_id_another(uat):
+    from app.platform.alerts import mobile_id_matches
+    fingerprint, _ = mobile_id_record(" 0a1b 2c3d\n")
+    for same in ("0A1B2C3D", "0a1b2c3d", " 0A1B2C3D "):
+        assert mobile_id_matches(fingerprint, same)
+    assert not mobile_id_matches(fingerprint, "0A1B2C3E")
+    mixed, _ = mobile_id_record("AbCdEf12345")  # another shape is compared exactly
+    assert mobile_id_matches(mixed, "AbCdEf12345") and not mobile_id_matches(mixed, "ABCDEF12345")

@@ -1097,7 +1097,13 @@ cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first miss
       PAIR) open "$WEB_URL$VSIGNAL_WEB_PATH#peringatan"
         choose_ok "Di Peringatan Pintar: isi MetaQuotes ID yang sama lalu tekan Siapkan ID." "Periksa lagi" || return 1 ;;
       HOST) sleep 5 ;;
-      ENTER_ID) mobile_py feed >/dev/null 2>&1 || cmd_mobile_id || choose_ok "ID belum diterima host. Coba lagi?" "Coba lagi" || return 1
+      ENTER_ID) out=$(mobile_py feed 2>&1)
+        if [[ "$out" != *'"accepted": true'* ]]; then
+          case "$(reason "$out")" in  # asked only when no right ID is kept; a host problem is said as one
+            *Keychain*|*"bukan lagi"*) cmd_mobile_id || return 1 ;;
+            *) mobile_alert "ID tidak perlu diketik lagi. $(reason "$out")"; return 1 ;;
+          esac
+        fi
         sleep 12 ;;
       READY) if [[ "$(print -r -- "$step" | json_field verified)" == "True" && "$(print -r -- "$step" | json_field test)" == "False" ]]; then
           note "Pengiriman notifikasi aktif sampai $(print -r -- "$step" | json_field until). Ponsel sudah terbukti; tidak perlu uji lagi."; return 0
@@ -1123,7 +1129,7 @@ cmd_mobile_id() {  # hidden input piped straight to the module: no variable, arg
     out=$(stty -echo 2>/dev/null; head -n 1 | mobile_py enter-id 2>&1)
     stty echo 2>/dev/null; print
   fi
-  [[ "$out" == *'"accepted": true'* ]] || { mobile_alert "ID not used: $out"; return 1 }
+  [[ "$out" == *'"accepted": true'* ]] || { mobile_alert "ID belum dipakai: $(reason "$out")"; return 1 }
   note "MetaQuotes ID diterima host."
 }
 

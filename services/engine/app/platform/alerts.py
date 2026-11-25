@@ -136,8 +136,15 @@ class RecordOnlyChannel:
         return None
 
 
+def clean_mobile_id(typed: str) -> str:
+    """What MetaTrader shows is eight hex digits in capitals; a paste may add spaces or case."""
+    bare = "".join(typed.split())
+    return bare.upper() if re.fullmatch(r"[0-9A-Fa-f]{8}", bare) else bare
+
+
 def mobile_id_record(metaquotes_id: str) -> tuple[str, str]:
     """Store a salted fingerprint and a display suffix, never the handset ID."""
+    metaquotes_id = clean_mobile_id(metaquotes_id)
     if not MOBILE_ID.fullmatch(metaquotes_id):
         raise ValueError("invalid MetaQuotes ID")
     salt = secrets.token_bytes(16)
@@ -146,13 +153,15 @@ def mobile_id_record(metaquotes_id: str) -> tuple[str, str]:
 
 
 def mobile_id_matches(stored: str, presented: str) -> bool:
-    if not MOBILE_ID.fullmatch(presented):
+    bare = "".join(presented.split())
+    if not MOBILE_ID.fullmatch(bare):
         return False
     try:
         salt, digest = stored.split(":", 1)
-        candidate = hashlib.scrypt(presented.encode(), salt=bytes.fromhex(salt),
-                                   n=2**14, r=8, p=1)
-        return hmac.compare_digest(candidate.hex(), digest)
+        # As typed too: a fingerprint saved before the spelling was settled stays valid.
+        return any(hmac.compare_digest(hashlib.scrypt(
+            form.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), digest)
+            for form in dict.fromkeys((clean_mobile_id(bare), bare)))
     except (ValueError, TypeError, MemoryError):
         return False
 

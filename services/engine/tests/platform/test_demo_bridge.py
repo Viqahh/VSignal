@@ -1136,3 +1136,25 @@ def test_expired_commands_never_use_up_the_pending_bound(client, deployment):
         commands.queue(f"new-{index}", {}, now + timedelta(seconds=index))
     assert len(commands.pending(now)) == 10  # still bounded, oldest eligible first
     assert commands.pending(now)[0]["intent_id"] == "eligible"
+
+
+def test_a_refused_book_still_lets_the_owners_delivery_grant_be_served(tmp_path):
+    from mt5 import demo_terminal
+    from mt5.local_gold_scheduler import CycleUnavailable
+
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "1004819258")
+    for failure, served in ((CycleUnavailable("NOT_AUTHORIZED", "status.403"), 1),
+                            (CycleUnavailable("BACKEND_UNAVAILABLE", "x"), 0),
+                            (ValueError("terminal read_at_utc stale or future dated"), 0)):
+        passes = []
+        bridge._last, bridge._settle_unsent = float("-inf"), lambda: None
+        bridge._mobile_pass = lambda: passes.append(1)  # noqa: B023
+        bridge.sync_session = lambda: pytest.fail("orders never follow a refused book")
+
+        def refresh(failure=failure):
+            raise failure
+
+        bridge.refresh_state = refresh
+        with pytest.raises(type(failure)):
+            bridge.tick()
+        assert len(passes) == served

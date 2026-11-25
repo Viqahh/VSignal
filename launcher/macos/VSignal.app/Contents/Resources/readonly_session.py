@@ -275,7 +275,7 @@ WORDS = (
     ("the Demo execution policy is bound to another host", "izin Demo milik Mac lain"),
     ("the Demo execution policy is bound to another account", "izin Demo milik akun lain"),
     ("no Demo execution session is active", "tidak ada sesi Demo"),
-    ("the host did not take the ID; nothing was kept", "host belum menerima ID; coba lagi"),
+    ("the host did not take the ID", "host belum mengambil ID; ID Anda sudah benar dan tersimpan, tidak perlu diketik lagi"),
     ("this ID differs from the one prepared on the page", "ID berbeda dari yang disiapkan di "
                                                           "Peringatan Pintar"),
     ("prepare the ID on the Peringatan Pintar page first", "siapkan MetaQuotes ID di Peringatan "

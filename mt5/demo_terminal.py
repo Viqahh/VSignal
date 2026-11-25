@@ -224,7 +224,15 @@ class TerminalBridge:
             self.backend.demo_receipt(receipt)
             path.unlink()
         self._settle_unsent()
-        self.refresh_state()
+        try:
+            self.refresh_state()
+        except RuntimeError as refused:
+            # The terminal is fresh and this account's; only the engine takes no book (403: no
+            # monitoring or Demo session). An owner's delivery grant outlives both, so the ID is
+            # still taken and its messages still served. The refusal stays the pass's outcome.
+            if getattr(refused, "detail", "") == "status.403":
+                self._mobile_pass()
+            raise
         self._mobile_pass()
         grant = self.sync_session()
         if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):

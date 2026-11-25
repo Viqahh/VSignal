@@ -369,13 +369,15 @@ def enter_id(presented: str, wait: int = 45) -> dict:
         raise Refused("prepare the ID on the Peringatan Pintar page first")
     if not mobile_id_matches(settings.get("mobile:id_hash", ""), presented):
         raise Refused("this ID differs from the one prepared on the page")
+    # Right for this account: kept before the hand-over, so a slow host never asks for it again.
+    keep(presented)
     rs.write_private(id_path(), presented, exclusive=True)
     try:
         for _ in range(wait):
             if not id_path().exists():
                 return {"accepted": True}
             time.sleep(1)
-        raise Refused("the host did not take the ID; nothing was kept")
+        raise Refused("the host did not take the ID")
     finally:
         id_path().unlink(missing_ok=True)
 
@@ -398,6 +400,8 @@ def account_id() -> str:
 def keep(presented: str) -> bool:
     if not re.fullmatch(r"[A-Za-z0-9]{6,64}", presented):
         return False
+    if presented == kept():
+        return True
     return keychain(f"add-generic-password -U -a {account_id()} -s {KEYCHAIN} "
                     f"-w {presented}").returncode == 0
 
@@ -413,11 +417,41 @@ def forget() -> None:
                     KEYCHAIN], capture_output=True, timeout=20)
 
 
-def feed() -> dict:
-    """Hand the kept ID to the running host, if it is still the one this account is paired with."""
+def from_terminal(fingerprint: str) -> str:
+    """The handset this account's own terminal last sent to, if it is the paired one.
+
+    MetaTrader names it in its own log. It counts only for an account whose handset the owner
+    already confirmed, and only if it matches the saved fingerprint; nothing else is believed.
+    """
     from app.platform.alerts import mobile_id_matches
 
+    files = os.environ.get("VSIGNAL_MT5_FILES", "")
+    if not files:
+        return ""
+    found: dict[str, None] = {}
+    for log in sorted((Path(files).parents[1] / "logs").glob("*.log"), reverse=True)[:14]:
+        try:
+            text = log.read_bytes().decode("utf-16-le", "ignore")
+        except OSError:
+            continue
+        found.update(dict.fromkeys(re.findall(
+            r"\tNotifications\tnotification '[^\r\n]*' sent to '([0-9A-F]{8})'", text)[::-1]))
+    return next((item for item in list(found)[:8] if mobile_id_matches(fingerprint, item)), "")
+
+
+def feed() -> dict:
+    """Hand the kept ID to the running host, if it is still the one this account is paired with."""
+    from app.platform.alerts import handset_verified, mobile_id_matches
+
     presented = kept()
+    if not presented:
+        with sqlite3.connect(rs.state_dir() / "platform.db") as db:
+            mine = dict(db.execute("SELECT key, value FROM user_settings WHERE user_id=? AND "
+                                   "key LIKE 'mobile:%'", (account_id(),)))
+        # The grant names the account; its terminal must be the one this launcher serves.
+        if handset_verified(mine) and (current_grant().account_binding
+                                       == os.environ.get("VSIGNAL_MT5_DEMO_BINDING")):
+            presented = from_terminal(mine.get("mobile:id_hash", ""))
     if not presented:
         raise Refused("ID belum tersimpan di Keychain")
     with sqlite3.connect(rs.state_dir() / "platform.db") as db:
@@ -561,9 +595,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in ("build", "restore", "step"):
             print(json.dumps(globals()[args.command]()))
         elif args.command == "enter-id":
-            presented = sys.stdin.readline(80).strip()
-            answer = enter_id(presented)
-            print(json.dumps({**answer, "kept": keep(presented)}))
+            from app.platform.alerts import clean_mobile_id
+
+            print(json.dumps(enter_id(clean_mobile_id(sys.stdin.readline(80)))))
         elif args.command == "feed":
             print(json.dumps(feed()))
         elif args.command == "verify-start":
