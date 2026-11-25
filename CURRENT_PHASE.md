@@ -1,6 +1,6 @@
 # Current Phase
 
-**Product Development P4 — Continuous operation, desktop control panel, operational readiness = `PARALLEL NON-RELEASE / IN PROGRESS` (owner authorization by name, 25 Nov 2026).** Prompt: `prompts/CONTINUOUS_OPERATION_P4_PROMPT.md`; checkpoint: `docs/CONTINUOUS_OPERATION_P4.md`. Read-only; every send flag stays off; contract changes are additive; Phase 4B-2 stays the active phase with its acceptance status unchanged.
+**Product Development P4 — Continuous operation, desktop control panel, operational readiness = `PARALLEL NON-RELEASE / MERGED AND INSTALLED, SHORT LIVE VERIFICATION PASSED, 24 H SOAK NOT STARTED` (owner authorization by name, 25 Nov 2026).** Prompt: `prompts/CONTINUOUS_OPERATION_P4_PROMPT.md`; checkpoint: `docs/CONTINUOUS_OPERATION_P4.md`. Read-only; every send flag stays off; contract changes are additive; Phase 4B-2 stays the active phase with its acceptance status unchanged.
 
 **Product Development P3 — Self-service operation = `PARALLEL NON-RELEASE / COMPLETE, INSTALLED, OWNER JOURNEY AND ONE HANDSET TEST LIVE_VERIFIED` (owner authorization by name, 25 Nov 2026).** Prompt: `prompts/SELF_SERVICE_P3_PROMPT.md`; checkpoint: `docs/SELF_SERVICE_P3.md`. Every send flag stays off, execution approvals stay Monex-only, and Phase 4B-2 stays the active phase with its acceptance status unchanged.
 

@@ -98,7 +98,7 @@ Row 17 and the older "authorize Strategy Intelligence" text below are closed by 
 | P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; one handset test live verified (`CONTINUOUS_OPERATION_P4.md`) |
 | P2 | Multi-broker MT5 integration | installed, Monex and Markets4you live read-only verified: `MULTI_BROKER_P2.md` |
 | P3 | Self-service operation (row 19), plus the P1 notification defects | complete, installed, live verified: `SELF_SERVICE_P3.md` |
-| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | in progress: `CONTINUOUS_OPERATION_P4.md` |
+| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | installed, short live verification passed, 24 h soak not started: `CONTINUOUS_OPERATION_P4.md` |
 | P5 | Windows VPS infrastructure (row 13) | not started |
 | P6 | Production readiness and compliance (row 6) | not started |
 

@@ -47,3 +47,17 @@ delivered). The app now runs native arm64; the panel is arm64 and starts every c
 - Phase 4B-1C enforced 90 minutes "until 24 h is approved" and refused more than 8 h "until the rolling full-book design is approved". The P4
   prompt approves 24-hour sessions; both earlier limits still hold for the ordinary session.
 - No EA source, strategy, threshold, research or owner policy changed.
+
+## Live evidence, 25 Nov 2026 (PR 109, `7ae267e` installed)
+- Backup `backup-pre-P4-20261125T152004`; migration rehearsed on a copy (0 problems, previous build reads it); live comparison 0 problems.
+- Real app: one window and one process on a second open; close and reopen keep the process; quitting the panel leaves the session running;
+  a session started in the panel shows the same state, deadline and next observation on the signed-in page.
+- Monex session `20261125T082244Z`: M15 closes 15:30, 15:45, 16:00 and H1 close 16:00 WIB all BROKER_VERIFIED once, the last ones with the built-in
+  browser closed and the panel quit. Killed host and engine: recovered in 8 s at the next pass (about one minute). Terminal process
+  suspended 110 s: "Terminal terputus", stale books refused, then observing again. Rehearsal session `20261125T080753Z` recovered host and
+  engine separately. Second start, over-long renewal and account switch refused; Demo start cancelled. Owner-requested end 16:01:04 WIB: grants
+  removed, monitoring off, host stopped, kill ON, mode DISABLED, job gone, nothing resumed 75 s later.
+- Not shown live: deadline expiry (tests only), the approval roll after 7 h (tests only), market closure, sleep. The soak covers the first two.
+- Shadow collector: the older test `test_uninstall_keeps_the_ledgers` ran the real `launchctl bootout`; a test run at 15:01 unloaded the job.
+  Reloaded 15:20 from the unchanged plist (one ordinary OK pass, no scheduled pass missed); ledgers empty before and after. The test no longer reaches launchd.
+- 24-hour soak: prepared, **not started**. Owner: VSignal, M15 + H1, 24 jam, "Catat sebagai uji ketahanan 24 jam", Mulai pemantauan.
