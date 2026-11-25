@@ -242,12 +242,17 @@ class Backend:
     def demo_state(self, raw: bytes) -> dict:
         return self._send(f"{AGENT_ROUTE}/demo/state", raw)
 
-    def mobile_pending(self) -> dict:
-        return self._get("mobile/pending")
+    def mobile_status(self) -> dict:
+        return self._get("mobile/status")
 
-    def mobile_receipt(self, alert_id: int, accepted: bool) -> dict:
-        return self._call(f"{AGENT_ROUTE}/mobile/receipt",
-                          {"alert_id": alert_id, "accepted": accepted})
+    def mobile_lease(self, pairing_id: str) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/lease", {"pairing_id": pairing_id})
+
+    def mobile_validate(self, document: dict) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/validate", document)
+
+    def mobile_receipt(self, document: dict) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/receipt", document)
 
 
 def _refusal(status: int, detail: str) -> CycleUnavailable:
@@ -702,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
         login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
         terminal_bridge = TerminalBridge(
             backend, args.mt5_files, binding, login,
-            mobile_id=os.environ.get("VSIGNAL_MT5_MOBILE_ID", ""),
+            mobile_state=args.state.parent,
             # The host's own copy of the native session grant, written by the launcher.
             session_path=args.state.parent / "demo-execution-session.json",
         )

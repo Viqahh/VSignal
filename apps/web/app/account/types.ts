@@ -197,6 +197,9 @@ export type Alert = {
   delivery: string;
   attempts: number;
   last_error: string | null;
+  context?: { timeframe?: string; evidence?: string; occurred_utc?: string; expires_utc?: string };
+  read_utc?: string | null;
+  mobile_state?: string | null;
 };
 
 export type Dashboard = {
@@ -264,19 +267,24 @@ export type Dashboard = {
     opted_in: string[];
     delivery: { channel: string; state: string; detail: string };
     mobile?: { enabled: boolean; id_suffix: string | null; state: string };
+    timeframes?: Record<Timeframe, boolean>;
+    readiness?: {
+      state: "READY" | "DISABLED" | "NOT_READY"; can_test: boolean;
+      handset_verified_at: string | null; host: string | null;
+      gates: { code: string; state: "PASS" | "BLOCK" | "UNKNOWN" }[];
+    };
+    last_test?: { alert_id: number; state: string; created_utc: string; current_pairing?: boolean } | null;
+    proposed?: string[];
   };
 };
 
 export const ALERT_KINDS = [
-  "SIGNAL_ELIGIBLE",
-  "MONITORING_DEGRADED",
-  "MONITORING_STOPPED",
-  "AGENT_NOT_REPORTING",
-  "EXECUTION_FILLED",
-  "EXECUTION_REJECTED",
-  "POSITION_CLOSED_TARGET",
-  "POSITION_CLOSED_STOP",
-  "RISK_LIMIT_REACHED",
+  "SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY",
+  "MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED", "MONITORING_RECOVERED",
+  "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED",
+  "EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",
+  "POSITION_CLOSED_TARGET", "POSITION_CLOSED_STOP", "POSITION_CLOSED_OTHER",
+  "RISK_LIMIT_REACHED", "DAILY_TRADES_REACHED", "MAX_POSITIONS_REACHED", "TP_COOLDOWN",
   "KILL_SWITCH_ENGAGED",
 ] as const;
 

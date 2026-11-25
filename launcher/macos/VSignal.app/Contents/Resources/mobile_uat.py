@@ -1,0 +1,339 @@
+"""Owner-operated authorization for exactly one MT5 Mobile test message.
+
+Run by the VSignal.app launcher, never by the website:
+
+    mobile_uat.py authorize --review ID --start HH:MM|now [--minutes N] | enter-id | verify-start
+                  | revoke [--reason R] | watch | status
+
+- Default OFF. A window is at most 30 minutes, may start at most two hours ahead, and
+  allows one message. A used review id is never accepted again.
+- It is independent of order authorization and refused beside any order constant, approval,
+  session or released kill switch. It never changes one.
+- The independent launchd cutoff is confirmed before either grant copy (engine, host) is
+  written, and removes them at the deadline or on any safety failure.
+- It sends nothing: the static mobile constants and the EA's compile gate stay off in the
+  default build, and a mobile-capable build starts only under such a grant.
+- The MetaQuotes ID is read from standard input (a hidden native dialog), checked against the
+  account's own pairing, handed to the running host in a 0600 file it deletes on read, and
+  never printed, logged or kept. Revoking ends the pairing too.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import readonly_session as rs  # noqa: E402  (shared identity, ledger and launchd helpers)
+from readonly_session import Refused  # noqa: E402
+
+LABEL = "com.vsignal.mobile-test"
+MAX_MINUTES = 30
+MAX_AHEAD = timedelta(hours=2)
+REVIEW = re.compile(r"[A-Za-z0-9._-]{8,64}\Z")
+
+
+def record_path() -> Path:
+    return rs.support() / "mobile-test.json"
+
+
+def ledger_path() -> Path:
+    return rs.support() / "mobile-tests.jsonl"
+
+
+def plist_path() -> Path:
+    return rs.plist_path().with_name(f"{LABEL}.plist")
+
+
+def log_path() -> Path:
+    return rs.state_dir() / "logs/mobile-test.log"
+
+
+def id_path() -> Path:
+    return rs.state_dir() / "mobile-id"
+
+
+def grant_paths(ws) -> tuple[Path, Path]:
+    from app.platform.mobile_grant import NAME
+
+    return ws.root / NAME, rs.state_dir() / NAME
+
+
+def workspace_of(user: str):
+    from app.platform.identity import Principal
+    from app.platform.workspace import Workspace
+
+    return Workspace.of(Principal(user_id=user, kind="SESSION", email=""))
+
+
+@contextlib.contextmanager
+def locked():
+    path = rs.state_dir() / "mobile-test.lock"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def append(record: dict) -> None:
+    with open(ledger_path(), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+    os.chmod(ledger_path(), 0o600)
+
+
+def record() -> dict:
+    return json.loads(record_path().read_text()) if record_path().exists() else {}
+
+
+def unsafe(user: str) -> str:
+    """Anything that could place an order, or that this module must not run beside."""
+    import mt5.demo_terminal as host
+    from app.platform.mobile_grant import orders_possible
+
+    if (rs.support() / "demo-session.json").exists():
+        return "DEMO_SESSION_PRESENT"
+    if (rs.state_dir() / "demo-execution-session.json").exists() or orders_possible(
+            workspace_of(user)):
+        return "ORDER_CAPABILITY_PRESENT"
+    if (host.HOST_DEMO_COMMAND_AUTHORIZED or host.HOST_DEMO_SMOKE_REVIEW_ID
+            or host.HOST_DEMO_UAT_REVIEW_ID):
+        return "ORDER_CAPABILITY_PRESENT"
+    return rs.unsafe(user)
+
+
+def authorize(review: str, start: datetime, minutes: int) -> dict:
+    from app.platform.mobile_grant import MobileTestGrant
+
+    if not REVIEW.fullmatch(review):
+        raise Refused("the review id needs 8-64 letters, digits, dots, dashes or underscores")
+    if not 1 <= minutes <= MAX_MINUTES:
+        raise Refused(f"the window must be 1-{MAX_MINUTES} minutes")
+    with locked():
+        now = rs.now_utc().replace(microsecond=0)
+        start = max(start.astimezone(UTC).replace(microsecond=0), now)
+        if start - now > MAX_AHEAD:
+            raise Refused("the window may start at most two hours ahead")
+        user, device = rs.bound_user()
+        if record_path().exists() or plist_path().exists():
+            raise Refused("a mobile test authorization already exists; revoke it first")
+        used = ledger_path().read_text().splitlines() if ledger_path().exists() else []
+        if review in {json.loads(line).get("review_id") for line in used if line.strip()}:
+            raise Refused("this review id was already used")
+        ws = workspace_of(user)
+        if id_path().exists() or any(path.exists() for path in grant_paths(ws)):
+            raise Refused("leftover mobile test state exists; revoke it first")
+        reason = unsafe(user)
+        if reason:
+            raise Refused(reason)
+        binding = os.environ.get("VSIGNAL_MT5_DEMO_BINDING", "")
+        login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
+        grant = MobileTestGrant(
+            scope="MOBILE_TEST_ONLY", grant_id=secrets.token_hex(16), review_id=review,
+            user_id=user, device_id=device, account_binding=binding,
+            account_masked=f"****{login[-3:]}", valid_from_utc=start,
+            valid_until_utc=start + timedelta(minutes=minutes), max_messages=1)
+        entry = {"scope": grant.scope, "grant_id": grant.grant_id, "review_id": review,
+                 "user_id": user, "account_masked": grant.account_masked, "phase": "STARTING",
+                 "requested_utc": now.isoformat(), "valid_from_utc": start.isoformat(),
+                 "deadline_utc": grant.valid_until_utc.isoformat()}
+        rs.write_private(record_path(), json.dumps(entry), exclusive=True)
+    try:  # lock released: the cutoff's own first pass takes it
+        rs.register_job(LABEL, plist_path(), log_path(),
+                        (Path(__file__).resolve(), Path(rs.__file__).resolve()))
+    except Exception as failure:
+        with locked():
+            rs.unregister_job(LABEL, plist_path())
+            record_path().unlink(missing_ok=True)
+        raise Refused(f"cutoff not verified ({failure}); nothing was granted") from failure
+    with locked():
+        if record().get("grant_id") != grant.grant_id:
+            raise Refused("the authorization was ended before its grant was written")
+        try:
+            for path in grant_paths(ws):
+                rs.write_private(path, grant.model_dump_json(), exclusive=True)
+            entry["phase"] = "GRANTED"
+            rs.write_private(record_path(), json.dumps(entry))
+        except Exception as failure:
+            _end("GRANT_FAILED")
+            raise Refused(f"the grant could not be written ({failure}); rolled back") from failure
+        append({"event": "GRANTED", **entry})
+    return entry
+
+
+def current_grant():
+    from app.platform.mobile_grant import load
+
+    user = record().get("user_id") or rs.bound_user()[0]
+    grants = [load(path) for path in grant_paths(workspace_of(user))]
+    if grants[0] is None or grants[0] != grants[1]:
+        raise Refused("no mobile test authorization, or its two copies differ")
+    return grants[0]
+
+
+def verify_start() -> dict:
+    """May a mobile-capable build start? Only under a scheduled or current grant."""
+    grant = current_grant()
+    if rs.now_utc() >= grant.valid_until_utc:
+        raise Refused("the mobile test authorization has expired")
+    if not plist_path().exists():
+        raise Refused("the independent cutoff is not registered")
+    if grant.account_binding != os.environ.get("VSIGNAL_MT5_DEMO_BINDING"):
+        raise Refused("the mobile test authorization is bound to another account")
+    reason = unsafe(grant.user_id)
+    if reason:
+        raise Refused(reason)
+    return {"review_id": grant.review_id, "account": grant.account_masked,
+            "until_utc": grant.valid_until_utc.isoformat()}
+
+
+def enter_id(presented: str, wait: int = 45) -> dict:
+    from app.platform.alerts import mobile_id_matches
+
+    grant = current_grant()
+    if not grant.current(rs.now_utc()):
+        raise Refused("the mobile test window is not open")
+    with sqlite3.connect(rs.state_dir() / "platform.db") as db:
+        settings = dict(db.execute("SELECT key, value FROM user_settings WHERE user_id=? AND "
+                                   "key LIKE 'mobile:%'", (grant.user_id,)))
+    if settings.get("mobile:opted_in") != "ON":
+        raise Refused("prepare the ID on the Peringatan Pintar page first")
+    if not mobile_id_matches(settings.get("mobile:id_hash", ""), presented):
+        raise Refused("this ID differs from the one prepared on the page")
+    rs.write_private(id_path(), presented, exclusive=True)
+    try:
+        for _ in range(wait):
+            if not id_path().exists():
+                return {"accepted": True}
+            time.sleep(1)
+        raise Refused("the host did not take the ID; nothing was kept")
+    finally:
+        id_path().unlink(missing_ok=True)
+
+
+def revoke(reason: str) -> dict:
+    with locked():
+        return _end(reason)
+
+
+def _end(reason: str) -> dict:
+    """Remove grant, ID, unclaimed local message and pairing. Idempotent; sends nothing."""
+    entry = record()
+    user = entry.get("user_id") or rs.bound_user()[0]
+    ws = workspace_of(user)
+    removed = []
+    files = os.environ.get("VSIGNAL_MT5_FILES", "")
+    local = Path(files) / "VSignalDemoMobileAlert.txt" if files else None
+    for path in (*grant_paths(ws), id_path(), *([local] if local else [])):
+        if path.exists():
+            path.unlink()
+            removed.append(path.name)
+    from app.platform.alerts import MobileOutbox
+    from app.platform.identity import Store
+
+    store = Store(rs.state_dir() / "platform.db")
+    queue = MobileOutbox(store.open)
+    test = queue.last_test(user)
+    in_flight = queue.pair(user, None, rs.now_utc())
+    result = {"event": "ENDED", **entry, "reason": reason, "ended_utc": rs.now_utc().isoformat(),
+              "removed": removed, "pairing_ended": True,
+              "in_flight_not_recallable": in_flight,
+              "last_test": {name: test[name] for name in ("alert_id", "state", "created_utc")}
+              if test else None}
+    for marker in rs.state_dir().glob("mobile-used-*"):
+        marker.unlink()
+    append(result)
+    record_path().unlink(missing_ok=True)
+    rs.log(**result)
+    rs.unregister_job(LABEL, plist_path())  # last: inside the job this ends the job
+    return result
+
+
+def watch() -> None:
+    with locked():
+        entry = record()
+        if not entry:
+            rs.log(event="NO_AUTHORIZATION")
+            rs.unregister_job(LABEL, plist_path())
+            return
+        try:
+            now = rs.now_utc()
+            if now >= datetime.fromisoformat(entry["deadline_utc"]):
+                reason = "DEADLINE"
+            elif entry["phase"] == "STARTING":
+                began = datetime.fromisoformat(entry["requested_utc"])
+                reason = "STARTUP_TIMEOUT" if now - began > timedelta(seconds=120) else ""
+            else:
+                current_grant()
+                reason = unsafe(entry["user_id"])
+        except Exception as failure:  # noqa: BLE001 - an unverifiable state is a failure
+            reason = f"CHECK_FAILED:{type(failure).__name__}"
+        if reason:
+            _end(reason)
+        else:
+            rs.log(event="OK", deadline_utc=entry["deadline_utc"])
+
+
+def status() -> dict:
+    entry = record()
+    if not entry:
+        return {"active": False, "open": False, "line": "none"}
+    start, end = (datetime.fromisoformat(entry[key]) for key in ("valid_from_utc", "deadline_utc"))
+    now = rs.now_utc()
+    opened = start <= now < end
+    return {"active": True, "open": opened, "line": (
+        f"one test, {'open until' if opened else 'opens ' + start.astimezone().strftime('%H:%M') + ', until'}"
+        f" {end.astimezone().strftime('%H:%M')}")}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="mobile_uat")
+    sub = parser.add_subparsers(dest="command", required=True)
+    grant = sub.add_parser("authorize")
+    grant.add_argument("--review", required=True)
+    grant.add_argument("--start", required=True, help="local HH:MM today, or 'now'")
+    grant.add_argument("--minutes", type=int, default=MAX_MINUTES)
+    end = sub.add_parser("revoke")
+    end.add_argument("--reason", default="OWNER_REVOKED")
+    for name in ("enter-id", "verify-start", "watch", "status"):
+        sub.add_parser(name)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "authorize":
+            start = rs.now_utc()
+            if args.start != "now":
+                clock = datetime.strptime(args.start, "%H:%M")
+                start = datetime.now().astimezone().replace(
+                    hour=clock.hour, minute=clock.minute, second=0, microsecond=0)
+            print(json.dumps(authorize(args.review, start, args.minutes)))
+        elif args.command == "enter-id":
+            print(json.dumps(enter_id(sys.stdin.readline(80).strip())))
+        elif args.command == "verify-start":
+            print(json.dumps(verify_start()))
+        elif args.command == "revoke":
+            revoke(args.reason)
+        elif args.command == "watch":
+            watch()
+        else:
+            print(json.dumps(status()))
+    except (Refused, ValueError) as refusal:
+        # Validation text can repeat its input; only this module's own words are shown.
+        print(json.dumps({"refused": str(refusal) if isinstance(refusal, Refused)
+                          else "invalid input"}))
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

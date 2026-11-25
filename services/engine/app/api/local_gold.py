@@ -457,7 +457,7 @@ def check(
             )
         verification_ms = (time.monotonic_ns() - verification_started) // 1_000_000
         # A broker-only pass validates the capture and decides; it corroborates
-        # nothing, so it monitors but never alerts and never executes.
+        # nothing, so it monitors but reserves no alert and never executes.
         decided = verification in ("VERIFIED", "BROKER_VERIFIED")
         if not decided:
             journal.set_running(False)

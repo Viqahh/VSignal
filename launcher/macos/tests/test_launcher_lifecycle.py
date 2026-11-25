@@ -25,6 +25,11 @@ def function(name: str) -> str:
 PRELUDE = 'log() { print -r -- "$*" }\nfail() { print -r -- "FAIL: $*"; exit 1 }\n'
 
 
+# The mobile branch with a verifier that always refuses.
+MOBILE = (function("check_mobile_capable_start")
+          + "mobile_py() { print -r -- NO_GRANT; return 2 }\n")
+
+
 def zsh(script: str, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["zsh", "-c", script, *args], capture_output=True, text=True, timeout=30)
 
@@ -125,7 +130,7 @@ class DemoCapableColdStart(unittest.TestCase):
             stub = Path(tmp) / "py"
             stub.write_text(f'#!/bin/sh\necho "verifier $*"\nexit {verifier_rc}\n')
             stub.chmod(0o755)
-            script = (PRELUDE + "typeset -ga SCRUB=()\n" + function("check_demo_capable_cold_start")
+            script = (PRELUDE + "typeset -ga SCRUB=()\n" + MOBILE + function("check_demo_capable_cold_start")
                       + f'PY={stub}; RES=/res; RUNTIME={tmp}; STATE=/state\n'
                       + f'VSIGNAL_MT5_DEMO_BRIDGE={bridge}\n'
                       + 'VSIGNAL_MT5_DEMO_BINDING=' + "a" * 32 + '\n'
@@ -166,7 +171,7 @@ class DemoCapableColdStart(unittest.TestCase):
                 stub.write_text(f"#!/bin/sh\nexit {rc}\n")
                 stub.chmod(0o755)
                 out = zsh(PRELUDE + "typeset -ga SCRUB=()\nAUTHORIZED=0\n"
-                          + function("check_demo_capable_cold_start")
+                          + MOBILE + function("check_demo_capable_cold_start")
                           + function("check_runtime_sending_off")
                           + f'runtime_send_gates() {{ print -- "{report}" }}\n'
                           + f"PY={stub}; RES=/res; RUNTIME={tmp}; STATE=/state\n"
@@ -176,7 +181,123 @@ class DemoCapableColdStart(unittest.TestCase):
                           + " else print REFUSED; fi")
                 self.assertEqual(out.stdout.strip(), "OK" if ok else "REFUSED", out.stderr)
         self.assertIn("( check_runtime_sending_off )", LAUNCHER.read_text())
-        self.assertIn('("DEMO_UAT_SEND_REVIEW_ID"', function("runtime_send_gates"))
+        self.assertIn('send_gates.py" "$RUNTIME"', function("runtime_send_gates"))
+
+
+class MobileCapableStart(unittest.TestCase):
+    """A mobile-capable build starts only under the owner's one-message authorization."""
+
+    BOTH = "MOBILE_SEND_AUTHORIZED=True\\nHOST_MOBILE_SEND_AUTHORIZED=True"
+
+    def decide(self, report: str, verify_rc: int = 0, gates_rc: int = 0):
+        return zsh(PRELUDE + "typeset -ga SCRUB=()\nAUTHORIZED=0\n"
+                   + function("check_mobile_capable_start")
+                   + function("check_demo_capable_cold_start")
+                   + function("check_runtime_sending_off")
+                   + f'runtime_send_gates() {{ print -- "{report}"; return {gates_rc} }}\n'
+                   + f"mobile_py() {{ print -r -- \"verify $*\"; return {verify_rc} }}\n"
+                   + "PY=/usr/bin/false; RES=/res; RUNTIME=/; STATE=/state\n"
+                   + "VSIGNAL_MT5_DEMO_BRIDGE=readonly; VSIGNAL_MT5_DEMO_LOGIN=1004819258\n"
+                   + "VSIGNAL_MT5_DEMO_BINDING=" + "a" * 32 + "\n"
+                   + "check_runtime_sending_off; print -r -- STARTED").stdout
+
+    def test_both_flags_and_a_confirmed_grant_are_required(self):
+        out = self.decide(self.BOTH)
+        self.assertIn("STARTED", out)
+        self.assertIn("verify verify-start", out)
+        for report, verify, gates in (
+            (self.BOTH, 2, 0),                                  # no grant
+            ("MOBILE_SEND_AUTHORIZED=True", 0, 0),              # inconsistent
+            ("HOST_MOBILE_SEND_AUTHORIZED=True", 0, 0),
+            (self.BOTH + "\\nDEMO_SEND_AUTHORIZED=True", 0, 0),  # any order gate
+            (self.BOTH + "\\nHOST_DEMO_COMMAND_AUTHORIZED=True", 0, 0),
+            (self.BOTH + "\\nHOST_DEMO_UAT_REVIEW_ID='x'", 0, 0),
+            ("REFUSED: anything", 0, 2),                        # gates not established
+        ):
+            with self.subTest(report=report):
+                self.assertNotIn("STARTED", self.decide(report, verify, gates))
+
+    def test_it_claims_no_order_authorization_and_order_authorization_refuses_it(self):
+        self.assertNotIn("AUTHORIZED=1", function("check_mobile_capable_start"))
+        body = function("check_demo_only_authorization")
+        self.assertLess(body.index("Could not establish"), body.index("mobile send gate armed"))
+
+    def test_stop_ends_an_open_authorization_before_the_services(self):
+        body = function("cmd_stop")
+        self.assertLess(body.index("mobile_open && { mobile_py revoke"),
+                        body.index("stop_one agent"))
+        for state, expected in (('{"active": true, "open": false}', "kept"),
+                                ('{"active": true, "open": true}', "ended"), ("", "ended")):
+            with tempfile.TemporaryDirectory() as tmp:
+                (Path(tmp) / "mobile-test.json").write_text("{}")
+                out = zsh(function("mobile_open") + f"SUPPORT={tmp}\n"
+                          + f"mobile_py() {{ print -r -- '{state}' }}\n"
+                          + "mobile_open && print ended || print kept")
+                self.assertEqual(out.stdout.strip(), expected)
+
+    def test_the_id_reaches_the_module_only_through_a_pipe(self):
+        body = function("cmd_mobile_id")
+        self.assertIn("with hidden answer", body)
+        self.assertIn("2>/dev/null | mobile_py enter-id", body)
+        self.assertIn("head -n 1 | mobile_py enter-id", body)
+        self.assertNotIn("MOBILE_ID", LAUNCHER.read_text())
+        self.assertEqual(body.count("mobile_py enter-id 2>&1"), 2)  # no argument follows
+
+
+class SendGates(unittest.TestCase):
+    """The flags are read from their real source, and any doubt refuses."""
+
+    ROOT = Path(__file__).resolve().parents[3]
+
+    def run_on(self, *edits):
+        import shutil
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime = Path(tmp)
+            shutil.copytree(self.ROOT / "services/engine/app", runtime / "services/engine/app",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(self.ROOT / "mt5", runtime / "mt5",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            for name, old, new in edits:
+                path = runtime / name
+                text = path.read_text()
+                self.assertIn(old, text)
+                path.write_text(text.replace(old, new, 1))
+            return subprocess.run(
+                [sys.executable, str(LAUNCHER.with_name("send_gates.py")), tmp],
+                capture_output=True, text=True, timeout=60,
+                env={"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1",
+                     "PYTHONPATH": f"{runtime}/services/engine:{runtime}"})
+
+    def test_the_default_build_reports_every_gate_off(self):
+        out = self.run_on()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        for name in ("MOBILE_SEND_AUTHORIZED", "HOST_MOBILE_SEND_AUTHORIZED",
+                     "DEMO_SEND_AUTHORIZED", "HOST_DEMO_COMMAND_AUTHORIZED"):
+            self.assertIn(f"{name}=False\n", out.stdout)
+
+    def test_the_engine_mobile_flag_is_seen_and_doubt_refuses(self):
+        alerts, host = "services/engine/app/platform/alerts.py", "mt5/demo_terminal.py"
+        line = "MOBILE_SEND_AUTHORIZED = False"
+        self.assertIn("\nMOBILE_SEND_AUTHORIZED=True\n", self.run_on(
+            (alerts, line, "MOBILE_SEND_AUTHORIZED = True")).stdout)
+        for edit in (
+            (alerts, line, "MOBILE_SENDING = False"),                       # missing
+            (alerts, line, line + "\nMOBILE_SEND_AUTHORIZED = False"),      # repeated
+            (alerts, line, "MOBILE_SEND_AUTHORIZED = bool(0)"),             # computed
+            (alerts, line, "MOBILE_SEND_AUTHORIZED = 0"),                   # wrong type
+            (host, "HOST_MOBILE_SEND_AUTHORIZED = False",
+             "HOST_MOBILE_SEND_AUTHORIZED = False\nimport app.platform.alerts as _a\n"
+             "_a.MOBILE_SEND_AUTHORIZED = True"),                           # set elsewhere
+            ("services/engine/app/platform/demo_bridge.py", "DEMO_SEND_AUTHORIZED = False",
+             "DEMO_SEND_AUTHORIZED = False\nMOBILE_SEND_AUTHORIZED = False"),
+            ("services/engine/app/local_gold_mt5_exec.py", "DEMO_SEND_AUTHORIZED = False",
+             "DEMO_SEND_AUTHORIZED = True"),
+        ):
+            with self.subTest(edit=edit):
+                out = self.run_on(edit)
+                self.assertEqual(out.returncode, 2, out.stdout)
+                self.assertIn("REFUSED:", out.stdout)
 
 
 class ReconciliationRecovery(unittest.TestCase):

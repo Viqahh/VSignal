@@ -52,6 +52,9 @@ live order, UAT/runtime, credential or owner-policy change.
 - Data defect (2 Oct 2023 - 26 Jan 2024, hourly rows in M1): quarantined dataset v2, recovery sensitivity, Adaptive
   figures corrected beside the originals, notice in Kinerja. Verdict lineage and frozen shadow candidates unchanged.
 - Open: owner actions in the V2 report (broker history and swap, macro permission, paid data).
+- External discovery and feasibility gate: `NO_GO`, no experiment run, research closed until new data exists:
+  `QUANT_DISCOVERY_REPORT.md`.
+- Research next action (owner): review the research PR; then the action list in those reports.
 
 ## Master roadmap — everything still open
 | # | Item | State | Needs |
@@ -72,11 +75,24 @@ live order, UAT/runtime, credential or owner-policy change.
 | 14 | Gold Monitor UI/UX MVP | done: merged and installed as `7d50ed0` | - |
 | 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
 | 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
-| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | V1 closed unmerged; V2 in PR review; both `NO_CANDIDATE_PASSED` | owner review |
-| 18 | Smart Alerts, including MT5 Mobile sending | not started; alerts stay record-only | owner |
+| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | V1 closed unmerged; V2 in PR review; both `NO_CANDIDATE_PASSED`; external discovery `NO_GO` | owner review |
+| 18 | Smart Alerts, including MT5 Mobile sending | P1 merged and installed, not LIVE_VERIFIED; sending off: `SMART_ALERTS_P1.md` | owner: handset UAT |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
 | 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
 
+## Product Development track (25 Nov 2026, independent of quantitative research PR 99/100)
+| Phase | Scope | State |
+|---|---|---|
+| P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; handset UAT pending |
+| P2 | Multi-broker MT5 integration | not started; full requirements after P1 review |
+| P3 | Self-service operation (row 19) | not started |
+| P4 | 24/7 monitoring and recovery (row 12) | not started |
+| P5 | Windows VPS infrastructure (row 13) | not started |
+| P6 | Production readiness and compliance (row 6) | not started |
+
+Supervisor requirement for P2, recorded during P1 and not implemented there: add Markets4you (E-Global MT5 Demo) beside
+Monex, including a USD 1,000 Demo account, and allow future compatible MT5 brokers. Keep Monex working, accounts isolated
+and the shadow collector as it is. Add no new Monex-specific hardcoding (P1 added none). The 20 rows above stay.
+
 ## Next exact action
-Owner: review the Strategy Intelligence V2 PR and choose from its consolidated action list. Separately: read
-`shadow_collector.py status` after 26 Nov 12:30 WIB.
+Owner: authorize the P1 handset UAT (`SMART_ALERTS_P1.md`). P2 starts only after it is closed. Earlier entry, still valid where open: Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.

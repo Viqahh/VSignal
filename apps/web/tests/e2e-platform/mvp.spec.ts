@@ -106,6 +106,49 @@ test("MT5 Mobile can be prepared without sending or exposing the ID", async ({ p
   expect(await page.locator("body").innerText()).not.toContain("ABCD1234");
 });
 
+test("Smart Alerts keeps choices and read state, and refuses to send", async ({ page }) => {
+  const email = address("smart-alerts");
+  const host = new Host("smart-alerts");
+  await register(page, email);
+  await enrollHost(page, host);
+  await page.goto("/gold");
+  await tab(page, "Peringatan Pintar");
+  const stopped = page.getByRole("checkbox", { name: "Pemantauan berhenti" });
+  await stopped.click();
+  await expect(page.getByText(/Pencatatan "Pemantauan berhenti" diaktifkan/)).toBeVisible();
+  await page.getByRole("checkbox", { name: "Peringatan H1" }).click();
+  await expect(page.getByText(/Peringatan H1 dimatikan/)).toBeVisible();
+  await page.getByLabel("MetaQuotes ID").fill("ABCD1234");
+  await page.getByRole("button", { name: "Siapkan ID" }).click();
+  await expect(page.getByText(/ID tersimpan: .*1234/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Kirim pesan uji" })).toBeDisabled();
+  await page.reload();
+  await expect(stopped).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Peringatan H1" })).not.toBeChecked();
+  for (const enabled of [true, false]) {
+    const answer = await page.request.post("/api/platform/monitoring", {
+      data: { timeframe: "M15", enabled }, headers: { origin: "http://127.0.0.1:3177" } });
+    expect(answer.ok()).toBeTruthy();
+  }
+  const refused = await page.request.post("/api/platform/alerts-mobile-test", {
+    data: {}, headers: { origin: "http://127.0.0.1:3177" } });
+  expect(refused.status()).toBe(409);
+  await page.reload();
+  await expect(page.getByText("1 belum dibaca")).toBeVisible();
+  const shots = process.env.VSIGNAL_SHOTS;
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  for (const [width, height] of [[1440, 1000], [768, 1024], [375, 812]]) {
+    await page.setViewportSize({ width, height });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (shots) await page.waitForTimeout(600); // the menu slides away after a resize
+    if (shots) await page.screenshot({ path: `${shots}/smart-alerts-${width}.png`, fullPage: true });
+  }
+  await page.getByRole("button", { name: "Tandai dibaca: Pemantauan berhenti" }).click();
+  await expect(page.getByText("0 belum dibaca")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("0 belum dibaca")).toBeVisible();
+});
+
 test("Gold workspace shows a reconciled Demo broker ticket", async ({ page }) => {
   await register(page, address("demo-receipt"));
   await page.route("**/api/platform/dashboard", async (route) => {

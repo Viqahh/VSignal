@@ -15,6 +15,8 @@ from pathlib import Path
 
 from app.local_gold_mt5_exec import classify_retcode
 from app.platform.alerts import mobile_id_matches
+from app.platform.mobile_grant import NAME as MOBILE_GRANT
+from app.platform.mobile_grant import load as load_mobile_grant
 
 COMMAND_FILE = "VSignalDemoCommand.txt"
 STATE_FILE = "VSignalDemoState.json"
@@ -22,6 +24,8 @@ RECEIPT_PREFIX = "VSignalDemoReceipt_"
 MOBILE_FILE = "VSignalDemoMobileAlert.txt"
 MOBILE_RECEIPT_PREFIX = "VSignalDemoMobileReceipt_"
 SESSION_FILE = "VSignalDemoSession.txt"  # the EA's copy of the native session grant
+MOBILE_WITHDRAWN = 90002  # reported when the terminal never saw the message
+HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HOST_DEMO_COMMAND_AUTHORIZED = False
 HOST_DEMO_SMOKE_REVIEW_ID = ""
@@ -177,14 +181,15 @@ class TerminalBridge:
     """A bounded polling pass from the existing host loop; terminal I/O is local only."""
 
     def __init__(self, backend, directory: Path, binding: str, login: str,
-                 *, mobile_id: str = "", session_path: Path | None = None) -> None:
+                 *, mobile_state: Path | None = None, session_path: Path | None = None) -> None:
         if (directory.is_symlink() or not directory.is_dir()
             or not re.fullmatch(r"[0-9a-f]{32}", binding)
             or not re.fullmatch(r"[0-9]{4,16}", login)):
             raise ValueError("invalid terminal Files directory")
         self.backend, self.directory = backend, directory
         self.binding, self.login = binding, login
-        self.mobile_id = mobile_id
+        # The MetaQuotes ID lives here only, for one authorized window.
+        self.mobile_state, self.mobile_id = mobile_state, ""
         self.session_path = session_path
         self._last = 0.0
         self._state_mtime = 0
@@ -204,22 +209,8 @@ class TerminalBridge:
                 command_path.unlink()
             self.backend.demo_receipt(receipt)
             path.unlink()
-        for path in self.directory.glob(f"{MOBILE_RECEIPT_PREFIX}*.txt"):
-            raw = _read(path, 128).decode("ascii").strip().splitlines()
-            fields = dict(line.split("=", 1) for line in raw)
-            if set(fields) != {"alert_id", "accepted"} or (
-                path.name != f"{MOBILE_RECEIPT_PREFIX}{fields['alert_id']}.txt"
-            ) or not fields["alert_id"].isdigit() or fields["accepted"] not in ("0", "1"):
-                raise ValueError("invalid mobile receipt")
-            self.backend.mobile_receipt(int(fields["alert_id"]), fields["accepted"] == "1")
-            path.unlink()
-            alert_path = self.directory / MOBILE_FILE
-            if alert_path.exists() and _read(alert_path, 512).startswith(
-                f"alert_id={fields['alert_id']}\r\n".encode()
-            ):
-                alert_path.unlink()
         self.refresh_state()
-        self._mobile()
+        self._mobile_pass()
         grant = self.sync_session()
         if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):
             return
@@ -343,31 +334,153 @@ class TerminalBridge:
                 raise TimeoutError("no fresh Demo quote within 120-second startup bound")
             time.sleep(min(0.25, remaining))
 
+    def _mobile_pass(self) -> None:
+        """Notifications are isolated: no failure here may delay order safety."""
+        try:
+            self._mobile_receipts()
+            self._mobile()
+        except Exception as exc:  # noqa: BLE001 - named, never the message
+            print(json.dumps({"mobile": "UNAVAILABLE", "reason": type(exc).__name__}), flush=True)
+
+    def _mobile_receipts(self) -> None:
+        for path in self.directory.glob(f"{MOBILE_RECEIPT_PREFIX}*.txt"):
+            try:
+                fields = dict(line.split("=", 1)
+                              for line in _read(path, 256).decode("ascii").strip().splitlines())
+                if set(fields) != {"alert_id", "attempt", "pairing_id", "accepted", "code"}:
+                    raise ValueError("invalid mobile receipt")
+                document = {name: int(fields[name]) for name in ("alert_id", "attempt", "code")}
+                document |= {"pairing_id": fields["pairing_id"],
+                             "accepted": fields["accepted"] == "1"}
+                if fields["accepted"] not in ("0", "1") or not HEX32.fullmatch(
+                    fields["pairing_id"]
+                ) or path.name != f"{MOBILE_RECEIPT_PREFIX}{_mobile_key(document)}.txt":
+                    raise ValueError("invalid mobile receipt")
+            except (ValueError, KeyError):
+                state = "REFUSED"
+            else:
+                state = self.backend.mobile_receipt(document).get("state")
+            if state == "REFUSED":
+                # Kept as evidence under a name nothing reads, so it cannot
+                # block or pass for a later answer.
+                path.replace(path.with_suffix(".refused"))
+                continue
+            path.unlink()
+            alert_path = self.directory / MOBILE_FILE
+            if alert_path.exists() and _mobile_command(alert_path) == {
+                name: document[name] for name in ("alert_id", "attempt", "pairing_id")
+            }:
+                alert_path.unlink()
+
+    def _mobile_grant(self):
+        """The host's own copy of the owner's one-message grant, judged here independently."""
+        grant = None
+        if self.mobile_state is not None and HOST_MOBILE_SEND_AUTHORIZED and not (
+            HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID or HOST_DEMO_UAT_REVIEW_ID
+            or (self.session_path is not None and self.session_path.exists())
+        ):
+            grant = load_mobile_grant(self.mobile_state / MOBILE_GRANT)
+            if grant is not None and not (
+                grant.current(datetime.now(UTC)) and grant.account_binding == self.binding
+                and grant.device_id == self.backend.device
+            ):
+                grant = None
+        if self.mobile_state is not None:
+            handed = self.mobile_state / "mobile-id"
+            if grant is None:
+                self.mobile_id = ""
+                handed.unlink(missing_ok=True)
+            elif handed.exists():
+                try:
+                    self.mobile_id = _read(handed, 80).decode("ascii").strip()
+                finally:
+                    handed.unlink(missing_ok=True)
+        return grant
+
+    def _mobile_claimed(self, grant_id: str, alert_id: int) -> bool:
+        """One message per grant, on this host too, across restarts."""
+        marker = self.mobile_state / f"mobile-used-{grant_id}"
+        try:
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            return _read(marker, 32) == str(alert_id).encode()
+        try:
+            os.write(fd, str(alert_id).encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True
+
     def _mobile(self) -> None:
-        if not HOST_MOBILE_SEND_AUTHORIZED:
+        pending = self.directory / MOBILE_FILE
+        grant = self._mobile_grant()
+        if pending.exists():
+            # Only this exact message is checked; nothing new is leased while
+            # one is here. Removal cannot recall a message the EA already read:
+            # without a receipt the engine records its outcome as unknown.
+            command = _mobile_command(pending, self.binding)
+            if (grant is None or command is None
+                or not self.backend.mobile_validate(command).get("valid")):
+                pending.unlink(missing_ok=True)
             return
-        answer = self.backend.mobile_pending()
-        if answer.get("state") != "READY" or not self.mobile_id:
+        if grant is None or not self.mobile_id:
             return
-        if not mobile_id_matches(str(answer.get("id_hash") or ""), self.mobile_id):
+        status = self.backend.mobile_status()
+        if status.get("state") != "READY":
+            return
+        pairing = str(status.get("pairing_id") or "")
+        if not mobile_id_matches(str(status.get("id_hash") or ""), self.mobile_id):
             raise ValueError("MetaQuotes ID differs from this user's opt-in")
-        if (self.directory / MOBILE_FILE).exists():
-            return
-        for row in answer.get("alerts", [])[:1]:
-            alert_id, message = row.get("alert_id"), row.get("message")
-            if type(alert_id) is not int or alert_id <= 0 or not isinstance(message, str) or (
-                len(message) > 160 or "\n" in message or "\r" in message
+        for row in self.backend.mobile_lease(pairing).get("alerts", [])[:1]:
+            numbers = [row.get(name) for name in ("alert_id", "attempt", "expires_epoch")]
+            message = row.get("message")
+            if any(type(value) is not int or value <= 0 for value in numbers) or (
+                not HEX32.fullmatch(pairing) or row.get("pairing_id") != pairing
+                or not isinstance(message, str) or len(message) > 160
+                or any(ord(char) < 32 for char in message)
             ):
                 raise ValueError("invalid mobile alert")
+            alert_id, attempt, expires = numbers
+            command = {"alert_id": alert_id, "attempt": attempt, "pairing_id": pairing}
             fd, name = tempfile.mkstemp(prefix="VSignalDemoMobile_", suffix=".part",
                                         dir=self.directory)
             temporary = Path(name)
             try:
-                os.write(fd, f"alert_id={alert_id}\r\nmessage={message}\r\n".encode())
+                os.write(fd, (f"alert_id={alert_id}\r\nattempt={attempt}\r\n"
+                              f"pairing_id={pairing}\r\nexpires_epoch={expires}\r\n"
+                              f"account_binding={self.binding}\r\n"
+                              f"message={message}\r\n").encode())
                 os.fsync(fd)
             finally:
                 os.close(fd)
             try:
-                os.link(temporary, self.directory / MOBILE_FILE, follow_symlinks=False)
+                # Last check before the terminal can see it. A message refused
+                # here certainly never left, and is reported as such.
+                if (not self._mobile_claimed(grant.grant_id, alert_id)
+                    or self._mobile_grant() is None
+                    or not self.backend.mobile_validate(command).get("valid")):
+                    self.backend.mobile_receipt(
+                        {**command, "accepted": False, "code": MOBILE_WITHDRAWN})
+                    return
+                os.link(temporary, pending, follow_symlinks=False)
             finally:
                 temporary.unlink(missing_ok=True)
+
+
+def _mobile_key(command: dict) -> str:
+    return f"{command['alert_id']}_{command['attempt']}_{command['pairing_id']}"
+
+
+def _mobile_command(path: Path, binding: str | None = None) -> dict | None:
+    """The identity of a local message, or None when it may not be offered at all."""
+    try:
+        fields = dict(line.split("=", 1) for line in _read(path, 1024).decode().splitlines())
+        command = {"alert_id": int(fields["alert_id"]), "attempt": int(fields["attempt"]),
+                   "pairing_id": fields["pairing_id"]}
+        if not HEX32.fullmatch(command["pairing_id"]) or binding is not None and (
+            fields["account_binding"] != binding or time.time() >= int(fields["expires_epoch"])
+        ):
+            return None
+    except (KeyError, ValueError, OSError):
+        return None
+    return command

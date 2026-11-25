@@ -272,6 +272,16 @@ def test_broker_first_demo_approval_drives_one_paper_entry_and_owned_timed_close
     args = dict(store=store, broker=broker, journals={"M15": journal, "H1": None},
                 policies={"M15": policy, "H1": None}, now=NOW)
     assert auto_tick(**args)["timeframes"]["M15"]["state"] == "NOT_VERIFIED"
+    # The proposed observation reads this same decision and authorizes nothing.
+    from app.platform.alert_events import broker_signal
+
+    offered, _, _ = candidate(journal, "M15", NOW, policy, broker_first=True)
+    seen: list[dict] = []
+    broker_signal(offered, policy, "M15", NOW, lambda **event: seen.append(event))
+    assert [event["kind"] for event in seen] == ["BROKER_SIGNAL_OBSERVED"]
+    assert seen[0]["context"]["execution_authorized"] is False
+    assert store.orders() == []
+    assert auto_tick(**args)["timeframes"]["M15"]["state"] == "NOT_VERIFIED"
     approval = BrokerFirstExecutionApproval(
         user_id="a" * 32, device_id="device-0123456789", account_masked="****123",
         server="Monex-Demo", symbol="XAUUSD.m", timeframes=("M15", "H1"),

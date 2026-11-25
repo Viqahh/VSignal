@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
+  // The owner-local runtime runs `next dev`; its badge covered page controls.
+  devIndicators: false,
   /*
     The build output directory, overridable by environment.
 
