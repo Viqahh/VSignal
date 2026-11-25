@@ -24,7 +24,7 @@ class BrokerAgentMode(unittest.TestCase):
                 (directory / "VSignal_MT5_2A_XAUUSD_m_1.txt").write_text("snapshot")
                 return path
 
-            def evidence(_path, *, timeframe):
+            def evidence(_path, *, timeframe, identity):
                 observed["published"] = datetime.now(UTC)
                 return {"capture_challenge": "a" * 32}
 

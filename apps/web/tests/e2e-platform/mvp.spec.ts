@@ -149,6 +149,44 @@ test("Smart Alerts keeps choices and read state, and refuses to send", async ({ 
   await expect(page.getByText("0 belum dibaca")).toBeVisible();
 });
 
+test("broker accounts are separate and keep their own choices", async ({ page, context }) => {
+  await register(page, address("brokers"));
+  const panel = page.getByRole("region", { name: "Akun broker" });
+  await expect(panel.getByText("Belum pernah terhubung")).toBeVisible();
+  await tab(page, "Peringatan Pintar");
+  await page.getByRole("checkbox", { name: "Pemantauan berhenti" }).click();
+  await expect(page.getByText(/Pencatatan "Pemantauan berhenti" diaktifkan/)).toBeVisible();
+  await tab(page, "Overview");
+  await panel.getByText("Tambah akun broker").click();
+  await panel.getByLabel("Nama akun").fill("Broker kedua");
+  await panel.getByRole("button", { name: "Tambah akun" }).click();
+  await expect(page.getByText(/Akun broker ditambahkan/)).toBeVisible();
+  const other = await context.newPage();
+  await other.goto("/gold");
+  await expect(other.getByRole("heading", { name: "Gold Monitor" })).toBeVisible();
+  await panel.getByLabel("Akun yang ditampilkan").selectOption({ label: "Broker kedua" });
+  await expect(page.getByText(/XAU\/USD · M15 dan H1 · Broker kedua/)).toBeVisible();
+  await tab(page, "Peringatan Pintar");
+  await expect(page.getByRole("checkbox", { name: "Pemantauan berhenti" })).not.toBeChecked();
+  // The other tab still shows the first account. Its write lands nowhere, and it catches up.
+  await tab(other, "Peringatan Pintar");
+  await expect(other.getByText(/Broker kedua/).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/Broker kedua/).first()).toBeVisible();
+  await tab(page, "Overview");
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  const shots = process.env.VSIGNAL_SHOTS;
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    if (shots) { await page.waitForTimeout(600); await page.screenshot({ path: `${shots}/accounts-${width}.png` }); }
+  }
+  await panel.getByLabel("Akun yang ditampilkan").selectOption({ index: 0 });
+  await expect(page.getByText(/Akun broker diganti/)).toBeVisible();
+  await tab(page, "Peringatan Pintar");
+  await expect(page.getByRole("checkbox", { name: "Pemantauan berhenti" })).toBeChecked();
+});
+
 test("Gold workspace shows a reconciled Demo broker ticket", async ({ page }) => {
   await register(page, address("demo-receipt"));
   await page.route("**/api/platform/dashboard", async (route) => {

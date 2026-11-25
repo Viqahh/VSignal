@@ -19,8 +19,6 @@ TIMEFRAMES = {"M15": timedelta(minutes=15), "H1": timedelta(hours=1)}
 RETURNED_INTERVAL = {"M15": "15min", "H1": "1h"}
 FIXED = {
     "account_mode": "DEMO",
-    "server": "Monex-Demo",
-    "symbol": "XAUUSD.m",
     "timestamp_basis": "broker/server chart time; UTC offset and DST UNVERIFIED",
     "quote_freshness": "UNVERIFIED",
     "session_time_basis": "raw broker session seconds; UTC offset UNVERIFIED",
@@ -100,7 +98,14 @@ def _server_time(value: str) -> datetime:
         raise InvalidInput("invalid broker time") from exc
 
 
-def parse_snapshot(text: str, *, require_adjacent: bool = True) -> dict:
+# The accepted fixtures' identity. A host names its own terminal's instead; the
+# engine's approval still decides which server and symbol are in scope.
+IDENTITY = ("Monex-Demo", "XAUUSD.m")
+
+
+def parse_snapshot(text: str, *, require_adjacent: bool = True,
+                   identity: tuple[str, str] = IDENTITY) -> dict:
+    fixed = {**FIXED, "server": identity[0], "symbol": identity[1]}
     lines = text.splitlines()
     if not lines or lines[0] != "VSignal MT5-2A local broker snapshot":
         raise InvalidInput("invalid snapshot header")
@@ -112,7 +117,7 @@ def parse_snapshot(text: str, *, require_adjacent: bool = True) -> dict:
         key, value = line.split("=", 1)
         if key in fields or not value or len(value) > 128:
             raise InvalidInput("duplicate or invalid field")
-        if (key not in FIXED and key not in SPEC_FIELDS and key not in BAR_KEYS
+        if (key not in fixed and key not in SPEC_FIELDS and key not in BAR_KEYS
                 and key not in OPTIONAL_FIELDS):
             if not SESSION.fullmatch(key):
                 raise InvalidInput("unknown snapshot field")
@@ -121,7 +126,7 @@ def parse_snapshot(text: str, *, require_adjacent: bool = True) -> dict:
                 raise InvalidInput("invalid session")
             sessions += 1
         fields[key] = value
-    if not sessions or any(fields.get(k) != v for k, v in FIXED.items()) or any(k not in fields for k in SPEC_FIELDS | BAR_KEYS):
+    if not sessions or any(fields.get(k) != v for k, v in fixed.items()) or any(k not in fields for k in SPEC_FIELDS | BAR_KEYS):
         raise InvalidInput("missing field or wrong broker identity")
     if fields["spread_mode"] not in ("FLOATING", "FIXED") or fields["chart_price_basis"] not in ("BID", "LAST"):
         raise InvalidInput("invalid specification")

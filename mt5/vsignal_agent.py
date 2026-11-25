@@ -315,9 +315,13 @@ class Mt5FileCapture:
 
     source = REAL_DEPLOYMENT
 
-    def __init__(self, directory: Path, *, timeout_seconds: float = 30) -> None:
+    def __init__(self, directory: Path, *, timeout_seconds: float = 30,
+                 identity: tuple[str, str] = ("Monex-Demo", "XAUUSD.m")) -> None:
         if directory.is_symlink() or not directory.is_dir() or timeout_seconds <= 0 or timeout_seconds > 60:
             raise AgentError("MT5 Files directory or capture timeout is invalid")
+        if not all(value and value == value.strip() and len(value) <= 64 for value in identity):
+            raise AgentError("the terminal's server and symbol must be named")
+        self.identity = identity
         self.directory = directory
         self.timeout_seconds = timeout_seconds
 
@@ -346,7 +350,7 @@ class Mt5FileCapture:
                         continue
                     existing.add(path.name)
                     try:
-                        evidence = collect(path, timeframe=timeframe)
+                        evidence = collect(path, timeframe=timeframe, identity=self.identity)
                     except (OSError, UnicodeError, ValueError) as failure:
                         raise CycleUnavailable(CAPTURE_FAILED, type(failure).__name__) from failure
                     if evidence.get("capture_challenge") != challenge:
@@ -712,7 +716,11 @@ def main(argv: list[str] | None = None) -> int:
             session_path=args.state.parent / "demo-execution-session.json",
         )
     pipeline = Pipeline(
-        backend, SyntheticCapture() if args.synthetic_capture else Mt5FileCapture(args.mt5_files),
+        backend, SyntheticCapture() if args.synthetic_capture else Mt5FileCapture(
+            args.mt5_files,
+            # This host profile's own terminal. A capture naming another is refused here.
+            identity=(os.environ.get("VSIGNAL_MT5_DEMO_SERVER") or "Monex-Demo",
+                      os.environ.get("VSIGNAL_MT5_DEMO_SYMBOL") or "XAUUSD.m")),
         mirror, terminal_bridge,
     )
     with SingleInstance(args.state):

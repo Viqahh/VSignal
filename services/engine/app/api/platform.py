@@ -72,6 +72,9 @@ Timeframe = Literal["M15", "H1"]
 REGISTRATION_ENV = "VSIGNAL_PLATFORM_REGISTRATION"
 LOOPBACK_ENV = "VSIGNAL_PLATFORM_LOOPBACK_ONLY"
 DEVICE_HEADER = "x-vsignal-device"
+# The broker account the page was showing. A page left open on another account
+# is refused, so its settings can never land on the one now selected.
+ACCOUNT_HEADER = "x-vsignal-account"
 MAX_EVIDENCE_BYTES = 32768
 MAX_OBSERVATION_BYTES = 98304
 # What a deployment says about itself to an agent. An agent compares this with
@@ -137,6 +140,9 @@ def _session(request: Request) -> tuple[Store, Principal]:
     principal = store.session_principal(_bearer(request), _now())
     if principal is None:
         raise HTTPException(401, "sign in required")
+    shown = request.headers.get(ACCOUNT_HEADER)
+    if shown is not None and shown != principal.user_id and request.method != "GET":
+        raise HTTPException(409, "another broker account is selected; reload this page")
     return store, principal
 
 
@@ -360,7 +366,137 @@ def logout(request: Request) -> dict:
 def revoke_all(request: Request) -> dict:
     """End every session of the caller's own account, including this one."""
     store, principal = _session(request)
-    return {"revoked": store.revoke_all_sessions(principal.user_id)}
+    return {"revoked": store.revoke_all_sessions(principal.owner)}
+
+
+# --- broker accounts ---------------------------------------------------------
+
+# What a terminal reports about its symbol and account. Missing is shown as missing.
+REPORTED = ("digits", "tick_size", "tick_value", "contract_size", "volume_min", "volume_max",
+            "volume_step", "stop_level_points", "freeze_level_points", "margin_per_lot",
+            "margin_currency", "profit_currency", "commission_per_lot", "swap_mode",
+            "swap_long", "swap_short", "filling_flags", "execution_mode", "sessions")
+CENT_CURRENCIES = ("USC", "USX", "EUC")
+
+
+def _account_view(owner: Principal, item: dict, now: datetime) -> dict:
+    """One of the person's accounts as its own terminal last reported it. Reads only.
+
+    A stale book is labelled stale and never counts as a connection, and a figure
+    the terminal did not report is listed as unavailable rather than assumed.
+    """
+    workspace = _workspace(Principal(user_id=item["id"], kind="SESSION", email="",
+                                     owner_id=owner.owner))
+    view = {**item, "active": item["id"] == owner.user_id, "connection": "NEVER",
+            "terminal": None, "specification": {}, "unavailable": [], "cash_note": None}
+    try:
+        book = Mt5LocalReadOnlyBroker(workspace.demo_state_path())
+        account = book.account().as_dict()
+        raw = json.loads(workspace.demo_state_path().read_text())
+        age = now - datetime.fromisoformat(raw["read_at_utc"])
+        tick_age = now - datetime.fromisoformat(raw["tick_at_utc"])
+    except (BrokerUnavailable, OSError, ValueError, KeyError, TypeError):
+        return view
+    spec = raw.get("symbol_spec") or {}
+    currency = str(raw.get("currency") or "")
+    fresh = max(abs(age), abs(tick_age)) <= timedelta(seconds=30)
+    view.update(
+        connection="LIVE" if fresh else "STALE",
+        terminal={
+            "server": account["server"], "login_masked": account["login_masked"],
+            "currency": currency, "cent": currency in CENT_CURRENCIES,
+            "balance": account["balance"], "equity": account["equity"],
+            "free_margin": raw.get("free_margin"), "leverage": raw.get("leverage"),
+            "margin_mode": raw.get("margin_mode"), "symbol": spec.get("symbol"),
+            "bid": raw.get("bid"), "ask": raw.get("ask"),
+            "positions": raw.get("positions_total"), "pending": raw.get("pending_orders_total"),
+            "utc_offset_seconds": raw.get("broker_utc_offset_seconds"),
+            "read_at_utc": raw.get("read_at_utc"), "tick_at_utc": raw.get("tick_at_utc"),
+        },
+        cash_note=book.cash_unverified() or None,
+    )
+    reported = {name: spec.get(name) for name in REPORTED}
+    if spec.get("commission_reviewed") is False or (
+        spec.get("commission_reviewed") is None and spec.get("trade_allowed") is not True):
+        reported["commission_per_lot"] = None  # zero here means "not reviewed", not "free"
+    view["specification"] = {k: v for k, v in reported.items() if v is not None}
+    view["unavailable"] = [k for k, v in reported.items() if v is None]
+    return view
+
+
+def _switch_blockers(store: Store, workspace: Workspace, view: dict, now: datetime) -> list[str]:
+    """Why the selected account may not be left now. Nothing is closed or cancelled."""
+    from app.local_gold_exec import UNRESOLVED
+    from app.platform.demo_bridge import DemoCommands
+
+    ledger = workspace.store()
+    settings = ledger.settings()
+    found = []
+    if not ledger.killed() or settings.mode != "DISABLED" or settings.auto_execute:
+        found.append("EXECUTION_NOT_OFF")
+    if any(row["status"] in UNRESOLVED for row in ledger.orders(500)):
+        found.append("UNRESOLVED_ORDER")
+    terminal = view["terminal"] or {}
+    if terminal.get("positions") or terminal.get("pending"):
+        found.append("OPEN_POSITION")
+    DemoCommands(store.open, workspace.user_id)
+    with store.open() as db:
+        if db.execute("SELECT 1 FROM demo_commands WHERE user_id=? AND receipt_json IS NULL "
+                      "AND expires_utc>=? LIMIT 1",
+                      (workspace.user_id, now.isoformat())).fetchone():
+            found.append("UNRESOLVED_COMMAND")
+    if any(monitoring_enabled(store.settings(workspace.user_id), frame) for frame in TIMEFRAMES):
+        found.append("MONITORING_ON")
+    if any(path.exists() for path in (
+        workspace.read_only_full_book_path(), workspace.demo_session_grant_path(),
+        workspace.demo_approval_path(), workspace.root / mobile_grant.NAME)):
+        found.append("SESSION_OPEN")
+    return found
+
+
+class AccountAddRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: str = Field(min_length=2, max_length=40, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
+
+
+class AccountActivateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    account_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/accounts")
+def add_account(request: Request, body: AccountAddRequest) -> dict:
+    """An empty account workspace. It starts OFF and inherits no approval or setting."""
+    store, principal = _session(request)
+    try:
+        account_id = store.add_broker_account(principal.owner, body.label.strip(), _now())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    workspace = _workspace(Principal(user_id=account_id, kind="SESSION", email="",
+                                     owner_id=principal.owner))
+    workspace.journal("H1")
+    workspace.store().set_killed(True)
+    return _dashboard(store, principal, _workspace(principal))
+
+
+@router.post("/accounts/activate")
+def activate_account(request: Request, body: AccountActivateRequest) -> dict:
+    """Select which of the caller's own accounts the page works on."""
+    store, principal = _session(request)
+    now = _now()
+    accounts = {item["id"]: item for item in store.broker_accounts(principal.owner)}
+    if body.account_id not in accounts:
+        raise HTTPException(404, "unknown broker account")
+    workspace = _workspace(principal)
+    if body.account_id != principal.user_id:
+        blockers = _switch_blockers(
+            store, workspace, _account_view(principal, accounts[principal.user_id], now), now)
+        if blockers:
+            raise HTTPException(409, "cannot switch broker account: " + ", ".join(blockers))
+        store.set_setting(principal.owner, "broker:active", body.account_id)
+    selected = Principal(user_id=body.account_id, kind="SESSION", email=principal.email,
+                         owner_id=principal.owner)
+    return _dashboard(store, selected, _workspace(selected))
 
 
 # --- user configuration ------------------------------------------------------
@@ -690,9 +826,13 @@ def lot_preview(request: Request, body: LotPreviewRequest) -> dict:
     workspace = _workspace(principal)
     ledger = workspace.store()
     try:
-        spec = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store).spec()
+        broker = pipeline.broker_for(workspace, ledger, workspace.ledger_journal(), store)
+        spec = broker.spec()
+        unverified = broker.cash_unverified() if hasattr(broker, "cash_unverified") else ""
     except Exception as exc:  # noqa: BLE001 - no broker, no grid to preview against
         raise HTTPException(409, "connected broker volume specification unavailable") from exc
+    if unverified:
+        raise HTTPException(409, unverified)
     divisor = ledger.settings().equity_divisor
     lot, detail = auto_lot(body.capital, divisor, spec)
     return {
@@ -2005,8 +2145,14 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         account_binding=approval.account_binding if approval else None,
     )
     demo_ready = demo_ready and session_state in ("ACTIVE", "PAUSED")
+    accounts = [_account_view(principal, item, now)
+                for item in store.broker_accounts(principal.owner)]
     return {
         "email": principal.email,
+        "account_id": principal.user_id,
+        "broker_accounts": accounts,
+        "switch_blockers": _switch_blockers(
+            store, workspace, next(item for item in accounts if item["active"]), now),
         "synthetic_deployment": config.synthetic(),
         "market_data": _market_data_state(),
         "monitoring": monitoring,
