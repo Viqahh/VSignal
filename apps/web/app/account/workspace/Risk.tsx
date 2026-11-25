@@ -129,7 +129,7 @@ export function StateChain({ execution, wide }: { execution: Execution; wide?: b
 }
 
 const exitText = (eff: Pick<ExecSettings, "exit_mode" | "sl_distance" | "tp_distance">) =>
-  eff.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : `SL ${eff.sl_distance} / TP ${eff.tp_distance}`;
+  eff.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : eff.exit_mode === "NONE" ? "Tanpa SL/TP" : `SL ${eff.sl_distance} / TP ${eff.tp_distance}`;
 
 export function LimitsPanel({ execution }: { execution: Execution }) {
   const limits = execution.limits;

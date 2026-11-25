@@ -52,6 +52,10 @@ KINDS: dict[str, str] = {
     "DAILY_TRADES_REACHED": "WARNING",
     "TP_COOLDOWN": "INFO",
     "BROKER_SIGNAL_OBSERVED": "INFO",
+    "AUTO_TRADING_STARTED": "INFO",
+    "AUTO_TRADING_STOPPED": "WARNING",
+    "TERMINAL_DISCONNECTED": "WARNING",
+    "TERMINAL_RECOVERED": "INFO",
     "MOBILE_TEST": "INFO",
 }
 # Owner-approved additive contract, 25 Nov 2026
@@ -78,7 +82,8 @@ IN_APP_ONLY = ("NO_TRADE_SUMMARY",)
 # Every event is still recorded in the app.
 COOLDOWN = timedelta(minutes=15)
 COOLDOWN_KINDS = ("MONITORING_DEGRADED", "MONITORING_RECOVERED", "BROKER_DATA_STALE",
-                  "AGENT_NOT_REPORTING", "CANDLE_MISSED", "EXECUTION_REJECTED")
+                  "AGENT_NOT_REPORTING", "CANDLE_MISSED", "EXECUTION_REJECTED",
+                  "TERMINAL_DISCONNECTED", "TERMINAL_RECOVERED")
 # Alert kinds a user may opt a channel into. "OUTBOX" is not opt-in: it is the
 # record itself, and it never leaves the host.
 OUTBOX = "OUTBOX"
@@ -169,7 +174,7 @@ class Mt5MobileChannel:
 
 
 def mobile_message(kind: str, subject: str, *, evidence: str | None = None,
-                   occurred: datetime | None = None) -> str:
+                   occurred: datetime | None = None, account: str = "") -> str:
     """An alert summary for a handset, without account or order credentials.
 
     The evidence class and the event time travel with the text, so a simulated
@@ -178,9 +183,11 @@ def mobile_message(kind: str, subject: str, *, evidence: str | None = None,
     if kind not in KINDS:
         raise ValueError("unknown mobile alert kind")
     cleaned = " ".join(subject.split())
-    if not cleaned or any(ord(char) < 32 for char in cleaned):
+    if not cleaned or any(ord(char) < 32 for char in cleaned + account):
         raise ValueError("invalid mobile alert subject")
-    head = f"VSignal · {HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
+    # Which account this is about: broker, masked login and symbol, never a full login.
+    tag = f"{account} · " if account else ""
+    head = f"VSignal · {tag}{HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
     if evidence and kind not in HANDSET_TITLE:
         head += f" · {evidence.replace('_', ' ')}"
     tail = f" · {occurred.astimezone(JAKARTA):%d/%m %H:%M} WIB" if occurred else ""
@@ -219,8 +226,9 @@ class MobileOutbox:
     def prepare(self, user_id: str, alert_id: int, kind: str, subject: str, now: datetime, *,
                 evidence: str | None = None, timeframe: str | None = None,
                 occurred: datetime | None = None, expires: datetime | None = None,
-                pairing_id: str = "") -> str:
-        message = mobile_message(kind, subject, evidence=evidence, occurred=occurred)
+                pairing_id: str = "", account: str = "") -> str:
+        message = mobile_message(kind, subject, evidence=evidence, occurred=occurred,
+                                 account=account)
         severity = KINDS[kind]
         deadline = min(expires or now + MOBILE_TTL, (occurred or now) + MOBILE_TTL)
         hour = (now - timedelta(hours=1)).isoformat()
@@ -530,6 +538,8 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict],
     ]
     host_ready = all(ok for _, ok in gates)
     report = host_report(settings, settings.get("mobile:agent_id"), now or now_utc())
+    # The notification-only EA, when the host sees one; else the bridge's own report.
+    ea = report.get("notifier") or ea
     ea_ready = bool(ea) and all(ea.get(name) for name in (
         "notify_code", "notify_enabled", "terminal_push", "read_only")) and not ea["order_code"]
     last = [

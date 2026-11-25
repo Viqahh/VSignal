@@ -13,7 +13,7 @@ const LABELS: Record<string, string> = {
   MT5_LOCAL: "MT5 Demo (baca saja)",
   BOTH: "Buy & Sell", BUY_ONLY: "Buy saja", SELL_ONLY: "Sell saja",
   MANUAL: "Manual", AUTO_COMPOUND: "Auto Compound", RISK_PCT: "Berbasis risiko (%)",
-  DYNAMIC: "Dinamis (ATR)", LIMITED: "Terbatas", RISK_LIMITED: "Dibatasi risiko",
+  DYNAMIC: "Dinamis (ATR)", NONE: "Tanpa SL/TP", NOT_SENT: "Tidak terkirim", LOSS_GUARD: "Ditutup VSignal di batas rugi", LIMITED: "Terbatas", RISK_LIMITED: "Dibatasi risiko",
   BROKER_HOURS: "Jam broker", CUSTOM: "Custom", CONSERVATIVE: "Conservative", BALANCED: "Balanced",
   // orders
   OPEN: "Terbuka", CLOSED: "Selesai", REJECTED: "Ditolak", UNCERTAIN: "Belum pasti",
@@ -38,7 +38,9 @@ const LABELS: Record<string, string> = {
   SESSION_EXPIRED: "Sesi native berakhir", EXECUTION_UNCERTAIN: "Hasil order belum pasti",
   POSITION_CLOSED_OTHER: "Posisi ditutup (lainnya)", DAILY_TRADES_REACHED: "Batas entri harian tercapai",
   MAX_POSITIONS_REACHED: "Batas posisi tercapai", TP_COOLDOWN: "Jeda setelah TP",
-  MOBILE_TEST: "Uji notifikasi",
+  MOBILE_TEST: "Uji notifikasi", AUTO_TRADING_STARTED: "Auto Trading Demo aktif",
+  AUTO_TRADING_STOPPED: "Auto Trading Demo berhenti", TERMINAL_DISCONNECTED: "Terminal MT5 terputus",
+  TERMINAL_RECOVERED: "Terminal MT5 tersambung lagi", BROKER_DEMO: "Akun Demo broker",
   BROKER_CONFIRMED: "Dikonfirmasi broker", PLANNED_NOT_SENT: "Direncanakan, tidak dikirim",
   ATTEMPTED: "Dicoba, belum dikonfirmasi broker", PLANNED: "Direncanakan", TEST: "Uji",
   // alert delivery
@@ -76,7 +78,7 @@ const TEXTS: Record<string, string> = {
   "Demo execution has current operator and device approval. Each entry still requires the risk gates and terminal validation.":
     "Eksekusi Demo memiliki persetujuan operator dan perangkat yang berlaku. Setiap entri tetap memerlukan gerbang risiko dan validasi terminal.",
   "No owner-approved Demo execution policy is provisioned. Start a Demo execution session from VSignal.app only after the policy is installed.":
-    "Kebijakan eksekusi Demo dari pemilik belum terpasang. Mulai sesi Demo dari VSignal.app hanya setelah kebijakan dipasang.",
+    "Belum ada izin Demo untuk akun ini. Beri izin di VSignal.app, Auto Trading Demo.",
   "Broker-hours mode. No verified session calendar is available offline, so only the weekend close is enforced; holidays and session breaks are not known.":
     "Mode jam broker. Kalender sesi terverifikasi tidak tersedia, jadi hanya penutupan akhir pekan yang diterapkan; hari libur dan jeda sesi tidak diketahui.",
   "Alerts are recorded in this account's outbox. No push, email or webhook delivery is enabled on this deployment.":

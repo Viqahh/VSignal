@@ -14,7 +14,7 @@ import {
 } from "./parts";
 import { executionState, LimitsPanel, OwnerPolicy, RiskToday, StateChain } from "./Risk";
 import {
-  BOUNDS, changed, DYNAMIC_NOTE, DYNAMIC_SHORT, effective, EMPTY_FRAME, FRAME_NUMBERS, frameKey, lotText, PRESETS, profileOf, rebase, riskReward, validate,
+  BARE_WARNING, BOUNDS, changed, DYNAMIC_NOTE, DYNAMIC_SHORT, effective, EMPTY_FRAME, FRAME_NUMBERS, frameKey, lotText, PRESETS, profileOf, rebase, riskReward, validate,
   type FrameNumberKey, type NumberKey, type Profile,
 } from "./settings";
 
@@ -22,7 +22,8 @@ export type Act = (action: string, body?: unknown, message?: string) => void;
 export type Post = <T>(action: string, body?: unknown) => Promise<T>;
 
 const DIRECTIONS = [{ value: "BUY_ONLY", label: "Buy" }, { value: "SELL_ONLY", label: "Sell" }, { value: "BOTH", label: "Keduanya" }] as const;
-const EXITS = [{ value: "MANUAL", label: "Manual" }, { value: "DYNAMIC", label: "Dinamis (ATR)" }] as const;
+const EXITS = [{ value: "MANUAL", label: "Manual" }, { value: "DYNAMIC", label: "Dinamis (ATR)" },
+  { value: "NONE", label: "Tanpa SL/TP" }] as const;
 const PROFILES: { id: Profile; icon: typeof Scale; note: string }[] = [
   { id: "CONSERVATIVE", icon: ShieldCheck, note: "Risiko lebih ketat" },
   { id: "BALANCED", icon: Scale, note: "Risiko moderat" },
@@ -118,7 +119,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
       : settings.auto_execute ? "Entri otomatis sudah aktif."
         : dirty ? "Simpan atau reset perubahan dahulu; Mulai hanya memakai pengaturan tersimpan."
           : settings.mode === "MT5_DEMO" && sessionState !== undefined && sessionState !== "READY"
-            ? "Perlu sesi Demo yang berlaku dari VSignal.app. Mulai tidak dapat membuat izin."
+            ? "Mulai sesi Demo dari VSignal.app; konfirmasi di sana juga menyalakan entri otomatis."
             : state === "BLOCKED" ? text(execution.status?.reason) || "Eksekusi diblokir." : "";
   const saveBlock = execution.kill_switch ? "Lepas penghentian darurat untuk menyimpan."
     : invalid ? Object.values(errors)[0] : "";
@@ -252,8 +253,15 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                       { value: "RISK_PCT", label: "Berbasis risiko (%)" }]} />
                   {draft.lot_mode === "MANUAL" && number("manual_lot", "Lot manual", "0.01",
                     { warn: policyWarn(draft.manual_lot, policy?.max_lot) })}
-                  {draft.lot_mode === "AUTO_COMPOUND" && <Derived label="Lot per order" value="saldo / 100.000"
-                    note="Dibulatkan turun ke langkah volume broker." />}
+                  {draft.lot_mode === "AUTO_COMPOUND" && <>
+                    <Derived label="Lot per order" value={draft.starting_capital ? "modal / 100.000" : "saldo / 100.000"}
+                      note="Dibulatkan turun ke langkah volume broker." />
+                    <Field label="Modal awal (USD)" error={errors.starting_capital}
+                      hint={<p className="text-xs text-secondary-foreground">Kosong: saldo broker. Diisi: modal ini ditambah hasil VSignal sejak disimpan, tidak pernah di atas saldo broker.</p>}>
+                      <input type="number" inputMode="decimal" data-field="starting_capital" aria-label="Modal awal (USD)" step="1" min="0" className={input}
+                        aria-invalid={Boolean(errors.starting_capital)} value={draft.starting_capital ?? ""}
+                        onChange={(event) => set("starting_capital", event.target.value === "" ? null : event.target.value)} />
+                    </Field></>}
                   <Select label="Aturan keluar" value={draft.exit_mode} options={[...EXITS]}
                     onChange={(value) => set("exit_mode", value)} />
                 </>}
@@ -266,8 +274,12 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                     hint: riskReward(draft.sl_distance, draft.tp_distance)
                       ? `Risk : Reward — ${riskReward(draft.sl_distance, draft.tp_distance)}` : undefined })}
                 </>}
+                {!preset && draft.exit_mode === "NONE" && <Derived label="SL / TP" value="Tidak ada" note={policy && !policy.allow_unprotected
+                  ? "Izin Demo akun ini belum mengizinkan entri tanpa SL/TP." : undefined} />}
                 {!preset && draft.exit_mode === "DYNAMIC" && <Derived label="SL / TP" value={DYNAMIC_SHORT} note={DYNAMIC_NOTE} />}
               </div>
+              {!preset && TIMEFRAMES.some((frame) => effective(draft, frame).exit_mode === "NONE")
+                && <div className="mt-4" role="alert"><Note tone="warn">{BARE_WARNING}</Note></div>}
               {preset && <PresetSummary draft={draft} />}
               {!preset && draft.lot_mode === "AUTO_COMPOUND" && <LotPreview disabled={busy} post={post} />}
             </> : <FrameFields key={scope} frame={scope} draft={draft} errors={errors}
@@ -386,7 +398,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
 }
 
 const frameText = (e: ExecSettings) =>
-  `${e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : `TP ${e.tp_distance} | SL ${e.sl_distance}`} | ${lotText(e)} | ${label(e.direction)}`;
+  `${e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : e.exit_mode === "NONE" ? "TANPA SL/TP" : `TP ${e.tp_distance} | SL ${e.sl_distance}`} | ${lotText(e)} | ${label(e.direction)}`;
 
 function Derived({ label: name, value, note }: { label: string; value: string; note?: string }) {
   return (

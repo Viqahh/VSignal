@@ -61,6 +61,13 @@ def owner_and_active() -> tuple[str, str, str] | None:
     return None
 
 
+def prepared_for(name: str) -> str | None:
+    try:
+        return json.loads((rs.support() / "onboarding" / f"{name}.json").read_text())["account_id"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def profile() -> dict:
     """The terminal already enrolled for the selected account, or the one free to be."""
     found = owner_and_active()
@@ -71,7 +78,12 @@ def profile() -> dict:
     for key, account in served.items():
         if account == active:
             return {"profile": key, "enrolled": True, "account": name}
-    free = [key for key, account in served.items() if account is None]
+    # A terminal prepared for another account is never offered to this one.
+    meant = {key: prepared_for(key) for key in served}
+    for key, account in meant.items():
+        if account == active and served[key] is None:
+            return {"profile": key, "enrolled": False, "account": name}
+    free = [key for key, account in served.items() if account is None and meant[key] is None]
     return {"profile": free[0] if len(free) == 1 else None, "enrolled": False, "account": name,
             "choices": free}
 
@@ -150,7 +162,7 @@ def check() -> dict:
         if ea is None:
             found("EA di terminal ini versi lama dan tidak melaporkan isinya. Pasang versi terbaru.")
         elif ea.get("order_code"):
-            found("EA di terminal ini memuat kode order. Ganti dengan versi tanpa order.")
+            found("EA di terminal ini dapat mengirim order Demo, hanya dalam sesi yang Anda izinkan.")
         if data.get("positions_total") or data.get("pending_orders_total"):
             found("Ada posisi atau order tertunda; sesi pemantauan tidak dapat dimulai.")
     try:

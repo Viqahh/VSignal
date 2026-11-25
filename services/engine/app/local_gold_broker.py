@@ -146,7 +146,7 @@ class BrokerDeal:
     ticket: str
     intent_id: str
     exit_price: Decimal
-    exit_reason: Literal["TP", "SL", "AMBIGUOUS_SL_ASSUMED", "TIME_LIMIT", "OTHER"]
+    exit_reason: Literal["TP", "SL", "AMBIGUOUS_SL_ASSUMED", "TIME_LIMIT", "LOSS_GUARD", "OTHER"]
     closed_utc: datetime
     gross: Decimal
     fees: Decimal

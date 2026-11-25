@@ -9,14 +9,15 @@ so a condition is reported at the first request after it happened.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from app.local_gold import period
-from app.local_gold_exec import DAY_ENTRIES, UNRESOLVED, ExecStore, day_summary, trading_day
+from app.local_gold_exec import DAY_ENTRIES, STOPS, UNRESOLVED, ExecStore, day_summary, trading_day
 from app.platform import alerts as alerting
-from app.platform import market_hours
+from app.platform import config, market_hours
 from app.platform.identity import Store
 from app.platform.workspace import TIMEFRAMES, Workspace, monitoring_enabled
 
@@ -77,6 +78,16 @@ def record(
         recorded.append({"id": alert_id, "kind": kind, "delivery": delivery})
 
 
+def account_tag(user_id: str) -> str:
+    """Broker, masked login and symbol, as that account's own terminal reported them."""
+    try:
+        book = json.loads((config.workspaces() / user_id / "mt5-demo-state.json").read_text())
+        tag = f"{book['server']} {book['login_masked']} {book['symbol_spec']['symbol']}"
+    except (OSError, ValueError, KeyError, TypeError, config.Unavailable):
+        return ""
+    return tag if tag.isascii() and tag.isprintable() else ""
+
+
 def _finish(outbox, user_id, settings, alert_id, kind, subject, context, now,
             created: str | None = None) -> str:
     """Prepare for the handset, then mark recorded: a crash between repeats safely."""
@@ -90,7 +101,7 @@ def _finish(outbox, user_id, settings, alert_id, kind, subject, context, now,
             alerting.MobileOutbox(outbox._connect).prepare(
                 user_id, alert_id, kind, subject, now, evidence=context.get("evidence"),
                 timeframe=context.get("timeframe"),
-                pairing_id=settings["mobile:pairing_id"], **times,
+                pairing_id=settings["mobile:pairing_id"], account=account_tag(user_id), **times,
             )
         except Exception as exc:  # noqa: BLE001 - push preparation never changes a trading outcome
             log.warning("mobile preparation failed: %s", type(exc).__name__)
@@ -167,7 +178,7 @@ def _orders(ledger: ExecStore, now: datetime, emit) -> None:
         if status == "CLOSED" and row["exit_reason"]:
             reason = row["exit_reason"]
             kind = ("POSITION_CLOSED_TARGET" if reason == "TP" else "POSITION_CLOSED_STOP"
-                    if reason in ("SL", "AMBIGUOUS_SL_ASSUMED") else "POSITION_CLOSED_OTHER")
+                    if reason in STOPS else "POSITION_CLOSED_OTHER")
             emit(kind=kind, dedupe_key=f"close:{row['intent_id']}",
                  subject=f"{name} closed {reason}", occurred=occurred,
                  detail=f"{row['direction']} {row['lot']} lot closed at {row['exit_price']} "
@@ -259,6 +270,29 @@ def _switches(platform, workspace, ledger, outbox, settings, now, emit) -> None:
         emit(kind="KILL_SWITCH_ENGAGED", dedupe_key=f"kill:{now.isoformat()}",
              subject="The kill switch is engaged",
              detail="No new automatic entry will be sent while the kill switch is engaged.")
+    live = ledger.settings()
+    armed = live.mode == "MT5_DEMO" and live.auto_execute and not killed
+    _, changed = moved("demo:armed", "ON" if armed else "OFF")
+    if changed:
+        kind, word = (("AUTO_TRADING_STARTED", "aktif") if armed
+                      else ("AUTO_TRADING_STOPPED", "berhenti"))
+        emit(kind=kind, dedupe_key=f"armed:{now.isoformat()}", evidence="BROKER_DEMO",
+             subject=f"Auto Trading Demo {word}",
+             detail="Entri otomatis Demo aktif dalam sesi pemilik." if armed else
+             "Tidak ada entri otomatis baru. Posisi terbuka tidak ditutup oleh perubahan ini.")
+    host = next((agent for agent in platform.agents(user_id, now) if agent["state"] == "LIVE"),
+                None)
+    report = alerting.host_report(settings, host["agent_id"], now) if host else {}
+    if report:
+        read, at = _time(report.get("read_at_utc")), _time(report.get("at"))
+        lost = read is None or (at is not None and at - read > timedelta(seconds=60))
+        _, changed = moved("terminal", "LOST" if lost else "OK")
+        if changed:
+            emit(kind="TERMINAL_DISCONNECTED" if lost else "TERMINAL_RECOVERED",
+                 dedupe_key=f"terminal:{now.isoformat()}",
+                 subject="Terminal MT5 terputus" if lost else "Terminal MT5 tersambung lagi",
+                 detail="Host tidak lagi membaca buku terminal." if lost else
+                 "Host membaca buku terminal lagi.")
     for timeframe in TIMEFRAMES:
         enabled = monitoring_enabled(settings, timeframe)
         _, changed = moved(f"monitor:{timeframe}", "ON" if enabled else "OFF")

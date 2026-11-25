@@ -23,6 +23,11 @@ STATE_FILE = "VSignalDemoState.json"
 RECEIPT_PREFIX = "VSignalDemoReceipt_"
 MOBILE_FILE = "VSignalDemoMobileAlert.txt"
 MOBILE_RECEIPT_PREFIX = "VSignalDemoMobileReceipt_"
+NOTIFIER_FILE = "VSignalNotifierState.json"  # the notification-only EA's own report
+WITHDRAWN_PREFIX = "VSignalDemoWithdrawn_"
+REFUSAL_PREFIX = "VSignalDemoRefusal_"
+NOT_SENT = 90010  # reported when the EA can no longer have sent the command
+NOT_SENT_AFTER = 15  # seconds past a command's own expiry
 SESSION_FILE = "VSignalDemoSession.txt"  # the EA's copy of the native session grant
 MOBILE_WITHDRAWN = 90002  # reported when the terminal never saw the message
 HEX32 = re.compile(r"[0-9a-f]{32}\Z")
@@ -111,12 +116,17 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str,
     close_only = request.get("close_only") == "1"
     if close_only:
         expected = (expected - {"sl", "tp", "max_cash_loss"}) | {"close_only", "position"}
+    unprotected = request.get("unprotected") == "1"
+    if unprotected:
+        if close_only or smoke or grant is None or not grant.allow_unprotected:
+            raise PermissionError("entries without SL/TP are not allowed in this session")
+        expected |= {"unprotected"}
     uat = request.get("uat_only") == "1"
     if (set(request) != expected | ({"uat_only", "uat_review_id"} if uat else set())
         | ({"smoke_only"} if smoke else set())
         or (smoke and not uat) or (close_only and uat)
         or request["action"] != "TRADE_ACTION_DEAL"
-        or not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", str(request["symbol"]))
+        or not re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", str(request["symbol"]))
         or (close_only and not re.fullmatch(r"[0-9]{1,20}", str(request["position"])))
         or request["type"] not in ("ORDER_TYPE_BUY", "ORDER_TYPE_SELL")
         or request["type_time"] != "ORDER_TIME_GTC"):
@@ -130,7 +140,7 @@ def write_command(directory: Path, command: dict, *, binding: str, login: str,
     if request.get("uat_only") != "1":
         values["session_id"] = grant.session_id
     for value in values.values():
-        if not re.fullmatch(r"[A-Za-z0-9:._+-]{1,96}", str(value)):
+        if not re.fullmatch(r"[A-Za-z0-9:._+#-]{1,96}", str(value)):
             raise ValueError("unsafe Demo command value")
     path = directory / COMMAND_FILE
     fd, name = tempfile.mkstemp(prefix="VSignalDemoCommand_", suffix=".part", dir=directory)
@@ -213,6 +223,7 @@ class TerminalBridge:
                 command_path.unlink()
             self.backend.demo_receipt(receipt)
             path.unlink()
+        self._settle_unsent()
         self.refresh_state()
         self._mobile_pass()
         grant = self.sync_session()
@@ -222,11 +233,7 @@ class TerminalBridge:
         command_path = self.directory / COMMAND_FILE
         if answer.get("state") != "READY":
             if command_path.exists():
-                match = re.search(rb"(?:^|\n)command_id=([0-9a-f]{64})\r?\n",
-                                  _read(command_path, 2048))
-                if match and not (self.directory /
-                                  f"VSignalDemoClaim_{match.group(1).decode()}.txt").exists():
-                    command_path.unlink()
+                self._drop_unclaimed(command_path)
             return
         if command_path.exists():
             if grant is None:
@@ -245,7 +252,50 @@ class TerminalBridge:
         match = re.search(rb"(?:^|\n)command_id=([0-9a-f]{64})\r?\n", _read(command_path, 2048))
         if match and not (self.directory /
                           f"VSignalDemoClaim_{match.group(1).decode()}.txt").exists():
-            command_path.unlink()
+            # Kept under a name the EA never opens until its outcome is certain: the EA may
+            # have read it a moment ago, and its claim would then still appear.
+            os.replace(command_path, self.directory /
+                       f"{WITHDRAWN_PREFIX}{match.group(1).decode()}.txt")
+
+    def _settle_unsent(self) -> None:
+        """A command past its expiry that no EA claimed was never sent, and never will be.
+
+        The EA claims a command before it calls the broker and refuses an expired one, so an
+        absent claim after the expiry is proof. The statement is written as an ordinary
+        receipt first, so a restart repeats it, and a real receipt or claim always wins.
+        """
+        for path in (self.directory / COMMAND_FILE,
+                     *self.directory.glob(f"{WITHDRAWN_PREFIX}*.txt")):
+            try:
+                text = _read(path, 2048).decode("ascii")
+            except FileNotFoundError:
+                continue
+            found = re.search(r"(?:^|\n)command_id=([0-9a-f]{64})\r?\n", text)
+            expiry = re.search(r"(?:^|\n)expires_epoch=([0-9]{9,11})\r?\n", text)
+            if not found or not expiry or time.time() < int(expiry.group(1)) + NOT_SENT_AFTER:
+                continue
+            key = found.group(1)
+            if (self.directory / f"VSignalDemoClaim_{key}.txt").exists():
+                if path.name != COMMAND_FILE:
+                    path.unlink()  # claimed after all: the EA's own receipt settles it
+                continue
+            receipt = self.directory / f"{RECEIPT_PREFIX}{key}.txt"
+            if not receipt.exists():
+                fd, name = tempfile.mkstemp(prefix="VSignalDemoUnsent_", suffix=".part",
+                                            dir=self.directory)
+                try:
+                    os.write(fd, (f"command_id={key}\r\nretcode={NOT_SENT}\r\norder_ticket=\r\n"
+                                  "deal_ticket=\r\nposition_id=\r\n").encode())
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                try:
+                    os.link(name, receipt, follow_symlinks=False)
+                except FileExistsError:
+                    pass
+                finally:
+                    os.unlink(name)
+            path.unlink(missing_ok=True)
 
     def sync_session(self):
         """Keep the EA's session file equal to a current grant, and gone otherwise.
@@ -277,7 +327,8 @@ class TerminalBridge:
             return None
         body = (f"session_id={grant.session_id}\r\naccount_binding={grant.account_binding}\r\n"
                 f"expires_epoch={int(grant.valid_until_utc.timestamp())}\r\n"
-                f"entries={'0' if grant.entries_paused else '1'}\r\n").encode()
+                f"entries={'0' if grant.entries_paused else '1'}\r\n"
+                f"unprotected={'1' if grant.allow_unprotected else '0'}\r\n").encode()
         fd, name = tempfile.mkstemp(prefix="VSignalDemoSession_", suffix=".part",
                                     dir=self.directory)
         try:
@@ -304,6 +355,32 @@ class TerminalBridge:
                     for name in ("read_at_utc", "tick_at_utc")}
         except (OSError, ValueError, KeyError, TypeError):
             return {}
+
+    def notifier(self) -> dict | None:
+        """The notification-only EA's own fresh report for this account, or nothing."""
+        try:
+            document = json.loads(_read(self.directory / NOTIFIER_FILE, 2048))
+            age = datetime.now(UTC) - datetime.fromisoformat(document["read_at_utc"])
+            if document["account_binding"] != self.binding or not (
+                    timedelta(seconds=-5) <= age <= timedelta(seconds=30)):
+                return None
+            return document["ea"] if isinstance(document["ea"], dict) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def refusal(self) -> str | None:
+        """Why the EA last refused a command, in its own closed vocabulary."""
+        try:
+            newest = max(self.directory.glob(f"{REFUSAL_PREFIX}*.txt"),
+                         key=lambda path: path.stat().st_mtime)
+            if time.time() - newest.stat().st_mtime > 86400:
+                return None
+            fields = dict(line.split("=", 1)
+                          for line in _read(newest, 512).decode("ascii").splitlines())
+            found = f"{fields['command_id']} {fields['reason']}"
+            return found if re.fullmatch(r"[0-9a-f]{64} [A-Z_]{1,40}", found) else None
+        except (OSError, ValueError, KeyError):
+            return None
 
     def refresh_state(self) -> None:
         """Publish the latest broker book before a decision can reach execution."""
@@ -391,13 +468,16 @@ class TerminalBridge:
         """The host's own copy of the owner's mobile grant, judged here independently."""
         grant = None
         if self.mobile_state is not None and HOST_MOBILE_SEND_AUTHORIZED and not (
-            HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID or HOST_DEMO_UAT_REVIEW_ID
-            or (self.session_path is not None and self.session_path.exists())
+            HOST_DEMO_SMOKE_REVIEW_ID or HOST_DEMO_UAT_REVIEW_ID
         ):
             grant = load_mobile_grant(self.mobile_state / MOBILE_GRANT)
             if grant is not None and not (
                 grant.current(datetime.now(UTC)) and grant.account_binding == self.binding
                 and grant.device_id == self.backend.device
+                # Beside order capability only where this very grant says so.
+                and (getattr(grant, "beside_demo", False) or not (
+                    HOST_DEMO_COMMAND_AUTHORIZED
+                    or (self.session_path is not None and self.session_path.exists())))
             ):
                 grant = None
         if self.mobile_state is not None:

@@ -288,6 +288,36 @@ class Store:
                 raise Conflict("an account with this label exists") from exc
         return account_id
 
+    def rename_broker_account(self, owner_id: str, account_id: str, label: str,
+                              now: datetime) -> None:
+        with self.open() as db:
+            try:
+                if account_id == owner_id:  # the original workspace has a row only once named
+                    db.execute("INSERT INTO broker_accounts VALUES (?, ?, ?, ?) "
+                               "ON CONFLICT(id) DO UPDATE SET label=excluded.label",
+                               (account_id, owner_id, label, now.isoformat()))
+                elif db.execute("UPDATE broker_accounts SET label=? WHERE id=? AND owner_id=?",
+                                (label, account_id, owner_id)).rowcount != 1:
+                    raise Conflict("unknown broker account")
+            except sqlite3.IntegrityError as exc:
+                raise Conflict("an account with this label exists") from exc
+
+    def remove_broker_account(self, owner_id: str, account_id: str, now: datetime) -> None:
+        """Take an account off the list and end its hosts. Its workspace and ledgers stay."""
+        if account_id == owner_id:
+            raise Conflict("the first account cannot be removed")
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT label FROM broker_accounts WHERE id=? AND owner_id=?",
+                             (account_id, owner_id)).fetchone()
+            if row is None:
+                raise Conflict("unknown broker account")
+            db.execute("UPDATE agents SET revoked=1 WHERE user_id=?", (account_id,))
+            db.execute("INSERT OR REPLACE INTO user_settings (user_id, key, value) VALUES "
+                       "(?, 'account:removed', ?)",
+                       (account_id, f"{row[0]} {owner_id} {now.isoformat()}"))
+            db.execute("DELETE FROM broker_accounts WHERE id=?", (account_id,))
+
     def revoke_session(self, token: str) -> None:
         with self.open() as db:
             db.execute("UPDATE sessions SET revoked=1 WHERE token_hash=?", (_digest(token),))

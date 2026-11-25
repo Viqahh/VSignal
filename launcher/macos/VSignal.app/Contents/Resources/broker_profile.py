@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 PROGRAMS = ("terminal64.exe", "MetaEditor64.exe")
-EXPERTS = ("VSigDemoBridge.ex5", "VSigGoldAutoSnapshot.ex5")
+EXPERTS = ("VSigDemoBridge.ex5", "VSigGoldAutoSnapshot.ex5", "VSigDiscover.ex5")
 WINE = "/Applications/MetaTrader 5.app/Contents/SharedSupport/wine/bin/wine"
 
 

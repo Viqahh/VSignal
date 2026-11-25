@@ -31,7 +31,8 @@ from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 from app.platform.identity import Store
 from app.platform.workspace import Workspace
 from tests.local_gold.test_auto_exec import approval
-from tests.platform.test_demo_bridge import BINDING, NOW, receipt, state
+from tests.platform.test_demo_bridge import BINDING, NOW, receipt
+from tests.platform.test_demo_bridge import state as plain_state
 
 from mt5 import demo_terminal
 
@@ -40,6 +41,17 @@ RESOURCES = (Path(__file__).resolve().parents[4]
 REPO = str(Path(__file__).resolve().parents[4])
 ENGINE = str(Path(__file__).resolve().parents[2])
 LOGIN = "1004819123"  # masked ****123, as the fixture book reports
+
+
+def state(now, **changes):
+    """The fixture book as a terminal with the trader EA and a complete report writes it."""
+    book = plain_state(now, **changes)
+    book["ea"] = {"order_code": True, "notify_code": False, "notify_enabled": False,
+                  "terminal_push": False, "read_only": False, "algo_allowed": True}
+    book["symbol_spec"] = {**book["symbol_spec"], "margin_per_lot": "2000",
+                           "sessions": "MON:0-86400;"}
+    book.setdefault("margin_mode", 2)
+    return book
 
 
 def load(name: str):
@@ -96,7 +108,10 @@ def native(account, client, deployment, monkeypatch, tmp_path):
     path.write_text(owner.model_dump_json())
     path.chmod(0o600)
 
+    ledger = workspace.store()
+    ledger.save_settings(ledger.settings().model_copy(update={"auto_timeframes": ("M15", "H1")}))
     rs = load("readonly_session")
+    load("capability")
     ds = load("demo_session")
     calls: list[list[str]] = []
     cutoff = {"ok": True}
@@ -279,12 +294,12 @@ def test_start_refuses_missing_expired_and_wrong_account_or_host_policies(native
         path.chmod(0o600)
 
     path.unlink()
-    with pytest.raises(ds.Refused, match="no owner-approved"):
+    with pytest.raises(ds.Refused, match="belum ada izin Demo"):
         ds.start(30)
     install(policy(native["user"], native["account"].device,
                    valid_from_utc=NOW() - timedelta(days=9),
                    valid_until_utc=NOW() - timedelta(days=2)))
-    with pytest.raises(ds.Refused, match="not current"):
+    with pytest.raises(ds.Refused, match="berakhir"):
         ds.start(30)
     install(policy(native["user"], "device-someone-else-0123"))
     with pytest.raises(ds.Refused, match="another host"):
@@ -787,6 +802,9 @@ def test_a_command_stays_bound_to_the_session_that_created_it(native):
     assert commands_published(native)["commands"][0]["session_id"] == first["session_id"]
 
     ds.end("OWNER_ENDED")
+    with pytest.raises(ds.Refused, match="UNRESOLVED_ORDER"):
+        ds.start(30)  # an unknown outcome is settled before anything else may be sent
+    ws.store().mark(queued["intent_id"], status="NOT_PLACED")
     second = started(native)
     assert arm(native).status_code == 200
     assert second["session_id"] != first["session_id"]

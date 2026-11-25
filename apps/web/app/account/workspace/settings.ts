@@ -48,13 +48,15 @@ export function effective(s: ExecSettings, frame: Timeframe): ExecSettings {
 
 // The engine's DYNAMIC rule (plan_entry in local_gold_exec.py): a simple 14-bar ATR of that
 // timeframe's closed broker candles, with a floor of twice the current spread on the stop.
+export const BARE_WARNING = "TANPA SL/TP: broker tidak membatasi kerugian. VSignal menutup posisi pada bagian batas rugi harian hanya selama Mac, host, dan terminal menyala; kerugian dapat melewati batas. Hanya berlaku di sesi Demo yang izinnya mengizinkan.";
 export const DYNAMIC_SHORT = "SL terbesar dari 1,5 × ATR(14) atau 2 × spread; TP 2 × SL";
 export const DYNAMIC_NOTE = "ATR sederhana dari 15 candle broker tertutup berurutan pada timeframe itu; bila tidak lengkap, entri ditolak. Jarak Manual tidak dipakai. Belum tervalidasi.";
 
 /** Text of what one timeframe sizes its order with. */
 export function lotText(s: ExecSettings): string {
   return s.lot_mode === "MANUAL" ? `${s.manual_lot} lot`
-    : s.lot_mode === "RISK_PCT" ? `${s.risk_per_trade_pct}% risiko` : "saldo / 100.000";
+    : s.lot_mode === "RISK_PCT" ? `${s.risk_per_trade_pct}% risiko`
+      : s.starting_capital ? "modal / 100.000" : "saldo / 100.000";
 }
 export function riskReward(sl: unknown, tp: unknown): string | null {
   const ratio = Number(tp) / Number(sl);
@@ -77,6 +79,7 @@ export const BOUNDS = {
   max_reentry_after_sl: { label: "Jumlah entri ulang", min: 0, max: 10, whole: true },
   max_spread: { label: "Batas spread", max: 50 },
   max_exposure_lots: { label: "Batas eksposur (lot)", max: 100 },
+  starting_capital: { label: "Modal awal (USD)", max: 100_000_000 },
 } satisfies Partial<Record<keyof ExecSettings, Bound>>;
 export type NumberKey = keyof typeof BOUNDS;
 export type FrameNumberKey = "sl_distance" | "tp_distance" | "manual_lot" | "max_trades_per_day" | "max_spread";
@@ -100,6 +103,7 @@ function outOfBounds(value: unknown, { max, min, whole }: Bound): string {
 export function validate(s: ExecSettings): Record<string, string> {
   const found: Record<string, string> = {};
   for (const [key, bound] of Object.entries(BOUNDS)) {
+    if (key === "starting_capital" && s.starting_capital == null) continue; // the broker balance
     const problem = outOfBounds(s[key as NumberKey], bound);
     if (problem) found[key] = `${bound.label}: ${problem}`;
   }

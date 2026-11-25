@@ -43,8 +43,8 @@ def test_manual_close_uses_owned_entry_not_exit_deal_magic():
 
 
 def test_send_build_requires_the_native_session_immediately_before_the_claim():
-    gate = SOURCE.index("#ifdef VSIGNAL_DEMO_ORDER_SEND")
     session_fn = SOURCE.index("bool SessionAllows(")
+    gate = SOURCE.rindex("#ifdef VSIGNAL_DEMO_ORDER_SEND", 0, session_fn)
     assert gate < session_fn < SOURCE.index("#endif", gate)
     check = SOURCE.index('if(!SessionAllows(body, closing)) { Refuse(id, "SESSION_NOT_CURRENT")')
     claim = SOURCE.index('Publish("VSignalDemoClaim.part"')
@@ -81,3 +81,32 @@ def test_notification_path_is_separate_bounded_and_claimed_before_the_call():
     assert "!Hex(pairing, 32)" in body and 'pairing_id="+pairing' in body
     orders = SOURCE[SOURCE.index("void ProcessCommand()"):SOURCE.index("void ProcessMobile()")]
     assert "MOBILE" not in orders.upper()
+
+
+def test_order_and_notification_code_are_never_one_build_and_binaries_match_their_source():
+    import hashlib
+
+    root = Path(__file__).resolve().parents[2] / "mt5"
+    head = SOURCE[:SOURCE.index("input string AccountBinding")]
+    assert head.index("#ifdef VSIGNAL_DEMO_ORDER_SEND") < head.index(
+        "#ifdef VSIGNAL_DEMO_MOBILE_SEND") < head.index("ORDER_AND_NOTIFICATION")
+    lines = [line.split() for line in (root / "ea-manifest.sha256").read_text().splitlines()]
+    assert {name for _, name in lines} == {
+        "VSigDemoBridge.mq5", "VSigDiscover.mq5", "VSigDemoBridge.ex5", "VSigDemoTrader.ex5",
+        "VSigNotifier.ex5", "VSigDiscover.ex5"}
+    for wanted, name in lines:  # a source change without a rebuild fails here
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == wanted, name
+
+
+def test_the_notifier_build_touches_neither_the_book_nor_a_command():
+    body = SOURCE[SOURCE.index("void OnTimer()"):SOURCE.index("void OnDeinit")]
+    only = body[body.index("#ifdef VSIGNAL_NOTIFIER_ONLY"):body.index("#else")]
+    assert "ExportState" not in only and "ProcessCommand" not in only and "ProcessMobile" in only
+
+
+def test_an_entry_without_levels_needs_the_session_and_discovery_never_trades():
+    allows = SOURCE[SOURCE.index("bool SessionAllows("):SOURCE.index("void ProcessCommand()")]
+    assert 'Field(session,"unprotected") != "1"' in allows
+    discover = (Path(__file__).resolve().parents[2] / "mt5/VSigDiscover.mq5").read_text()
+    for call in ("OrderSend", "SendNotification", "WebRequest", "PositionClose", "input "):
+        assert call not in discover

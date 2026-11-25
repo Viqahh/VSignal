@@ -1,7 +1,17 @@
 // VSignal-owned Demo terminal bridge. Install on its own approved symbol chart.
 // OrderSend is absent from the compiled EA unless VSIGNAL_DEMO_ORDER_SEND is defined.
 // ReadOnlyOnly remains true by default even in an approved send build.
+// Three builds of this one source, never combined:
+//   VSigDemoBridge  no define                         reads only
+//   VSigDemoTrader  VSIGNAL_DEMO_ORDER_SEND           Demo orders, no notification code
+//   VSigNotifier    VSIGNAL_DEMO_MOBILE_SEND and VSIGNAL_NOTIFIER_ONLY
+//                                                     notifications, no order or book code
 #property strict
+#ifdef VSIGNAL_DEMO_ORDER_SEND
+#ifdef VSIGNAL_DEMO_MOBILE_SEND
+ORDER_AND_NOTIFICATION_CODE_ARE_NEVER_ONE_BUILD
+#endif
+#endif
 
 input string AccountBinding = "";       // 32 random lowercase hex characters, owner-local
 input long ApprovedAccountLogin = 0;    // exact Demo login, never sent to the website
@@ -208,7 +218,8 @@ void ExportState()
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PositionSelectByTicket(ticket)) return;
       string comment = PositionGetString(POSITION_COMMENT);
-      if(!SafeComment(comment)) comment = "";
+      // A broker may rewrite the position comment; the entry deal or order still names it.
+      if(!SafeComment(comment)) comment = EntryComment((ulong)PositionGetInteger(POSITION_IDENTIFIER));
       if(i > 0) state += ",";
       state += "{\"ticket\":\""+IntegerToString(ticket)+"\",\"intent_comment\":\""+comment+"\","
          +"\"magic\":"+IntegerToString(PositionGetInteger(POSITION_MAGIC))+","
@@ -288,6 +299,16 @@ void Receipt(const string id, const uint retcode, const ulong order,
 }
 
 #ifdef VSIGNAL_DEMO_ORDER_SEND
+// The selected position's own comment, or the one its entry deal or order carried.
+string OwnedComment(const ulong ticket)
+{
+   string comment = PositionGetString(POSITION_COMMENT);
+   ulong identifier = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
+   if(!SafeComment(comment) && HistorySelectByPosition(identifier))
+      comment = EntryComment(identifier);
+   return PositionSelectByTicket(ticket) ? comment : "";
+}
+
 // 4B-2: an ordinary command needs the native session the host mirrored here.
 // Same session id, same account binding, not expired, entries not paused
 // (a protective close still passes). The legacy one-order UAT exists only in a
@@ -313,6 +334,9 @@ bool SessionAllows(const string body, const bool closing)
    if(id == "" || id != Field(body,"session_id")) return false;
    if(Field(session,"account_binding") != AccountBinding) return false;
    if(TimeGMT() > (datetime)StringToInteger(Field(session,"expires_epoch"))) return false;
+   // An entry without SL/TP needs the owner's explicit choice in this very session.
+   if(!closing && Field(body,"unprotected") == "1" && Field(session,"unprotected") != "1")
+      return false;
    return closing || Field(session,"entries") == "1";
 }
 #endif
@@ -368,12 +392,12 @@ void ProcessCommand()
       if(position_ticket == 0 || !PositionSelectByTicket(position_ticket)
          || PositionGetString(POSITION_SYMBOL) != SYMBOL_NAME
          || PositionGetInteger(POSITION_MAGIC) != VSIGNAL_MAGIC
-         || PositionGetString(POSITION_COMMENT) != Field(body,"comment")
-         || PositionGetDouble(POSITION_SL) <= 0
+         || OwnedComment(position_ticket) != Field(body,"comment")
          || (buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_SELL)
          || (!buy && PositionGetInteger(POSITION_TYPE) != POSITION_TYPE_BUY))
       { Refuse(id, "CLOSE_OWNERSHIP_MISMATCH"); return; }
    }
+   bool unprotected = Field(body,"unprotected") == "1";
    double lot = StringToDouble(Field(body,"volume"));
    double sl = StringToDouble(Field(body,"sl"));
    double tp = StringToDouble(Field(body,"tp"));
@@ -419,7 +443,9 @@ void ProcessCommand()
       double max_loss = StringToDouble(Field(body,"max_cash_loss"));
       double worst = price+(buy ? 1 : -1)*deviation*point;
       double fee = 2*MathCeil(lot*ApprovedCommissionPerLot*100-0.000001)/100;
-      double loss = MathAbs(worst-sl)*lot*SymbolInfoDouble(SYMBOL_NAME,SYMBOL_TRADE_CONTRACT_SIZE)+fee;
+      // Without a stop there is no distance to price: the engine's planned loss stands.
+      double loss = unprotected ? fee
+         : MathAbs(worst-sl)*lot*SymbolInfoDouble(SYMBOL_NAME,SYMBOL_TRADE_CONTRACT_SIZE)+fee;
       if(max_loss <= 0 || loss > max_loss+0.000001)
       { Refuse(id, "CASH_RISK_LIMIT"); return; }
    }
@@ -429,9 +455,10 @@ void ProcessCommand()
    { Refuse(id, "CLOSE_VOLUME_MISMATCH"); return; }
    if(!closing)
    {
-      if(sl <= 0 || tp <= 0) { Refuse(id, "PROTECTIVE_EXIT_MISSING"); return; }
-      if((buy && !(sl < tick.bid-minimum_stop && tp > tick.bid+minimum_stop))
-         || (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop)))
+      if(unprotected ? (sl != 0 || tp != 0) : (sl <= 0 || tp <= 0))
+      { Refuse(id, "PROTECTIVE_EXIT_MISSING"); return; }
+      if(!unprotected && ((buy && !(sl < tick.bid-minimum_stop && tp > tick.bid+minimum_stop))
+         || (!buy && !(tp < tick.ask-minimum_stop && sl > tick.ask+minimum_stop))))
       { Refuse(id, "PROTECTIVE_EXIT_DISTANCE"); return; }
    }
    string fill = Field(body,"type_filling");
@@ -537,7 +564,19 @@ string BuildFacts()
       +",\"notify_code\":"+(notify_code ? "true" : "false")
       +",\"notify_enabled\":"+(EnableMobileSend ? "true" : "false")
       +",\"terminal_push\":"+(push ? "true" : "false")
+      +",\"algo_allowed\":"+(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) != 0
+          && MQLInfoInteger(MQL_TRADE_ALLOWED) != 0 && AccountInfoInteger(ACCOUNT_TRADE_ALLOWED) != 0
+          && AccountInfoInteger(ACCOUNT_TRADE_EXPERT) != 0 ? "true" : "false")
       +",\"read_only\":"+(ReadOnlyOnly ? "true" : "false")+"},";
+}
+
+// The notifier says what it is, in its own file. The book stays the bridge's alone.
+void ExportNotifier()
+{
+   if(!Identity()) return;
+   Publish("VSignalNotifierState.part", "VSignalNotifierState.json",
+           "{"+BuildFacts()+"\"account_binding\":\""+AccountBinding+"\",\"read_at_utc\":\""
+           +UtcText(TimeGMT())+"\"}");
 }
 
 int OnInit()
@@ -548,8 +587,13 @@ int OnInit()
 
 void OnTimer()
 {
+#ifdef VSIGNAL_NOTIFIER_ONLY
+   ExportNotifier();
+   ProcessMobile();
+#else
    if(EnableFullBookExport) ExportState();
    ProcessCommand();
    ProcessMobile();
+#endif
 }
 void OnDeinit(const int reason) { EventKillTimer(); }

@@ -29,7 +29,7 @@ METAQUOTES = "ZZ99TEST"
 
 @pytest.fixture
 def uat(deployment, monkeypatch, tmp_path: Path):
-    for name in ("readonly_session", "mobile_uat"):
+    for name in ("readonly_session", "capability", "mobile_uat"):
         spec = importlib.util.spec_from_file_location(name, RES / f"{name}.py")
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, name, module)
@@ -47,12 +47,17 @@ def uat(deployment, monkeypatch, tmp_path: Path):
     monkeypatch.delenv("VSIGNAL_EXECUTION_AUTHORIZATION", raising=False)
     experts = tmp_path / "Experts"
     experts.mkdir()
-    (support / "ea").mkdir()
-    (support / "ea" / mod.EA_NAME).write_text("notify only")
+    cap = sys.modules["capability"]
     release = support / "runtime-releases/default-release"
-    for name, (off, _) in mod.FLIPS.items():
-        (release / name).parent.mkdir(parents=True, exist_ok=True)
-        (release / name).write_text(f"# source\n{off}\nOTHER = 1\n")
+    for capability in cap.FLIPS.values():
+        for name, constant in capability.items():
+            (release / name).parent.mkdir(parents=True, exist_ok=True)
+            with open(release / name, "a") as fh:
+                fh.write(f"# source\n{constant} = False\nOTHER = 1\n")
+    (release / "mt5" / mod.EA_NAME).write_text("notify only")
+    (release / "mt5/ea-manifest.sha256").write_text(
+        f"{cap.digest(release / 'mt5' / mod.EA_NAME)}  {mod.EA_NAME}\n")
+    (files / "VSignalDemoState.json").write_text(json.dumps({"broker_utc_offset_seconds": 7200}))
     (release / "APPROVED_COMMIT").write_text("a" * 40 + "\n")
     (support / "runtime").symlink_to(release, target_is_directory=True)
     now = datetime.now(UTC)
@@ -249,26 +254,33 @@ def test_the_temporary_build_is_two_lines_bound_to_the_grant_and_put_back(uat):
     assert uat.step() == {"step": "AUTHORIZE"}
     authorize(uat)
     assert uat.step() == {"step": "BUILD"}
-    assert "not the one" in refused(uat.verify_start)
+    cap = sys.modules["capability"]
+    armed = ["MOBILE_SEND_AUTHORIZED", "HOST_MOBILE_SEND_AUTHORIZED"]
+    assert "not the one" in refused(cap.verify, armed)
+    assert cap.needed()
     uat.build()
     build = (support / "runtime").resolve()
-    assert build == uat.mobile_build().resolve() and build != default
-    for name, (off, on) in uat.FLIPS.items():
-        assert (build / name).read_text() == (default / name).read_text().replace(off, on)
+    assert build == cap.derived().resolve() and build != default
+    for name, constant in cap.FLIPS["mobile"].items():
+        off, on = f"{constant} = False", f"{constant} = True"
+        assert (build / name).read_text() == (default / name).read_text().replace(
+            f"\n{off}\n", f"\n{on}\n")
         assert off in (default / name).read_text()
+    assert cap.verify(armed) == {"capabilities": ["mobile"]}
+    assert "not the ones" in refused(cap.verify, [*armed, "DEMO_SEND_AUTHORIZED"])
     uat.verify_start()
     assert uat.step() == {"step": "SESSION"}
     # A build changed after it was authorized does not start.
     changed = build / "mt5/demo_terminal.py"
     original = changed.read_text()
-    changed.write_text(original + "HOST_DEMO_COMMAND_AUTHORIZED = True\n")
-    assert "not the one" in refused(uat.verify_start)
+    changed.write_text(original + "# altered\n")
+    assert "not the one" in refused(cap.verify, armed)
     changed.write_text(original)
-    uat.verify_start()
+    cap.verify(armed)
     uat.revoke("TEST")
-    assert refused(uat.verify_start)
-    assert uat.restore()["restored"] is True and (support / "runtime").resolve() == default
-    assert uat.restore() == {"restored": False}
+    assert refused(uat.verify_start) and refused(cap.verify, armed)
+    assert uat.restore()["changed"] is True and (support / "runtime").resolve() == default
+    assert uat.restore()["changed"] is False
 
 
 def test_an_ambiguous_flag_is_never_flipped_and_the_default_stays(uat):
@@ -286,15 +298,16 @@ def test_the_guide_walks_to_ready_and_back(uat, monkeypatch):
     authorize(uat)
     uat.build()
     uat.rs.session_path().write_text("{}")
-    state = uat.t["files"] / "VSignalDemoState.json"
+    state = uat.t["files"] / "VSignalNotifierState.json"
 
     def book(**ea):
         facts = dict(order_code=False, notify_code=True, notify_enabled=True, read_only=True,
                      terminal_push=True)
         facts.update(ea)
-        state.write_text(json.dumps({"read_at_utc": datetime.now(UTC).isoformat(), "ea": facts}))
+        state.write_text(json.dumps({"read_at_utc": datetime.now(UTC).isoformat(), "ea": facts,
+                                     "account_binding": BINDING}))
 
-    assert uat.step()["step"] == "TERMINAL"
+    assert uat.step()["step"] == "EA"
     for fact, wanted in (({"notify_code": False}, "EA"), ({"order_code": True}, "EA"),
                          ({"notify_enabled": False}, "EA_INPUTS"),
                          ({"read_only": False}, "EA_INPUTS"),
@@ -323,7 +336,7 @@ def test_the_guide_walks_to_ready_and_back(uat, monkeypatch):
 
 def test_preflight_names_what_is_missing_before_asking_for_anything(uat):
     assert uat.preflight() == []
-    (uat.t["support"] / "ea" / uat.EA_NAME).unlink()
+    (uat.t["support"] / "runtime-releases/default-release/mt5" / uat.EA_NAME).unlink()
     uat.t["ws"].store().set_killed(False)
     assert {"EA_NOT_PREPARED", "KILL_OR_MODE_CHANGED"} <= set(uat.preflight())
     assert not uat.record()

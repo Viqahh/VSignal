@@ -216,8 +216,9 @@ def ntp_offset() -> float:
     return abs(float(out.strip().splitlines()[-1].split()[0]))
 
 
-def fresh_book(now: datetime, expected: dict | None = None) -> dict:
-    """The bound terminal's own current book. `expected` is a running session's identity."""
+def fresh_book(now: datetime, expected: dict | None = None, *, flat: bool = True) -> dict:
+    """The bound terminal's own current book. `expected` is a running session's identity.
+    Only a Demo session may begin beside positions, and only its own (`demo_session.py`)."""
     files = Path(os.environ.get("VSIGNAL_MT5_FILES", ""))
     if not files.is_dir():
         raise Refused("VSIGNAL_MT5_FILES is not a directory")
@@ -238,9 +239,10 @@ def fresh_book(now: datetime, expected: dict | None = None) -> dict:
                  and len(login) >= 3 and book.get("login_masked", "").endswith(login[-3:]))
     if not (book.get("is_demo") is True and book.get("server") == server and bound
             and book.get("symbol_spec", {}).get("symbol") == symbol
-            and book.get("positions_total") == 0 and book.get("pending_orders_total") == 0
+            and (not flat or book.get("positions_total") == 0)
+            and book.get("pending_orders_total") == 0
             and -5 <= age <= 30):  # the tick may lead a whole-second clock
-        raise Refused(f"the isolated terminal book is not a fresh, flat, bound {server} {symbol}")
+        raise Refused(f"the isolated terminal book is not a fresh, {'flat, ' if flat else ''}bound {server} {symbol}")
     return book
 
 
@@ -254,7 +256,7 @@ def max_minutes() -> int:
 WATCHER_ENV = ("PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
                "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
                "VSIGNAL_MT5_FILES", "VSIGNAL_AGENT_DIR", "VSIGNAL_POLICY_TEMPLATE",
-               "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL")
+               "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL", "VSIGNAL_ENGINE_URL")
 
 
 def register_job(label: str, plist: Path, log_file: Path, modules: tuple[Path, ...]) -> None:

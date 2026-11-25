@@ -177,6 +177,7 @@ def broker_for(
                 approval, approval.device_id, datetime.now(UTC),
                 session_id=grant.session_id if grant else None,
                 owner_daily_loss=workspace.owner_daily_loss,
+                allow_unprotected=workspace.demo_unprotected(),
             )
         path = workspace.mt5_account_path()
         if not path.exists():

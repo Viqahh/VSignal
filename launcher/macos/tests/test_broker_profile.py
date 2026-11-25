@@ -1,4 +1,4 @@
-"""A broker profile is a separate terminal that can only observe."""
+"""A broker profile is a separate, isolated terminal that starts empty and unauthorized."""
 
 import importlib.util
 import os
@@ -47,7 +47,7 @@ class Profiles(unittest.TestCase):
                              self.support)
 
     def load(self, extra=""):
-        return zsh(PRELUDE + function("load_profile") + function("default_profile_only")
+        return zsh(PRELUDE + function("load_profile")
                    + f'SUPPORT={self.support}; STATE={self.root}/state; VSIGNAL_MT5_FILES=monex\n'
                    + "VSIGNAL_EXECUTION_AUTHORIZATION=x; VSIGNAL_MT5_DEMO_LOGIN=1\n"
                    + 'load_profile; print -r -- "P=$PROFILE F=$VSIGNAL_MT5_FILES A=$AGENT_DIR '
@@ -58,6 +58,7 @@ class Profiles(unittest.TestCase):
         root = self.root / "VSignal-MT5-second"
         names = {path.name for path in root.rglob("*") if path.is_file()}
         self.assertEqual(names, {"terminal64.exe", "MetaEditor64.exe", "VSigDemoBridge.ex5",
+                                 "VSigDiscover.ex5",
                                  "VSigGoldAutoSnapshot.ex5", "sandbox.sb",
                                  "launch-readonly.command", "VSigDemoBridge.readonly.set",
                                  "VSigGoldAutoSnapshot.set"})
@@ -74,13 +75,11 @@ class Profiles(unittest.TestCase):
         self.assertIn(f"P= F=monex A={self.root}/state X=[x]", out)
         self.add()
         (self.support / "active-profile").write_text("second\n")
-        out = self.load('default_profile_only "Demo execution"; print ARMED').stdout
+        out = self.load().stdout
         self.assertIn("P=second", out)
         self.assertNotIn("monex", out)
         self.assertIn("X=[]", out)  # no execution authorization crosses over
         self.assertIn("VSIGNAL_MT5_DEMO_SERVER=Other-Demo", out)
-        self.assertIn("FAIL: Demo execution", out)
-        self.assertNotIn("ARMED", out)
 
     def test_an_unsafe_profile_is_refused(self):
         self.add()
@@ -112,8 +111,15 @@ class Profiles(unittest.TestCase):
     def test_the_session_environment_and_switch_guard_are_wired(self):
         self.assertIn("$PROFILE_ENV", function("session_py"))
         self.assertIn("$PROFILE_ENV", function("start_agent"))
-        for name in ("cmd_demo_start", "cmd_mobile_guide"):
-            self.assertIn("default_profile_only", function(name))
+        for name in ("demo_py", "mobile_py", "onboarding_py"):
+            self.assertIn("$PROFILE_ENV", function(name))  # each account's own identity
+        body = function("cmd_demo_start")
+        order = [body.index(text) for text in (
+            "use_selected_account", "mobile_beside", "choose_ok", "demo_py start",
+            "apply_in_process", "demo_py arm")]
+        self.assertEqual(order, sorted(order))  # the owner's yes comes before any grant
+        for reason in ("BUILD_FAILED", "AGENT_START_FAILED", "ARM_REFUSED"):
+            self.assertIn(f"demo_failed {reason}", body)  # every failure takes it all back
         body = function("cmd_session_start")
         self.assertLess(body.index("enroll_agent"), body.index("session_py start"))
         body = function("cmd_profile")
@@ -149,7 +155,7 @@ class GuidedFlows(unittest.TestCase):
     def test_the_guide_revokes_on_a_failed_build_and_never_loops_for_ever(self):
         body = function("cmd_mobile_guide")
         build = body[body.index("BUILD)"):body.index("SESSION)")]
-        self.assertIn("( mobile_restart;", build)  # a failed start cannot skip the revocation
+        self.assertIn("apply_in_process", build)  # a failed start cannot skip the revocation
         self.assertIn("cmd_mobile_revoke", build)
         self.assertIn("tries++ < 40", body)
         self.assertLess(body.index("mobile_py preflight"), body.index("mobile_py authorize"))
@@ -157,24 +163,57 @@ class GuidedFlows(unittest.TestCase):
     def test_a_preflight_code_is_said_in_words(self):
         out = zsh(function("mobile_reason")
                   + """mobile_reason '["PAGE_SHOWS_ANOTHER_ACCOUNT", "EA_NOT_PREPARED", "X"]'""").stdout
-        self.assertIn("Pilih akun Monex", out)
-        self.assertIn("EA khusus notifikasi", out)
+        self.assertIn("bukan milik akun yang dipilih", out)
+        self.assertIn("EA notifikasi versi ini", out)
         self.assertIn("X", out)
 
     def test_the_default_release_returns_when_no_authorization_stands(self):
         start = function("cmd_start")
         self.assertLess(start.index("restore_default_runtime"), start.index("refuse_foreign"))
-        for name, record, expected in (("mobile-test-build", False, "RESTORED"),
-                                       ("mobile-test-build", True, "KEPT"),
-                                       ("abc-release", False, "KEPT")):
-            with tempfile.TemporaryDirectory() as tmp:
-                if record:
-                    (Path(tmp) / "mobile-test.json").write_text("{}")
-                out = zsh(PRELUDE + function("restore_default_runtime")
-                          + f"SUPPORT={tmp}; RUNTIME=/x/{name}; done=KEPT\n"
-                          + "mobile_py() { done=RESTORED }\nstop_one() { : }\nload_config() { : }\n"
-                          + "log() { : }\nrestore_default_runtime; print $done").stdout
-                self.assertEqual(out.strip(), expected)
+        for needed, expected in (("true", "stop agent stop web stop engine apply loaded"),
+                                 ("false", "")):
+            out = zsh(PRELUDE + function("restore_default_runtime")
+                      + f"capability_py() {{ [[ $1 == needed ]] && print {needed} || print -n 'apply ' >&3 }}\n"
+                      + "stop_one() { print -n \"stop $1 \" >&3 }\nload_config() { print -n loaded >&3 }\n"
+                      + "log() { : }\nexec 3>&1\nrestore_default_runtime").stdout
+            self.assertEqual(out.strip(), expected)  # never replaced under a running service
+
+    def test_the_agent_is_never_started_inside_the_build_subshell(self):
+        # Seen in rehearsal: a zsh subshell that started services waited and never returned.
+        text = LAUNCHER.read_text()
+        self.assertIn('"$SELF" apply-capability', function("apply_in_process"))
+        for bad in ("( mobile_restart", "( apply_capability", "( start_agent"):
+            self.assertNotIn(bad, text)
+
+    def test_the_awake_helper_never_holds_a_command_open(self):
+        # Seen in rehearsal: a subshell waited for `caffeinate`, so the command never returned.
+        self.assertIn("start_new_session=True", function("keep_awake"))
+        self.assertNotIn("caffeinate", function("start_agent"))
+
+    def test_only_an_isolated_terminal_without_starea_may_be_opened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "VSignal-MT5-new"
+            (root / "wine-prefix").mkdir(parents=True)
+            (root / "launch-readonly.command").touch(mode=0o700)
+            (Path(tmp) / "MetaTrader").mkdir()
+            run = lambda name: zsh(PRELUDE + function("terminal_launcher")  # noqa: E731
+                                   + f"SUPPORT={tmp}/VSignal; CONFIG=/dev/null\n"
+                                   + f"terminal_launcher {name} || print NONE").stdout.strip()
+            self.assertTrue(run("new").endswith("VSignal-MT5-new/launch-readonly.command"))
+            for name in ("../MetaTrader", "missing", "default"):
+                self.assertEqual(run(name), "NONE")
+            (root / "terminal").mkdir()
+            (root / "terminal/StarEA.ex5").touch()
+            self.assertEqual(run("new"), "NONE")
+
+    def test_an_authorized_build_with_any_other_gate_never_starts(self):
+        stubs = ("capability_py() { print -r -- '{\"capabilities\": [\"demo\"]}' }\n"
+                 "mobile_py() { true }\nlog() { : }\nSCRUB=(); RUNTIME=/x; PY=/usr/bin/true\n")
+        for extra in ("DEMO_SMOKE_SEND_REVIEW_ID=\'abc\'", "HOST_DEMO_UAT_REVIEW_ID=\'x\'"):
+            out = zsh(PRELUDE + function("check_authorized_build") + stubs
+                      + f"check_authorized_build $'DEMO_SEND_AUTHORIZED=True\\n{extra}'; print WENT").stdout
+            self.assertIn("FAIL:", out)
+            self.assertNotIn("WENT", out)
 
 
 if __name__ == "__main__":

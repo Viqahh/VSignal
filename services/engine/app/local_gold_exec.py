@@ -60,7 +60,7 @@ class TimeframeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     direction: Literal["BOTH", "BUY_ONLY", "SELL_ONLY"] | None = None
-    exit_mode: Literal["MANUAL", "DYNAMIC"] | None = None
+    exit_mode: Literal["MANUAL", "DYNAMIC", "NONE"] | None = None
     sl_distance: Decimal | None = Field(default=None, gt=0, le=500)
     tp_distance: Decimal | None = Field(default=None, gt=0, le=500)
     manual_lot: Decimal | None = Field(default=None, gt=0, le=50)
@@ -107,7 +107,9 @@ class ExecSettings(BaseModel):
     lot_mode: Literal["AUTO_COMPOUND", "MANUAL", "RISK_PCT"] = "AUTO_COMPOUND"
     manual_lot: Decimal = Field(default=Decimal("0.01"), gt=0, le=50)
     equity_divisor: Literal[100_000] = 100_000
-    exit_mode: Literal["MANUAL", "DYNAMIC"] = "MANUAL"
+    # NONE: no SL and no TP, the owner's explicit choice. Demo only, and only inside a native
+    # session whose owner policy allows it (`plan_entry`, `Mt5DemoBroker.allow_unprotected`).
+    exit_mode: Literal["MANUAL", "DYNAMIC", "NONE"] = "MANUAL"
     tp_distance: Decimal = Field(default=Decimal("6"), gt=0, le=500)
     sl_distance: Decimal = Field(default=Decimal("4"), gt=0, le=500)
     session_mode: Literal["BROKER_HOURS", "CUSTOM"] = "BROKER_HOURS"
@@ -139,6 +141,9 @@ class ExecSettings(BaseModel):
     daily_loss_limit_usd: Decimal = Field(default=Decimal("50"), gt=0, le=1_000_000)
     m15: TimeframeSettings | None = None
     h1: TimeframeSettings | None = None
+    # AUTO_COMPOUND: size from this capital plus what VSignal has realized since it was set,
+    # never above the broker balance. None sizes from the balance, as before.
+    starting_capital: Decimal | None = Field(default=None, gt=0, le=100_000_000)
 
     def effective(self, timeframe: str) -> ExecSettings:
         """The policy one timeframe's entry is actually judged against.
@@ -257,6 +262,8 @@ class Plan:
     # The day's cash ceiling this plan was sized against. The reservation
     # re-checks it under lock, so it travels with the plan.
     risk_budget: Decimal = Decimal("0")
+    # Set only for an entry without a stop: the cash it is charged against the daily budget.
+    planned_risk: Decimal | None = None
 
     @property
     def allowed(self) -> bool:
@@ -332,7 +339,21 @@ def risk_cap(remaining_budget: Decimal, sl_distance: Decimal, spec: SymbolSpec) 
     return cap
 
 
+def sizing_capital(
+    store: ExecStore, settings: ExecSettings, balance: Decimal, account_mode: str,
+) -> tuple[Decimal, str]:
+    """What AUTO_COMPOUND sizes from. Never more than the broker actually holds."""
+    if settings.starting_capital is None:
+        return balance, ""
+    mode = "SIMULATED" if account_mode == "SIMULATED" else "MT5_DEMO"
+    realized = store.realized_since(mode, store.state("capital_since"))
+    capital = min(balance, max(Decimal("0"), settings.starting_capital + realized))
+    return capital, (f" Capital is {settings.starting_capital} plus {realized} realized since it "
+                     f"was set, at most the balance {balance}.")
+
+
 UNRESOLVED = ("RESERVED", "OPEN", "UNCERTAIN")
+STOPS = ("SL", "AMBIGUOUS_SL_ASSUMED", "LOSS_GUARD")
 # A RESERVED intent younger than this may still have its send in flight in
 # another process, so reconciliation leaves it alone: asking the broker about
 # it now would find it absent and release a claim that is about to be filled.
@@ -365,8 +386,8 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
     lots = Decimal("0")
     unpriced = 0
     directions: set[str] = set()
-    for lot, entry, stop, direction in db.execute(
-        f"SELECT lot, entry, sl, direction FROM exec_orders WHERE status IN "  # noqa: S608
+    for lot, entry, stop, direction, risk in db.execute(
+        f"SELECT lot, entry, sl, direction, risk FROM exec_orders WHERE status IN "  # noqa: S608
         f"({', '.join('?' * len(UNRESOLVED))})",
         UNRESOLVED,
     ).fetchall():
@@ -374,7 +395,8 @@ def _exposure(db, spec: SymbolSpec, day: str) -> dict:
         directions.add(direction)
         try:
             lots += Decimal(lot)
-            committed += order_risk(Decimal(lot), Decimal(entry), Decimal(stop), spec)
+            committed += (Decimal(risk) if risk is not None else
+                          order_risk(Decimal(lot), Decimal(entry), Decimal(stop), spec))
         except (ArithmeticError, TypeError, ValueError):
             # A live intent whose risk cannot be computed is not free risk.
             # It is counted so the reservation can refuse rather than treat
@@ -417,8 +439,8 @@ def _stops_today(db, day: str) -> tuple[int, Decimal | None, set[str]]:
     caller's transaction so a reservation sees what was settled a moment before it."""
     rows = db.execute(
         "SELECT lot, signal_bar FROM exec_orders WHERE trade_day=? AND status='CLOSED' "
-        "AND net IS NOT NULL AND exit_reason IN ('SL', 'AMBIGUOUS_SL_ASSUMED') ORDER BY closed",
-        (day,),
+        "AND net IS NOT NULL AND exit_reason IN (?, ?, ?) ORDER BY closed",
+        (day, *STOPS),
     ).fetchall()
     return (len(rows), Decimal(rows[-1][0]) if rows else None,
             {row[1] for row in rows if row[1]})
@@ -547,6 +569,8 @@ class ExecStore:
             if "profile" not in columns:
                 db.execute("ALTER TABLE exec_orders ADD COLUMN profile TEXT NOT NULL "
                            "DEFAULT 'CUSTOM'")
+            if "risk" not in columns:
+                db.execute("ALTER TABLE exec_orders ADD COLUMN risk TEXT")
 
     def state(self, key: str, default: str = "") -> str:
         with self._connect() as db:
@@ -568,6 +592,8 @@ class ExecStore:
             return ExecSettings()
 
     def save_settings(self, settings: ExecSettings) -> None:
+        if settings.starting_capital != self.settings().starting_capital:
+            self.set_state("capital_since", datetime.now(UTC).isoformat())
         self.set_state("settings", settings.model_dump_json())
 
     def killed(self) -> bool:
@@ -695,6 +721,13 @@ class ExecStore:
             result.append(record)
         return result
 
+    def realized_since(self, account_mode: str, since: str) -> Decimal:
+        with self._connect() as db:
+            rows = db.execute("SELECT net FROM exec_orders WHERE account_mode=? AND "
+                              "status='CLOSED' AND net IS NOT NULL AND closed>=?",
+                              (account_mode, since)).fetchall()
+        return sum((Decimal(row[0]) for row in rows), Decimal("0"))
+
     def exposure(self, spec: SymbolSpec, now: datetime) -> dict:
         """Committed stop-out risk and realized P/L, read outside a transaction.
 
@@ -741,7 +774,8 @@ class ExecStore:
         assert plan.lot is not None and plan.sl is not None and plan.reference_price is not None
         worst_entry = plan.reference_price + (entry_buffer if signal.direction == "BUY"
                                                else -entry_buffer)
-        risk = order_risk(plan.lot, worst_entry, plan.sl, spec)
+        risk = (plan.planned_risk if plan.planned_risk is not None
+                else order_risk(plan.lot, worst_entry, plan.sl, spec))
         outside_risk, outside_lots, unbounded = external_risk(external, spec)
         day = trading_day(now).isoformat()
         with self._connect() as db:
@@ -865,13 +899,14 @@ class ExecStore:
             db.execute(
                 "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
                 " lot, entry, planned_entry, sl, tp, status, signal_bar, signal_nonce, timeframe, origin,"
-                " profile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?, ?)",
+                " profile, risk) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?, ?, ?)",
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot), str(worst_entry), str(plan.reference_price),
                     str(plan.sl), str(plan.tp),
                     signal.bar_open_utc.isoformat() if signal.bar_open_utc else None,
                     signal.nonce, signal.timeframe, origin, live.strategy_profile,
+                    str(plan.planned_risk) if plan.planned_risk is not None else None,
                 ),
             )
         return intent_id, "Reserved."
@@ -904,7 +939,7 @@ class ExecStore:
             "planned_entry",
             "sl", "tp", "status", "retcode", "ticket", "refusals", "signal_bar", "signal_nonce",
             "closed", "exit_price", "exit_reason", "gross", "fees", "net", "timeframe", "origin",
-            "profile",
+            "profile", "risk",
         )
         with self._connect() as db:
             rows = db.execute(
@@ -951,7 +986,7 @@ def _day_stats(store: ExecStore, now: datetime) -> dict:
         "entries": len(executed),
         "closed": len(closed),
         "realized": realized,
-        "stops": sum(1 for row in closed if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")),
+        "stops": sum(1 for row in closed if row["exit_reason"] in STOPS),
         "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
         "blocked": sum(1 for row in rows if row["status"] == "BLOCKED"),
         "last_target_close": max(
@@ -959,12 +994,12 @@ def _day_stats(store: ExecStore, now: datetime) -> dict:
         ),
         "last_stop_lot": max(
             ((row["closed"] or "", row["lot"]) for row in closed
-             if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")),
+             if row["exit_reason"] in STOPS),
             default=("", None),
         )[1],
         "last_stop_bar": max(
             (row["signal_bar"] or "" for row in closed
-             if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")),
+             if row["exit_reason"] in STOPS),
             default="",
         ),
     }
@@ -1255,7 +1290,9 @@ def plan_entry(
     gates.append(Gate("Re-entry after stop", "PASS" if reentry_ok else "BLOCK", reentry_detail))
 
     stop_distance, target_distance = settings.sl_distance, settings.tp_distance
-    exit_available = settings.exit_mode == "MANUAL"
+    unprotected = settings.exit_mode == "NONE"
+    exit_available = settings.exit_mode == "MANUAL" or (
+        unprotected and getattr(broker, "allow_unprotected", False))
     if settings.exit_mode == "DYNAMIC" and exit_candles is not None and len(exit_candles) >= 15:
         recent = exit_candles[-15:]
         bar_span = signal_window(signal.timeframe) / 2 if signal.timeframe in EXEC_TIMEFRAMES else None
@@ -1274,14 +1311,23 @@ def plan_entry(
             exit_available = stop_distance > 0 and target_distance > 0
     gates.append(
         Gate("Exit policy", "PASS" if exit_available else "BLOCK",
-             (f"{settings.exit_mode} stop {stop_distance}, target {target_distance} "
+             ("No SL and no TP, by the owner's explicit choice. The broker limits nothing: the "
+              "engine closes at the planned loss only while it, the host and the terminal run."
+              if unprotected and exit_available else
+              "Entries without SL/TP need a Demo session whose owner policy allows them."
+              if unprotected else
+              f"{settings.exit_mode} stop {stop_distance}, target {target_distance} "
               "in price units." if exit_available else
               "DYNAMIC exits require 15 consecutive closed broker candles; entry refused."))
     )
 
     # --- sizing -------------------------------------------------------------
     if settings.lot_mode == "AUTO_COMPOUND":
-        lot, sizing_detail = auto_lot(account.balance, settings.equity_divisor, spec)
+        capital, source = sizing_capital(store, settings, account.balance, broker.provenance)
+        lot, sizing_detail = auto_lot(capital, settings.equity_divisor, spec)
+        sizing_detail += source
+    elif settings.lot_mode == "RISK_PCT" and unprotected:
+        lot, sizing_detail = None, "Risk sizing needs a stop distance; choose SL/TP or another lot."
     elif settings.lot_mode == "RISK_PCT":
         budget = (anchor_equity * settings.risk_per_trade_pct / Decimal(100)).quantize(
             Decimal("0.01"), rounding=ROUND_DOWN)
@@ -1327,12 +1373,22 @@ def plan_entry(
     committed = exposure["committed"] + outside_risk
     remaining_budget = loss_budget - committed + min(realized, Decimal("0"))
     cap = risk_cap(remaining_budget, stop_distance, spec)
+    # Without a stop nothing can be priced, so each slot is charged its share of the day's
+    # loss limit, and the engine closes the position when that share is lost.
+    planned_risk = ((loss_budget / settings.max_concurrent).quantize(
+        Decimal("0.01"), rounding=ROUND_DOWN) if unprotected else None)
     spent = (
         f"{committed} is committed to {exposure['live_intents']} live intent(s) and "
         f"{max(-realized, Decimal('0'))} is realized loss against the {loss_budget} "
         f"daily budget, leaving {remaining_budget}"
     )
-    if lot is not None:
+    if lot is not None and planned_risk is not None:
+        fits = Decimal("0") < planned_risk <= remaining_budget
+        gates.append(Gate("Risk budget", "PASS" if fits else "BLOCK",
+                          f"{spent}; an entry without a stop is charged {planned_risk}."
+                          + ("" if fits else " Refused.")))
+        lot = lot if fits else None
+    elif lot is not None:
         if cap < spec.volume_min:
             gates.append(Gate("Risk budget", "BLOCK",
                               f"{spent}, which cannot fund one {spec.volume_min} lot at a "
@@ -1366,7 +1422,8 @@ def plan_entry(
         else:
             # Never larger than the trade that was stopped: no recovery sizing.
             lot = min(lot, Decimal(stats["last_stop_lot"]))
-            this = stop_distance * lot * spec.contract_size + spec.settled_commission(lot)
+            this = (planned_risk if planned_risk is not None else
+                    stop_distance * lot * spec.contract_size + spec.settled_commission(lot))
             fits = at_risk + this <= ceiling
             gates.append(Gate(
                 "Risk-limited re-entry", "PASS" if fits else "BLOCK",
@@ -1376,7 +1433,10 @@ def plan_entry(
                 + ("" if fits else " Refused.")))
 
     reference = quote.ask if signal.direction == "BUY" else quote.bid
-    if not exit_available:
+    if exit_available and unprotected:
+        sl = tp = Decimal("0")
+        gates.append(Gate("Protective stop", "INFO", "Disabled by the owner: no SL and no TP."))
+    elif not exit_available:
         sl = tp = None
         gates.append(Gate("Protective stop", "INFO",
                           "Not evaluated: no exit policy is available for DYNAMIC mode."))
@@ -1430,6 +1490,7 @@ def plan_entry(
         tp=tp,
         reference_price=reference,
         risk_budget=loss_budget,
+        planned_risk=planned_risk,
     )
 
 
@@ -1518,6 +1579,8 @@ def submit(
                       lot=plan.lot, sl=plan.sl, tp=plan.tp)
         if account_mode == "MT5_DEMO":
             kwargs["reference_price"] = plan.reference_price
+            if plan.planned_risk is not None:
+                kwargs["planned_risk"] = plan.planned_risk
         ack = broker.order_send(**kwargs)
     except ExecutionNotAuthorized as exc:
         store.mark(intent_id, status="REFUSED_BY_ADAPTER", retcode="NOT_AUTHORIZED",
@@ -1779,23 +1842,49 @@ def settle_closures(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
     return closed
 
 
+def _breached(store, broker, settings, owned, positions, now) -> set[str]:
+    """Managed positions without a stop whose planned loss, or the day's limit, is reached."""
+    bare = [item for item in positions if owned[item.intent_id]["risk"] is not None]
+    if not bare:
+        return set()
+    quote, spec = broker.quote(), broker.spec()
+    floating = {item.intent_id: ((quote.bid - item.entry if item.direction == "BUY"
+                                  else item.entry - quote.ask) * item.lot * spec.contract_size
+                                 - spec.settled_commission(item.lot)) for item in bare}
+    found = {key for key, value in floating.items() if value <= -Decimal(owned[key]["risk"])}
+    try:
+        anchor = Decimal(store.state(f"day_anchor:{trading_day(now).isoformat()}")
+                         or str(broker.account().equity))
+    except InvalidOperation:
+        anchor = broker.account().equity
+    budget, _ = settings.daily_limits(anchor)
+    if _day_stats(store, now)["realized"] + sum(floating.values()) <= -budget:
+        found |= set(floating)
+    return found
+
+
 def close_expired_positions(
     *, store: ExecStore, broker: BrokerAdapter, now: datetime, settings: ExecSettings,
 ) -> list[str]:
-    """Enforce the optional 24-hour hold limit for VSignal-owned positions."""
-    if not settings.close_after_24h:
-        return []
+    """The optional 24-hour hold limit and the loss guard, for VSignal-owned positions only."""
     close_owned = getattr(broker, "close_owned", None)
     if close_owned is None:
-        return ["24-hour close is unavailable on this broker; new entries must stay blocked"]
-    owned = {row["intent_id"] for row in store.orders(500) if row["status"] == "OPEN"}
+        return (["24-hour close is unavailable on this broker; new entries must stay blocked"]
+                if settings.close_after_24h else [])
+    owned = {row["intent_id"]: row for row in store.orders(500) if row["status"] == "OPEN"}
+    if not settings.close_after_24h and all(row["risk"] is None for row in owned.values()):
+        return []
+    positions = [item for item in broker.positions() if item.intent_id in owned]
+    breached = _breached(store, broker, settings, owned, positions, now)
     notes = []
-    for position in broker.positions():
-        if (position.intent_id not in owned
-            or now - position.opened_utc < timedelta(hours=24)):
+    for position in positions:
+        breach = position.intent_id in breached
+        if not breach and not (settings.close_after_24h
+                               and now - position.opened_utc >= timedelta(hours=24)):
             continue
         try:
-            deal = close_owned(position.intent_id, now)
+            deal = (close_owned(position.intent_id, now, breach=True) if breach
+                    else close_owned(position.intent_id, now))
         except (BrokerUnavailable, ExecutionNotAuthorized) as exc:
             notes.append(f"{position.intent_id} timed close remains unresolved: {exc}")
             continue
@@ -1854,7 +1943,7 @@ def day_summary(store: ExecStore, now: datetime | None = None) -> dict:
         if row["status"] == "CLOSED" and row["net"]:
             item["closed"] += 1
             item["targets"] += row["exit_reason"] == "TP"
-            item["stops"] += row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+            item["stops"] += row["exit_reason"] in STOPS
             item["realized"] += Decimal(row["net"])
     for item in by_mode.values():
         item["realized"] = str(item["realized"].quantize(Decimal("0.01")))

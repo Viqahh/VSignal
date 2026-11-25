@@ -56,6 +56,7 @@ const ROUTES: Record<string, Route> = {
   "demo-smoke-submit": { path: "/exec/demo-smoke/submit", method: "POST" },
   "approval-synthetic": { path: "/approval/synthetic", method: "POST", body: true },
   "accounts-add": { path: "/accounts", method: "POST", body: true },
+  "accounts-rename": { path: "/accounts/rename", method: "POST", body: true },
   "accounts-activate": { path: "/accounts/activate", method: "POST", body: true },
   agents: { path: "/agents", method: "GET" },
   "agents-enroll": { path: "/agents/enroll", method: "POST", body: true },

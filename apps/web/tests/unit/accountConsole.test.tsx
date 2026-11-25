@@ -430,8 +430,28 @@ describe("account console", () => {
     await waitFor(() => expect(bodyOf("/api/platform/exec-control")).toEqual({ action: "START" }));
   });
 
+  it("warns before and while entries without SL and TP are chosen, and saves the capital", async () => {
+    fetchMock.mockImplementation(() => answer(ready()));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Auto Trading");
+    expect(screen.queryByText(/TANPA SL\/TP: broker tidak membatasi/)).toBeNull();
+    const choose = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(name), { target: { value } });
+    choose("Aturan keluar", "NONE");
+    expect(screen.getByText(/TANPA SL\/TP: broker tidak membatasi/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Jarak stop loss")).toBeNull();
+    choose("Ukuran lot", "AUTO_COMPOUND");
+    fireEvent.change(screen.getByLabelText("Modal awal (USD)"), { target: { value: "1000" } });
+    fireEvent.click(screen.getByRole("button", { name: /Simpan/ }));
+    await vi.waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes("exec-settings"));
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({ exit_mode: "NONE", starting_capital: "1000" });
+    });
+  });
+
   it.each([
-    ["the native session is missing", { session: "OFF" as const, state: "READY" as const }, "Mulai tidak dapat membuat izin"],
+    ["the native session is missing", { session: "OFF" as const, state: "READY" as const }, "Mulai sesi Demo dari VSignal.app"],
     ["the engine blocks execution", { session: "READY" as const, state: "BLOCKED" as const }, "Demo sending lacks"],
   ])("does not offer Start in Demo when %s", async (_name, { session, state }, why) => {
     const board = ready();

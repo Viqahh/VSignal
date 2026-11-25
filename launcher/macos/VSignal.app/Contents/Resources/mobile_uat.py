@@ -16,9 +16,11 @@ Run by the VSignal.app launcher, never by the website:
   (at most 24 h and 50 messages, named kinds). It shares this path and its exclusions, never the
   test's authorization, and begins with its own confirmed test.
 - The end is the owner's own clock time, never later than 30 minutes after the start.
-- `build` derives the temporary build from the installed default release: a copy with exactly the
-  two mobile lines changed, its digest written into the authorization. Only that build may start,
-  only while the authorization stands, and `revoke` (or the next launch) puts the default back.
+- `build` derives the temporary build from the installed default release (`capability.py`): a copy
+  with exactly the standing authorizations' lines changed, its digest recorded. Only that build may
+  start, only while one stands, and `revoke` (or the next launch) puts the default back.
+- Each broker profile has its own host copy, notifier EA and preset. Ongoing delivery may run
+  beside a Demo session only with the owner's `--beside-demo`; the test never does.
 - It sends nothing: the static mobile constants and the EA's compile gate stay off in the
   default build, and a mobile-capable build starts only under such a grant.
 - The MetaQuotes ID is read from standard input (a hidden native dialog), checked against the
@@ -38,7 +40,6 @@ import re
 import secrets
 import shutil
 import sqlite3
-import subprocess
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -50,7 +51,8 @@ from readonly_session import Refused  # noqa: E402
 
 LABEL = "com.vsignal.mobile-test"
 MAX_MINUTES = 30
-EA_NAME = "VSigDemoBridgeMobile.ex5"
+EA_NAME = "VSigNotifier.ex5"  # notifications only: no order code, no account book
+PRESET = "VSigNotifier.set"
 MAX_AHEAD = timedelta(hours=2)
 REVIEW = re.compile(r"[A-Za-z0-9._-]{8,64}\Z")
 
@@ -72,13 +74,13 @@ def log_path() -> Path:
 
 
 def id_path() -> Path:
-    return rs.state_dir() / "mobile-id"
+    return rs.agent_dir() / "mobile-id"
 
 
 def grant_paths(ws) -> tuple[Path, Path]:
     from app.platform.mobile_grant import NAME
 
-    return ws.root / NAME, rs.state_dir() / NAME
+    return ws.root / NAME, rs.agent_dir() / NAME
 
 
 def workspace_of(user: str):
@@ -109,11 +111,21 @@ def record() -> dict:
     return json.loads(record_path().read_text()) if record_path().exists() else {}
 
 
-def unsafe(user: str) -> str:
-    """Anything that could place an order, or that this module must not run beside."""
+def unsafe(user: str, beside_demo: bool = False) -> str:
+    """Anything that could place an order, or that this module must not run beside.
+    `beside_demo` is the owner's explicit choice in an ongoing-delivery grant."""
     import mt5.demo_terminal as host
-    from app.platform.mobile_grant import orders_possible
+    from app.platform.mobile_grant import foreign_orders, orders_possible
 
+    if beside_demo:
+        if foreign_orders(workspace_of(user)) or (
+                host.HOST_DEMO_SMOKE_REVIEW_ID or host.HOST_DEMO_UAT_REVIEW_ID):
+            return "ORDER_CAPABILITY_PRESENT"
+        demo = rs.support() / "demo-session.json"
+        if demo.exists():
+            return "" if json.loads(demo.read_text()).get("user_id") == user else (
+                "DEMO_SESSION_PRESENT")
+        return rs.unsafe(user)
     if (rs.support() / "demo-session.json").exists():
         return "DEMO_SESSION_PRESENT"
     if (rs.state_dir() / "demo-execution-session.json").exists() or orders_possible(
@@ -125,12 +137,12 @@ def unsafe(user: str) -> str:
     return rs.unsafe(user)
 
 
-def preflight() -> list[str]:
+def preflight(beside_demo: bool = False) -> list[str]:
     """What must be true before an authorization is worth asking for. Reads only."""
     problems = []
     try:
         user, _ = rs.bound_user()
-        reason = unsafe(user)
+        reason = unsafe(user, beside_demo)
         if reason:
             problems.append(reason)
         # The session this flow opens follows the page: it must show the account tested here.
@@ -143,11 +155,11 @@ def preflight() -> list[str]:
         problems.append(str(refusal))
     except sqlite3.Error:
         problems.append("ACCOUNT_UNREADABLE")
-    if os.environ.get("VSIGNAL_AGENT_DIR"):
-        problems.append("NOT_DEFAULT_PROFILE")
     if record():
         problems.append("ALREADY_AUTHORIZED")
-    if not ea_source().is_file():
+    try:
+        ea_source()
+    except (Refused, OSError):
         problems.append("EA_NOT_PREPARED")
     if not experts() or not experts().is_dir():
         problems.append("TERMINAL_FOLDER_MISSING")
@@ -163,7 +175,9 @@ def owner_of(db, account: str) -> str:
 
 
 def ea_source() -> Path:
-    return rs.support() / "ea" / EA_NAME
+    import capability
+
+    return capability.expert(EA_NAME)
 
 
 def experts() -> Path | None:
@@ -171,12 +185,26 @@ def experts() -> Path | None:
     return Path(files).parent / "Experts" if files else None
 
 
+def preset(binding: str, login: str) -> None:
+    """This account's own inputs, from its own terminal's book, beside its own EA."""
+    server, symbol = rs.identity()
+    book = json.loads((Path(os.environ["VSIGNAL_MT5_FILES"]) / "VSignalDemoState.json")
+                      .read_text())
+    folder = experts().parent / "Presets"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    rs.write_private(folder / PRESET, "\n".join([
+        f"AccountBinding={binding}", f"ApprovedAccountLogin={login}",
+        f"BrokerUtcOffsetSeconds={int(book['broker_utc_offset_seconds'])}",
+        "ApprovedCommissionPerLot=-1", "ReadOnlyOnly=true", "EnableFullBookExport=false",
+        "EnableMobileSend=true", f"ApprovedServer={server}", f"SYMBOL_NAME={symbol}", ""]))
+
+
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def authorize(review: str, start: datetime, until: datetime, *, messages: int | None = None,
-              kinds: tuple[str, ...] = ()) -> dict:
+              kinds: tuple[str, ...] = (), beside_demo: bool = False) -> dict:
     """One test message, or, with `messages`, bounded ongoing alert delivery (its own scope)."""
     from app.platform.mobile_grant import (
         MAX_ALERT_MESSAGES,
@@ -191,8 +219,7 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
 
     if not REVIEW.fullmatch(review):
         raise Refused("the review id needs 8-64 letters, digits, dots, dashes or underscores")
-    if not ea_source().is_file():
-        raise Refused("the notification-only EA is not prepared")
+    source = ea_source()
     with locked():
         now = rs.now_utc().replace(microsecond=0)
         start = max(start.astimezone(UTC).replace(microsecond=0), now)
@@ -210,7 +237,7 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
         ws = workspace_of(user)
         if id_path().exists() or any(path.exists() for path in grant_paths(ws)):
             raise Refused("leftover mobile test state exists; revoke it first")
-        reason = unsafe(user)
+        reason = unsafe(user, beside_demo and messages is not None)
         if reason:
             raise Refused(reason)
         binding = os.environ.get("VSIGNAL_MT5_DEMO_BINDING", "")
@@ -220,13 +247,15 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
             user_id=user, device_id=device, account_binding=binding,
             account_masked=f"****{login[-3:]}", valid_from_utc=start, valid_until_utc=until)
         grant = (MobileAlertsGrant(scope="MOBILE_ALERTS_BOUNDED", max_messages=messages,
-                                   kinds=kinds, **fields) if messages else
+                                   kinds=kinds, beside_demo=beside_demo,
+                                   **fields) if messages else
                  MobileTestGrant(scope="MOBILE_TEST_ONLY", max_messages=1, **fields))
         entry = {"scope": grant.scope, "grant_id": grant.grant_id, "review_id": review,
                  "user_id": user, "account_masked": grant.account_masked, "phase": "STARTING",
                  "requested_utc": now.isoformat(), "valid_from_utc": start.isoformat(),
                  "deadline_utc": grant.valid_until_utc.isoformat(),
-                 "max_messages": grant.max_messages, "kinds": list(kinds)}
+                 "max_messages": grant.max_messages, "kinds": list(kinds),
+                 "beside_demo": bool(messages) and beside_demo}
         rs.write_private(record_path(), json.dumps(entry), exclusive=True)
     try:  # lock released: the cutoff's own first pass takes it
         rs.register_job(LABEL, plist_path(), log_path(),
@@ -243,10 +272,12 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
             for path in grant_paths(ws):
                 rs.write_private(path, grant.model_dump_json(), exclusive=True)
             target = experts() / EA_NAME
-            if target.exists():
-                raise Refused(f"{EA_NAME} already exists in the terminal")
-            shutil.copyfile(ea_source(), target)
+            # Left by an earlier authorization while its terminal was open: the same file.
+            if target.exists() and digest(target) != digest(source):
+                raise Refused(f"another {EA_NAME} exists in the terminal")
+            shutil.copyfile(source, target)
             os.chmod(target, 0o600)
+            preset(binding, login)
             entry["ea_sha256"] = digest(target)
             entry["phase"] = "GRANTED"
             rs.write_private(record_path(), json.dumps(entry))
@@ -267,85 +298,24 @@ def current_grant():
     return grants[0]
 
 
-# --- the temporary build -----------------------------------------------------
-
-FLIPS = {"services/engine/app/platform/alerts.py": ("MOBILE_SEND_AUTHORIZED = False",
-                                                    "MOBILE_SEND_AUTHORIZED = True"),
-         "mt5/demo_terminal.py": ("HOST_MOBILE_SEND_AUTHORIZED = False",
-                                  "HOST_MOBILE_SEND_AUTHORIZED = True")}
-
-
-def runtime_link() -> Path:
-    return rs.support() / "runtime"
-
-
-def mobile_build() -> Path:
-    return rs.support() / "runtime-releases" / "mobile-test-build"
-
-
-def build_digest(root: Path) -> str:
-    """Every source file the engine and host run, by path and content."""
-    h = hashlib.sha256()
-    for base in ("services/engine/app", "mt5"):
-        for path in sorted((root / base).rglob("*")):
-            if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
-                h.update(f"{path.relative_to(root)}\0{digest(path)}\n".encode())
-    return h.hexdigest()
-
-
-def relink(target: Path) -> None:
-    temporary = runtime_link().with_name("runtime.next")
-    temporary.unlink(missing_ok=True)
-    temporary.symlink_to(target, target_is_directory=True)
-    os.replace(temporary, runtime_link())
-
+# --- the temporary build (`capability.py`) -------------------------------------
 
 def build() -> dict:
-    """Derive the temporary build and point the runtime at it. Services are stopped by the caller."""
+    """Derive the authorized build. Services are stopped by the caller."""
+    import capability
+
     grant = current_grant()
-    default = runtime_link().resolve()
-    target = mobile_build()
     with locked():
-        entry = record()
-        if entry.get("grant_id") != grant.grant_id:
+        if record().get("grant_id") != grant.grant_id:
             raise Refused("the authorization changed")
-        if default == target:
-            return {"build": str(target)}
-        if target.exists():
-            shutil.rmtree(target)  # this module's own derived copy, never a release
-        # A copy-on-write clone where the volume supports it, an ordinary copy otherwise.
-        if subprocess.run(["cp", "-cR", f"{default}", f"{target}"],
-                          capture_output=True).returncode != 0:
-            shutil.rmtree(target, ignore_errors=True)
-            shutil.copytree(default, target, symlinks=True)
-        for name, (off, on) in FLIPS.items():
-            path = target / name
-            text = path.read_text()
-            if len(re.findall(rf"^{re.escape(off)}$", text, re.M)) != 1:
-                raise Refused(f"{name} does not hold its flag exactly once")
-            path.write_text(re.sub(rf"^{re.escape(off)}$", on, text, flags=re.M))
-        entry |= {"default_runtime": str(default), "build_digest": build_digest(target)}
-        rs.write_private(record_path(), json.dumps(entry))
-        relink(target)
-    return {"build": str(target)}
+        return capability.apply()
 
 
 def restore() -> dict:
-    """Put the default release back. Safe to repeat; needs no authorization."""
-    target = mobile_build()
-    if runtime_link().resolve() != target.resolve():
-        return {"restored": False}
-    default = record().get("default_runtime")
-    if not default or not Path(default).is_dir():
-        releases = [path for path in target.parent.iterdir() if path != target and (
-            path / "APPROVED_COMMIT").is_file()]
-        wanted = (target / "APPROVED_COMMIT").read_text()
-        default = next((str(path) for path in sorted(releases, reverse=True)
-                        if (path / "APPROVED_COMMIT").read_text() == wanted), None)
-    if not default:
-        raise Refused("the default release was not found")
-    relink(Path(default))
-    return {"restored": True, "runtime": default}
+    """The runtime that what still stands allows; the default one when nothing does."""
+    import capability
+
+    return capability.apply()
 
 
 def step() -> dict:
@@ -361,19 +331,22 @@ def step() -> dict:
         return {"step": "WAIT_WINDOW", "at": grant.valid_from_utc.astimezone().strftime("%H:%M")}
     if now >= grant.valid_until_utc:
         return {"step": "EXPIRED"}
-    if runtime_link().resolve() != mobile_build().resolve():
+    import capability
+
+    if capability.needed():
         return {"step": "BUILD"}
-    if not rs.session_path().exists():
+    beside = getattr(grant, "beside_demo", False)
+    if not beside and not rs.session_path().exists():
         return {"step": "SESSION"}
     try:
-        book = json.loads((Path(os.environ["VSIGNAL_MT5_FILES"]) / "VSignalDemoState.json")
+        seen = json.loads((Path(os.environ["VSIGNAL_MT5_FILES"]) / "VSignalNotifierState.json")
                           .read_text())
-        age = abs(now - datetime.fromisoformat(book["read_at_utc"]))
-        ea = book.get("ea") or {}
+        age = abs(now - datetime.fromisoformat(seen["read_at_utc"]))
+        ea = seen.get("ea") or {}
+        if seen.get("account_binding") != grant.account_binding or age > timedelta(seconds=30):
+            return {"step": "EA"}
     except (OSError, ValueError, KeyError):
-        return {"step": "TERMINAL"}
-    if age > timedelta(seconds=30):
-        return {"step": "TERMINAL"}
+        return {"step": "EA"}
     if ea.get("order_code") is not False or not ea.get("notify_code"):
         return {"step": "EA"}
     if not ea.get("notify_enabled") or not ea.get("read_only"):
@@ -402,10 +375,7 @@ def verify_start() -> dict:
         raise Refused("the independent cutoff is not registered")
     if grant.account_binding != os.environ.get("VSIGNAL_MT5_DEMO_BINDING"):
         raise Refused("the mobile test authorization is bound to another account")
-    if runtime_link().resolve() != mobile_build().resolve() or (
-            build_digest(mobile_build()) != record().get("build_digest")):
-        raise Refused("this build is not the one the authorization names")
-    reason = unsafe(grant.user_id)
+    reason = unsafe(grant.user_id, getattr(grant, "beside_demo", False))
     if reason:
         raise Refused(reason)
     return {"review_id": grant.review_id, "account": grant.account_masked,
@@ -469,7 +439,7 @@ def _end(reason: str) -> dict:
               "in_flight_not_recallable": in_flight,
               "last_test": {name: test[name] for name in ("alert_id", "state", "created_utc")}
               if test else None}
-    for marker in rs.state_dir().glob("mobile-used-*"):
+    for marker in rs.agent_dir().glob("mobile-used-*"):
         marker.unlink()
     append(result)
     record_path().unlink(missing_ok=True)
@@ -494,7 +464,7 @@ def watch() -> None:
                 reason = "STARTUP_TIMEOUT" if now - began > timedelta(seconds=120) else ""
             else:
                 current_grant()
-                reason = unsafe(entry["user_id"])
+                reason = unsafe(entry["user_id"], bool(entry.get("beside_demo")))
         except Exception as failure:  # noqa: BLE001 - an unverifiable state is a failure
             reason = f"CHECK_FAILED:{type(failure).__name__}"
         if reason:
@@ -514,6 +484,7 @@ def status() -> dict:
             else f"up to {entry['max_messages']} alerts")
     return {"active": True, "open": opened, "scope": entry.get("scope"),
             "account_masked": entry.get("account_masked"), "deadline_utc": entry["deadline_utc"],
+            "beside_demo": bool(entry.get("beside_demo")),
             "max_messages": entry.get("max_messages", 1), "kinds": entry.get("kinds", []), "line": (
         f"{what}, {'open until' if opened else 'opens ' + start.astimezone().strftime('%H:%M') + ', until'}"
         f" {end.astimezone().strftime('%H:%M')}")}
@@ -537,9 +508,12 @@ def main(argv: list[str] | None = None) -> int:
     grant.add_argument("--hours", type=int, help="ongoing alert delivery: 1-24 hours")
     grant.add_argument("--messages", type=int, help="ongoing alert delivery: message cap")
     grant.add_argument("--kind", action="append", default=[], help="ongoing: an alert kind")
+    grant.add_argument("--beside-demo", action="store_true",
+                       help="ongoing: also while a Demo session is active")
     end = sub.add_parser("revoke")
     end.add_argument("--reason", default="OWNER_REVOKED")
-    for name in ("preflight", "build", "restore", "step", "enter-id", "verify-start", "watch",
+    sub.add_parser("preflight").add_argument("--beside-demo", action="store_true")
+    for name in ("build", "restore", "step", "enter-id", "verify-start", "watch",
                  "status"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
@@ -555,8 +529,11 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 until = clock(args.until)
             print(json.dumps(authorize(args.review, start, until, messages=args.messages,
-                                       kinds=tuple(args.kind))))
-        elif args.command in ("preflight", "build", "restore", "step"):
+                                       kinds=tuple(args.kind),
+                                       beside_demo=args.beside_demo)))
+        elif args.command == "preflight":
+            print(json.dumps(preflight(args.beside_demo)))
+        elif args.command in ("build", "restore", "step"):
             print(json.dumps(globals()[args.command]()))
         elif args.command == "enter-id":
             print(json.dumps(enter_id(sys.stdin.readline(80).strip())))

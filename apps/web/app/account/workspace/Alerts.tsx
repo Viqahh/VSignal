@@ -12,8 +12,10 @@ type Kind = (typeof ALERT_KINDS)[number];
 const GROUPS: { id: string; title: string; kinds: readonly Kind[] }[] = [
   { id: "signal", title: "Sinyal", kinds: ["SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY"] },
   { id: "monitoring", title: "Pemantauan", kinds: ["MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED",
-    "MONITORING_RECOVERED", "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED"] },
+    "MONITORING_RECOVERED", "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED",
+    "TERMINAL_DISCONNECTED", "TERMINAL_RECOVERED"] },
   { id: "execution", title: "Eksekusi", kinds: ["EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",
+    "AUTO_TRADING_STARTED", "AUTO_TRADING_STOPPED",
     "POSITION_CLOSED_TARGET", "POSITION_CLOSED_STOP", "POSITION_CLOSED_OTHER"] },
   { id: "risk", title: "Risiko & keamanan", kinds: ["RISK_LIMIT_REACHED", "DAILY_TRADES_REACHED",
     "MAX_POSITIONS_REACHED", "TP_COOLDOWN", "KILL_SWITCH_ENGAGED"] },
@@ -23,15 +25,15 @@ const GROUPS: { id: string; title: string; kinds: readonly Kind[] }[] = [
 const GATES: Record<string, { title: string; blocked: string }> = {
   ENGINE_AUTHORIZED: { title: "Otorisasi kirim pada engine",
     blocked: "Nonaktif. Pengiriman memerlukan UAT terkontrol yang disetujui pemilik secara terpisah." },
-  NATIVE_GRANT: { title: "Izin satu pesan dari VSignal.app",
-    blocked: "Belum berlaku. Hanya pemilik di Mac ini yang dapat memberikannya, paling lama 30 menit, dengan sesi baca saja aktif." },
+  NATIVE_GRANT: { title: "Izin pengiriman dari VSignal.app",
+    blocked: "Belum berlaku untuk akun ini. Hanya pemilik di Mac ini yang dapat memberikannya di VSignal, Smart Alerts." },
   DEVICE_PAIRED: { title: "MetaQuotes ID disiapkan", blocked: "Masukkan MetaQuotes ID dari aplikasi MT5 di ponsel Anda." },
   HOST_BOUND: { title: "Host terikat", blocked: "Daftarkan satu host di Akun & Host, lalu siapkan ID lagi." },
   HOST_REPORTING: { title: "Host melapor", blocked: "Host yang terikat sedang tidak melapor." },
   HANDSET_VERIFIED: { title: "Penerimaan di ponsel", blocked: "Belum terbukti. Hanya pesan uji yang boleh dikirim lebih dulu." },
   HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Belum dilaporkan atau nonaktif. Disiapkan oleh panduan di VSignal." },
   HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Masukkan MetaQuotes ID melalui panduan di VSignal. Tombol uji tetap terkunci sampai host melapor." },
-  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "EA khusus notifikasi (tanpa kode order) dan push terminal harus aktif." },
+  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "VSigNotifier (tanpa kode order) harus terpasang di terminal akun ini dan push terminal aktif." },
 };
 
 const PAGE = 20;
@@ -113,7 +115,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           aside={<Badge kind={readiness?.state === "READY" ? "good" : "flat"}>
             {readiness?.state === "READY" ? "Siap" : paired ? "Disiapkan, pengiriman nonaktif" : "Belum disiapkan"}</Badge>}>
           <p className="text-sm text-secondary-foreground">
-            Siapkan MetaQuotes ID milik Anda untuk peringatan seluler. Pengiriman tetap nonaktif sampai persetujuan dan uji penerimaan pada perangkat.
+            Siapkan MetaQuotes ID untuk akun broker ini. ID yang sama boleh dipakai di akun lain, atau gunakan ID ponsel lain; pemasangan dan izin tiap akun tetap terpisah. Pengiriman tetap nonaktif sampai persetujuan dan uji penerimaan pada perangkat.
           </p>
           {alerts.mobile?.id_suffix && <p className="mt-2 text-sm">ID tersimpan: ••••{alerts.mobile.id_suffix}
             {readiness?.host && ` · host ${readiness.host}`}</p>}

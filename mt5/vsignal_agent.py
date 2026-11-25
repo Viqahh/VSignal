@@ -582,7 +582,10 @@ class Pipeline:
                 "terminal_fault": self.terminal_bridge.fault,
                 **self.terminal_bridge.observed(),
                 "mobile_gate": demo_terminal.HOST_MOBILE_SEND_AUTHORIZED,
-                "mobile_pairing": self.terminal_bridge.mobile_pairing}
+                "mobile_pairing": self.terminal_bridge.mobile_pairing,
+                "command_gate": demo_terminal.HOST_DEMO_COMMAND_AUTHORIZED,
+                "notifier": self.terminal_bridge.notifier(),
+                "refusal": self.terminal_bridge.refusal()}
 
 
 # --- command line -------------------------------------------------------------

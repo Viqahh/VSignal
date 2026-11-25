@@ -50,22 +50,24 @@ const STEP: Record<string, (item: Step) => { title: string; todo: string }> = {
   HOST_REPORTING: () => ({ title: "Host melapor", todo: "Sesi sudah ada tetapi agen belum melapor. Tunggu satu menit; bila tetap, akhiri lalu mulai lagi sesinya." }),
   TERMINAL: (item) => ({ title: "Data terminal segar", todo: FAULT.find(([test]) => test.test(item.fault ?? ""))?.[1]
     ?? "Buka terminal terisolasi untuk akun ini, pastikan tersambung dan VSigDemoBridge terpasang." }),
-  EA_BUILD: (item) => ({ title: "EA tanpa kode order", todo: item.order_code
-    ? "EA yang terpasang memuat kode order. Ganti dengan versi tanpa order."
+  EA_BUILD: (item) => ({ title: "EA terminal melapor", todo: item.order_code
+    ? "EA trader terpasang: dapat mengirim order Demo, hanya dalam sesi yang Anda izinkan di VSignal.app."
     : "Isi EA belum dilaporkan; terlihat setelah terminal mengirim data dari versi terbaru." }),
   BROKER_CONNECTED: () => ({ title: "MT5 baca saja dihubungkan", todo: "Di Auto Trading, pilih Hubungkan MT5 (baca saja)." }),
   MONITORING: () => ({ title: "Pemantauan M15/H1 dinyalakan", todo: "Di Monitoring, tekan Mulai pemantauan otomatis." }),
 };
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}$/;
 const MARGIN = ["Netting", "Exchange", "Hedging"];
 
 export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard; busy: boolean; act: Act }) {
   const [name, setName] = useState("");
+  const [rename, setRename] = useState("");
   const accounts = dashboard.broker_accounts;
   const active = accounts?.find((item) => item.active);
   if (!accounts || !active) return null;
   const blockers = dashboard.switch_blockers ?? [];
   const terminal = active.terminal;
-  const valid = /^[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}$/.test(name);
+  const valid = LABEL.test(name);
   const journey = (dashboard.journey ?? []).map((item) => ({ ...item, ...STEP[item.code]?.(item) }));
   const next = journey.find((item) => item.state === "TODO");
   return (
@@ -105,7 +107,7 @@ export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard;
             <Badge kind={STATE[item.state][0]}>{STATE[item.state][1]}</Badge></li>)}
         </ul>
         {dashboard.observation_only && <p className="mt-3 text-xs text-secondary-foreground">
-          Akun ini hanya untuk pengamatan. Pengaturan Auto Trading dapat disimpan, tetapi order ke broker tidak tersedia.</p>}
+          Akun ini baru untuk pengamatan. Order Demo tersedia setelah Anda memberi izin Demo untuk akun ini di VSignal.app.</p>}
       </div>}
       <div className="mt-4 grid gap-3">
         {terminal && <Disclosure title="Spesifikasi dari broker"
@@ -117,7 +119,15 @@ export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard;
           {active.unavailable.length > 0 && <p className="mt-3 text-sm text-secondary-foreground">
             Belum tersedia: {active.unavailable.map((key) => SPEC[key] ?? key).join(", ")}. Tindakan yang memerlukannya ditolak.</p>}
         </Disclosure>}
+        <Disclosure title="Ganti nama akun" summary={accountName(active)}>
+          <Field label="Nama baru"><input value={rename} maxLength={40} className={input} onChange={(event) => setRename(event.target.value)} /></Field>
+          <button type="button" className={`${secondary} mt-3`} disabled={busy || !LABEL.test(rename)}
+            onClick={() => { act("accounts-rename", { account_id: active.id, label: rename.trim() }, "Nama akun diganti."); setRename(""); }}>
+            Simpan nama</button>
+          <p className="mt-3 text-xs text-secondary-foreground">Putuskan atau hapus akun dari VSignal.app, Broker & Akun.</p>
+        </Disclosure>
         <Disclosure title="Tambah akun broker" summary="mulai kosong dan nonaktif">
+          <p className="mb-3 text-sm text-secondary-foreground">Cara termudah: VSignal.app, Broker & Akun, Tambah akun broker. Di sana terminal MT5 terpisah disiapkan dan setiap langkah dipandu. Akun yang ditambahkan di sini dapat dilanjutkan di sana dengan nama yang sama.</p>
           <Field label="Nama akun" hint={<p className="text-xs text-secondary-foreground">Huruf, angka, spasi, titik, atau strip. Izin, pengaturan, dan riwayat akun lain tidak disalin.</p>}>
             <input value={name} maxLength={40} className={input} onChange={(event) => setName(event.target.value)} />
           </Field>

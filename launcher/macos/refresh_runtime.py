@@ -40,6 +40,11 @@ def config_value(name: str) -> str:
 
 
 def safe_state() -> None:
+    if RUNTIME.resolve().name == "authorized-build" or any(
+        (SUPPORT / name).exists()
+        for name in ("demo-session.json", "mobile-test.json", "readonly-session.json")
+    ):
+        raise RuntimeError("a native session or authorization is in force; end it in VSignal first")
     if (SUPPORT / "config.env").stat().st_mode & 0o077:
         raise RuntimeError("config.env must be owner-only (chmod 600)")
     expected = {

@@ -54,7 +54,11 @@ def view(workspace: Workspace, settings: dict[str, str], agents: list[dict],
          now: datetime) -> dict:
     record = session(settings)
     approval = workspace.read_only_full_book_approval()
+    demo = workspace.demo_session_grant()
     authorized = approval is not None and approval.current(now)
+    if approval is None and demo is not None:  # a Demo session observes the same candles
+        approval = demo
+        authorized = demo.valid_from_utc <= now <= demo.valid_until_utc
     frames = [frame for frame in TIMEFRAMES if monitoring_enabled(settings, frame)]
     sessions, offset = market_hours.calendar(workspace.demo_state_path())
     market = market_hours.open_at(sessions, offset, now)

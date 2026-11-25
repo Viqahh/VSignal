@@ -304,12 +304,12 @@ class ReconciliationRecovery(unittest.TestCase):
     def test_an_unresolved_outcome_brings_the_agent_back_read_only(self):
         for unresolved, wanted in ((0, "WANTED"), (1, "OFF"), (2, "OFF")):
             out = zsh("VSIGNAL_AGENT_ENABLED=false\nsession_active() { false }\n"
-                      "demo_session_active() { false }\n"
+                      "demo_session_active() { false }\nmobile_beside() { false }\n"
                       f"demo_py() {{ return {unresolved} }}\n"
                       + function("demo_unresolved") + function("agent_wanted")
                       + "agent_wanted && print WANTED || print OFF")
             self.assertEqual(out.stdout.strip(), wanted)
-        self.assertIn("demo_unresolved; } && VSIGNAL_MT5_DEMO_BRIDGE=readonly",
+        self.assertIn("demo_unresolved || mobile_beside; } && VSIGNAL_MT5_DEMO_BRIDGE=readonly",
                       function("start_agent"))
         self.assertIn("start_agent", function("cmd_start"))
 
