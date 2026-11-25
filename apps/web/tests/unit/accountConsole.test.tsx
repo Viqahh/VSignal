@@ -754,6 +754,10 @@ describe("account console", () => {
     };
     board.performance.research = {
       verdict: "NO_STRATEGY_PASSED", holdout: "2026", timeframes: { M15: row, H1: row },
+      data_quality: {
+        interval: "2023-10-02..2024-01-26", verdict_changed: false,
+        corrected_baseline_expectancy_r: { M15: -0.21, H1: -0.152 },
+      },
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
@@ -767,6 +771,8 @@ describe("account console", () => {
     const history = screen.getByRole("region", { name: "Backtest historis" }).textContent!;
     expect(history).toContain("Tidak ada strategi yang lulus");
     expect(history).toContain("X (DITOLAK)");
+    expect(history).toContain("Peringatan data");
+    expect(history).toContain("M15 -0.21 R, H1 -0.152 R");
     expect(screen.getByText(/Empat jenis bukti tidak pernah digabung/)).toBeTruthy();
     expect(screen.getByRole("region", { name: /Riset shadow/ }).textContent).toContain("Belum terintegrasi");
   });

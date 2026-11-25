@@ -1,6 +1,18 @@
 {
  "verdict": "NO_STRATEGY_PASSED",
  "holdout": "2026-01-01..2026-11-20",
+ "data_quality": {
+  "affected": "2022-2025 figures and pooled out-of-sample",
+  "clean": "2026 holdout",
+  "interval": "2023-10-02..2024-01-26",
+  "reason": "hourly bars with zero spread stored as M1",
+  "corrected_baseline_expectancy_r": {
+   "M15": -0.21,
+   "H1": -0.152
+  },
+  "verdict_changed": false,
+  "detail": "docs/STRATEGY_INTELLIGENCE_V2_REPORT.md"
+ },
  "timeframes": {
   "M15": {
    "baseline_2022_2025": {

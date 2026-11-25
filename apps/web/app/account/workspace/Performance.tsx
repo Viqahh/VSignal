@@ -127,6 +127,13 @@ function Historical({ performance }: { performance: Dashboard["performance"] }) 
         <p className="mt-1 text-xs text-secondary-foreground">
           Simulasi dengan asumsi biaya; bukan hasil akun. Periode uji akhir: {research.holdout.replace("..", " s.d. ")}.
         </p>
+        {research.data_quality && <p role="note" className="mt-2 text-xs text-amber-200">
+          Peringatan data: angka 2022–2025 dan gabungan luar sampel memuat bar per jam tanpa spread yang tersimpan
+          sebagai M1 ({research.data_quality.interval.replace("..", " s.d. ")}). Angka di bawah tetap seperti terbitan awal.
+          {" "}Koreksi SL 4 / TP 6: {TIMEFRAMES.map((frame) =>
+            `${frame} ${research.data_quality!.corrected_baseline_expectancy_r[frame]} R`).join(", ")}.
+          {" "}Uji 2026 bersih{research.data_quality.verdict_changed ? "." : "; hasil akhir tidak berubah."}
+        </p>}
         {TIMEFRAMES.map((frame) => {
           const r = research.timeframes[frame];
           const lines: [string, string, ResearchFigures][] = [

@@ -1,0 +1,123 @@
+{
+ "files": {
+  "cot-disagg-fut-2021.zip": {
+   "bytes": 1943806,
+   "sha256": "12d5d49a8963367fd3439050e3e20e6a5338757dfa083432795c5556827ff8ae"
+  },
+  "cot-disagg-fut-2022.zip": {
+   "bytes": 2049193,
+   "sha256": "74205d75d4d7b75a9f4159ef2e6abed53eeb4771a74e5a4bf78bc0451410ab7f"
+  },
+  "cot-disagg-fut-2023.zip": {
+   "bytes": 2202972,
+   "sha256": "9fe75dba0256819d476bb0d01f9e8e5ac6ec2c4390f609a7e3259e85796b79ce"
+  },
+  "cot-disagg-fut-2024.zip": {
+   "bytes": 2381296,
+   "sha256": "5e40f60993120d26c116ab347beaf93702f5da60c7bdccbbee43cb3d0a91d01a"
+  },
+  "cot-disagg-fut-2025.zip": {
+   "bytes": 2420076,
+   "sha256": "17ac2fef1b53303d01e486bbf5768a4e062308a3c34a2970871f3eab89829cbc"
+  },
+  "daily_treasury_real_yield_curve-2021.csv": {
+   "bytes": 10275,
+   "sha256": "9c614f8b16db601f1dc01ddd77db42d4e4a54b7243db4b4fc228270a08f747d3"
+  },
+  "daily_treasury_real_yield_curve-2022.csv": {
+   "bytes": 9390,
+   "sha256": "70b21a92a05801c479f1ddaee21137b7f842d43d883d32d57f9bbae272111a48"
+  },
+  "daily_treasury_real_yield_curve-2023.csv": {
+   "bytes": 9042,
+   "sha256": "ef28bcafaca75c45bb6b3491b4df4bd1b5e2ab7ff35ac014b6f8362df330c0ca"
+  },
+  "daily_treasury_real_yield_curve-2024.csv": {
+   "bytes": 9042,
+   "sha256": "d3ff00a9287ebf68fdc80e72fb2d1895a73c84b3ff2a6ca8c6d64648cb470f16"
+  },
+  "daily_treasury_real_yield_curve-2025.csv": {
+   "bytes": 9006,
+   "sha256": "d3d3131c41e1f93f4661d227ce7079049d51888b395aaff863b6ad8e08838b64"
+  },
+  "daily_treasury_yield_curve-2021.csv": {
+   "bytes": 17912,
+   "sha256": "1be57e49c63a99f6002431a1030c8fbe539b71066c3eaf14f9f58ddc34492cea"
+  },
+  "daily_treasury_yield_curve-2022.csv": {
+   "bytes": 18226,
+   "sha256": "c33cb2758e5e34c2c23b7ab759d18681091860f3f9e5960112859f64f31cd814"
+  },
+  "daily_treasury_yield_curve-2023.csv": {
+   "bytes": 19098,
+   "sha256": "edb7f3904e11dcaa502cdcc03ad9b1b16c893802d166ce9bc5fa1118251249d4"
+  },
+  "daily_treasury_yield_curve-2024.csv": {
+   "bytes": 19098,
+   "sha256": "6775840b76cd7fd41121f61d6f6c60184eca6b2ba49954ec7372c463cbeef34d"
+  },
+  "daily_treasury_yield_curve-2025.csv": {
+   "bytes": 20155,
+   "sha256": "cf2fa3da7f160384b63d2ead698532b1d76cd9f789ce4911e2304db85b14e6d5"
+  },
+  "fomccalendars.htm": {
+   "bytes": 166359,
+   "sha256": "c53535146d1c6a39aff806e950176f2d84931e323344b54d48ed85db71579f80"
+  },
+  "h10-broad.htm": {
+   "bytes": 898625,
+   "sha256": "cc7a4414032578d017e28fbbf4503449034be782db8ef13cb7e329f47e6d4416"
+  },
+  "h10-default.htm": {
+   "bytes": 80050,
+   "sha256": "b7362ddb510f43e60ea82c3bc0213e5fe8e8067b9dc63743f86f2a1f3c5b2b5a"
+  }
+ },
+ "series": {
+  "real_10y": {
+   "observations": 1249,
+   "first": "2021-01-04",
+   "last": "2025-12-31",
+   "gaps_over_4_days": 0,
+   "publication_lag_days_min_max": [
+    0.94,
+    0.98
+   ],
+   "sha256": "0695b62b7de8a39cc997dd70708ba6f40cdcf5c4fda77b2d9e682d52d15cdfbc"
+  },
+  "nominal_10y": {
+   "observations": 1249,
+   "first": "2021-01-04",
+   "last": "2025-12-31",
+   "gaps_over_4_days": 0,
+   "publication_lag_days_min_max": [
+    0.94,
+    0.98
+   ],
+   "sha256": "da3436a739a43a68707ace5436d433a073ac764daf43020e4945ceb22428f259"
+  },
+  "broad_usd_as_released": {
+   "observations": 1148,
+   "first": "2021-06-01",
+   "last": "2026-01-02",
+   "gaps_over_4_days": 0,
+   "publication_lag_days_min_max": [
+    3.88,
+    8.92
+   ],
+   "sha256": "08826e49b6da093658e3be66e0410ddfa4c4bfdd4adc035ff4be56103349b9e5"
+  }
+ },
+ "h10_vintages": {
+  "releases": 240,
+  "first": "20210607",
+  "last": "20260105",
+  "bytes": 20835386,
+  "sha256": "f78154db5825966bab9fb6c6863c1ada4251421c3354dfe91434ba028f5714f2"
+ },
+ "broad_usd_revision": {
+  "matched_days": 1148,
+  "max_abs_index_points": 1.4594,
+  "median_abs": 0.2915
+ }
+}

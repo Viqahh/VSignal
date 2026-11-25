@@ -1,0 +1,354 @@
+{
+ "rule": {
+  "min_bars_per_day": 100
+ },
+ "original": {
+  "2022": {
+   "rows": 235102,
+   "first": "2022-05-04",
+   "last": "2022-12-30",
+   "blocking": {
+    "not_increasing_or_duplicate": 0,
+    "off_grid_timestamp": 0,
+    "ohlc_inconsistent": 0,
+    "not_finite": 0,
+    "zero_or_negative_spread": 0,
+    "wrong_timeframe_days": 0,
+    "wrong_timeframe_rows": 0
+   },
+   "ok": true,
+   "trading_days": 172,
+   "coverage": {
+    "median_bars_per_day": 1378.0,
+    "gaps_2_to_5_min": 69,
+    "gaps_6_to_50_min": 0,
+    "gaps_50_to_130_min_daily_break": 132,
+    "gaps_over_130_min": 39,
+    "weekend_server_rows": 0,
+    "one_bar_moves_over_2pct": 0
+   },
+   "wrong_timeframe_interval": null
+  },
+  "2023": {
+   "rows": 265934,
+   "first": "2023-01-03",
+   "last": "2023-12-29",
+   "blocking": {
+    "not_increasing_or_duplicate": 0,
+    "off_grid_timestamp": 0,
+    "ohlc_inconsistent": 0,
+    "not_finite": 0,
+    "zero_or_negative_spread": 1467,
+    "wrong_timeframe_days": 64,
+    "wrong_timeframe_rows": 1467
+   },
+   "ok": false,
+   "trading_days": 257,
+   "coverage": {
+    "median_bars_per_day": 1377.0,
+    "gaps_2_to_5_min": 106,
+    "gaps_6_to_50_min": 4,
+    "gaps_50_to_130_min_daily_break": 1603,
+    "gaps_over_130_min": 59,
+    "weekend_server_rows": 0,
+    "one_bar_moves_over_2pct": 1
+   },
+   "wrong_timeframe_interval": [
+    "2023-10-02",
+    "2023-12-29"
+   ]
+  },
+  "2024": {
+   "rows": 329839,
+   "first": "2024-01-02",
+   "last": "2024-12-31",
+   "blocking": {
+    "not_increasing_or_duplicate": 0,
+    "off_grid_timestamp": 0,
+    "ohlc_inconsistent": 0,
+    "not_finite": 0,
+    "zero_or_negative_spread": 439,
+    "wrong_timeframe_days": 19,
+    "wrong_timeframe_rows": 435
+   },
+   "ok": false,
+   "trading_days": 259,
+   "coverage": {
+    "median_bars_per_day": 1378.0,
+    "gaps_2_to_5_min": 50,
+    "gaps_6_to_50_min": 4,
+    "gaps_50_to_130_min_daily_break": 616,
+    "gaps_over_130_min": 59,
+    "weekend_server_rows": 0,
+    "one_bar_moves_over_2pct": 0
+   },
+   "wrong_timeframe_interval": [
+    "2024-01-02",
+    "2024-01-26"
+   ]
+  },
+  "2025": {
+   "rows": 354132,
+   "first": "2025-01-02",
+   "last": "2025-12-31",
+   "blocking": {
+    "not_increasing_or_duplicate": 0,
+    "off_grid_timestamp": 0,
+    "ohlc_inconsistent": 0,
+    "not_finite": 0,
+    "zero_or_negative_spread": 0,
+    "wrong_timeframe_days": 0,
+    "wrong_timeframe_rows": 0
+   },
+   "ok": true,
+   "trading_days": 258,
+   "coverage": {
+    "median_bars_per_day": 1378.0,
+    "gaps_2_to_5_min": 13,
+    "gaps_6_to_50_min": 4,
+    "gaps_50_to_130_min_daily_break": 198,
+    "gaps_over_130_min": 59,
+    "weekend_server_rows": 0,
+    "one_bar_moves_over_2pct": 0
+   },
+   "wrong_timeframe_interval": null
+  },
+  "2026": {
+   "rows": 316010,
+   "first": "2026-01-02",
+   "last": "2026-11-20",
+   "blocking": {
+    "not_increasing_or_duplicate": 0,
+    "off_grid_timestamp": 0,
+    "ohlc_inconsistent": 0,
+    "not_finite": 0,
+    "zero_or_negative_spread": 0,
+    "wrong_timeframe_days": 0,
+    "wrong_timeframe_rows": 0
+   },
+   "ok": true,
+   "trading_days": 230,
+   "coverage": {
+    "median_bars_per_day": 1379.0,
+    "gaps_2_to_5_min": 14,
+    "gaps_6_to_50_min": 3,
+    "gaps_50_to_130_min_daily_break": 179,
+    "gaps_over_130_min": 50,
+    "weekend_server_rows": 0,
+    "one_bar_moves_over_2pct": 1
+   },
+   "wrong_timeframe_interval": null
+  }
+ },
+ "clean": {
+  "quarantined-v2": {
+   "segments": [
+    {
+     "sha256": "41f6dba760799a5758b338a3d4ad2e707d35e80952252a87b9a88bb93afc295f",
+     "rows": 499569,
+     "first": "2022-05-04",
+     "last": "2023-09-29",
+     "blocking": {
+      "not_increasing_or_duplicate": 0,
+      "off_grid_timestamp": 0,
+      "ohlc_inconsistent": 0,
+      "not_finite": 0,
+      "zero_or_negative_spread": 0,
+      "wrong_timeframe_days": 0,
+      "wrong_timeframe_rows": 0
+     },
+     "ok": true,
+     "trading_days": 365,
+     "coverage": {
+      "median_bars_per_day": 1378.0,
+      "gaps_2_to_5_min": 175,
+      "gaps_6_to_50_min": 4,
+      "gaps_50_to_130_min_daily_break": 282,
+      "gaps_over_130_min": 85,
+      "weekend_server_rows": 0,
+      "one_bar_moves_over_2pct": 0
+     },
+     "wrong_timeframe_interval": null
+    },
+    {
+     "sha256": "b3e5841739e9cf5617a54c4fa72fd729c5aab4b0cd561554ad2b31f248749187",
+     "rows": 683532,
+     "first": "2024-01-29",
+     "last": "2025-12-31",
+     "blocking": {
+      "not_increasing_or_duplicate": 0,
+      "off_grid_timestamp": 0,
+      "ohlc_inconsistent": 0,
+      "not_finite": 0,
+      "zero_or_negative_spread": 0,
+      "wrong_timeframe_days": 0,
+      "wrong_timeframe_rows": 0
+     },
+     "ok": true,
+     "trading_days": 498,
+     "coverage": {
+      "median_bars_per_day": 1378.0,
+      "gaps_2_to_5_min": 64,
+      "gaps_6_to_50_min": 8,
+      "gaps_50_to_130_min_daily_break": 384,
+      "gaps_over_130_min": 114,
+      "weekend_server_rows": 0,
+      "one_bar_moves_over_2pct": 0
+     },
+     "wrong_timeframe_interval": null
+    }
+   ]
+  },
+  "recovered-sensitivity-v2": {
+   "segments": [
+    {
+     "sha256": "7ef134461c3ef2956e7501a68abb112d743ed94c020649d71a57cbd47c0fcbf6",
+     "rows": 1295141,
+     "first": "2022-05-04",
+     "last": "2025-12-31",
+     "blocking": {
+      "not_increasing_or_duplicate": 0,
+      "off_grid_timestamp": 0,
+      "ohlc_inconsistent": 0,
+      "not_finite": 0,
+      "zero_or_negative_spread": 0,
+      "wrong_timeframe_days": 0,
+      "wrong_timeframe_rows": 0
+     },
+     "ok": true,
+     "trading_days": 946,
+     "coverage": {
+      "median_bars_per_day": 1378.0,
+      "gaps_2_to_5_min": 264,
+      "gaps_6_to_50_min": 13,
+      "gaps_50_to_130_min_daily_break": 730,
+      "gaps_over_130_min": 220,
+      "weekend_server_rows": 0,
+      "one_bar_moves_over_2pct": 0
+     },
+     "wrong_timeframe_interval": null
+    }
+   ]
+  }
+ },
+ "recovery": {
+  "class": "CROSS_FEED_RECOVERED prices, MODELLED spread; sensitivity only",
+  "source": "A10 sealed XAUUSD M1 (Twelve Data)",
+  "rows": 112040,
+  "days": 83,
+  "broker_days": 83,
+  "offset_usd": -0.1,
+  "overlap_minutes": 114988,
+  "overlap_close_abs_residual_p50_p95_p99": [
+   0.03,
+   0.11,
+   0.21
+  ],
+  "overlap_minute_return_correlation": 0.9504,
+  "against_broker_h1_hlc": {
+   "hours": 1872,
+   "median_abs": [
+    0.04,
+    0.04,
+    0.04
+   ],
+   "p95_abs": [
+    0.13,
+    0.15,
+    0.13
+   ]
+  },
+  "modelled_spread_points_by_server_hour": {
+   "1": 31,
+   "2": 28,
+   "3": 26,
+   "4": 26,
+   "5": 26,
+   "6": 26,
+   "7": 26,
+   "8": 26,
+   "9": 24,
+   "10": 23,
+   "11": 23,
+   "12": 23,
+   "13": 23,
+   "14": 22,
+   "15": 25,
+   "16": 24,
+   "17": 24,
+   "18": 25,
+   "19": 25,
+   "20": 24,
+   "21": 26,
+   "22": 25,
+   "23": 32
+  }
+ },
+ "aggregation_vs_a10_h1": {
+  "original_clean_rows": [
+   {
+    "hours": 8292,
+    "median_abs_hlc": [
+     0.13,
+     0.14,
+     0.13
+    ],
+    "p99_abs_hlc": [
+     1.113,
+     1.115,
+     0.901
+    ]
+   },
+   {
+    "hours": 5482,
+    "median_abs_hlc": [
+     0.09,
+     0.13,
+     0.1
+    ],
+    "p99_abs_hlc": [
+     0.314,
+     0.942,
+     0.482
+    ]
+   }
+  ]
+ },
+ "a10_xau_m1": {
+  "rows": 1056260,
+  "first": "2022-01-02",
+  "last": "2024-12-31",
+  "blocking": {
+   "not_increasing_or_duplicate": 0,
+   "off_grid_timestamp": 0,
+   "ohlc_inconsistent": 0,
+   "not_finite": 0,
+   "zero_or_negative_spread": 1056260,
+   "wrong_timeframe_days": 68,
+   "wrong_timeframe_rows": 3966
+  },
+  "ok": false,
+  "trading_days": 930,
+  "coverage": {
+   "median_bars_per_day": 1378.0,
+   "gaps_2_to_5_min": 216,
+   "gaps_6_to_50_min": 20,
+   "gaps_50_to_130_min_daily_break": 596,
+   "gaps_over_130_min": 181,
+   "weekend_server_rows": 14029,
+   "one_bar_moves_over_2pct": 0
+  },
+  "wrong_timeframe_interval": [
+   "2022-01-02",
+   "2024-12-29"
+  ]
+ },
+ "a10_note": "vendor rows carry no spread, so zero_or_negative_spread is expected there; days are UTC, so Sunday evenings are short trading days",
+ "source_digests": {
+  "2022": "8df47b495acd827e00d8662e46d21d60eb58c3a62f43c6eba12f076a3dedbcae",
+  "2023": "b2044f916864c051a903b703f53dbe9cedc0105401f476394a849882d397ed2f",
+  "2024": "b1de1c7bd6925cf4250cde6d629fa1ce8c463290ac19cbd5ddf002931c5f3c40",
+  "2025": "f82944826cc8d6bda9f8d5987ad9ae520485c8538f6afc95bcb9cf6ab3737ac4",
+  "2026": "9dbcea354d0650df570ba1237f2bfe58ec2651afb5bfef1de7ef6dc482d6759d"
+ }
+}
