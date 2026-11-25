@@ -99,7 +99,10 @@ terminal reopened (automatic login, next candle verified, the closed one MISSED)
 stays, by design). Host SIGKILLed by the developer on the owner's yes: restarted in 50 s, next candle verified.
 PASS, Monex: switch there and back, one-EA migration with backup. Algo Trading and push are off in that terminal after its restart.
 Not verified: a Monex candle through the new EA, complete onboarding, rename, website links, Emergency while armed in the UI,
-terminal-disconnected alert (not opted in), a new handset message, any order, fill or close by this build.
+terminal-disconnected alert (not opted in), an ongoing (non-test) alert on the handset, any order, fill or close by this build.
+
+Installed a26c117, Markets4you: delivery approved without any session, no ID asked, host held the ID, one test message sent by MT5 22:23:53
+WIB and confirmed on the handset by the owner (OWNER_CONFIRMED, 22:25:07). This replaces the evidence the developer had relinked.
 
 ## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
 Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.
