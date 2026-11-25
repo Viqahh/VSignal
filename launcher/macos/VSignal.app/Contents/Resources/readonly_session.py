@@ -15,15 +15,16 @@ A cutoff that cannot be verified means nothing is granted (fail closed). The
 cutoff job (`watch`, every 60 s) ends the session at its deadline or on any
 safety failure, without the app, Claude or Codex running.
 
-Session length: 24 h is the product target, but this phase enforces 90 min
-(`DEFAULT_MAX_MINUTES`). The READ_ONLY_FULL_BOOK grant is capped at 8 h by its
-accepted contract, so a session longer than that is refused here until the
-rolling full-book design is approved.
+Session length: 90 min (`DEFAULT_MAX_MINUTES`) here. A longer session is a separate, explicit
+owner authorization in `continuous.py` (P4), which reuses this module's order, grants and end
+and renews the 8 h READ_ONLY_FULL_BOOK approval only inside the owner's own deadline.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -125,6 +126,32 @@ def write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
         os.close(fd)
 
 
+def replace_private(path: Path, text: str) -> None:
+    """Whole or not at all: a reader never meets half a grant."""
+    part = path.with_name(path.name + ".part")
+    part.unlink(missing_ok=True)
+    write_private(part, text, exclusive=True)
+    os.replace(part, path)
+
+
+@contextlib.contextmanager
+def session_lock():
+    """One native change to the session at a time; the supervisor never outlives an end."""
+    fd = os.open(state_dir() / "readonly-session.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def publish(user: str, document: dict) -> None:
+    """What the page and the panel show about this session. A report, never a permission."""
+    with sqlite3.connect(state_dir() / "platform.db") as db:
+        db.execute("INSERT OR REPLACE INTO user_settings (user_id, key, value) "
+                   "VALUES (?, 'operation:session', ?)", (user, json.dumps(document)))
+
+
 def ledger(record: dict) -> None:
     with open(ledger_path(), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(record) + "\n")
@@ -189,7 +216,8 @@ def ntp_offset() -> float:
     return abs(float(out.strip().splitlines()[-1].split()[0]))
 
 
-def fresh_book(now: datetime) -> dict:
+def fresh_book(now: datetime, expected: dict | None = None) -> dict:
+    """The bound terminal's own current book. `expected` is a running session's identity."""
     files = Path(os.environ.get("VSIGNAL_MT5_FILES", ""))
     if not files.is_dir():
         raise Refused("VSIGNAL_MT5_FILES is not a directory")
@@ -199,9 +227,16 @@ def fresh_book(now: datetime) -> dict:
     login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
     server, symbol = identity()
     age = (now - datetime.fromisoformat(book["tick_at_utc"])).total_seconds()
-    if not (book.get("is_demo") is True and book.get("server") == server
-            and book.get("account_binding") == os.environ.get("VSIGNAL_MT5_DEMO_BINDING")
-            and len(login) >= 3 and book.get("login_masked", "").endswith(login[-3:])
+    if expected is not None:
+        bound = (book.get("account_binding") == expected["account_binding"]
+                 and book.get("login_masked") == expected["account_masked"]
+                 and book.get("broker_utc_offset_seconds")
+                 == expected["broker_utc_offset_seconds"]
+                 and (server, symbol) == (expected["server"], expected["symbol"]))
+    else:
+        bound = (book.get("account_binding") == os.environ.get("VSIGNAL_MT5_DEMO_BINDING")
+                 and len(login) >= 3 and book.get("login_masked", "").endswith(login[-3:]))
+    if not (book.get("is_demo") is True and book.get("server") == server and bound
             and book.get("symbol_spec", {}).get("symbol") == symbol
             and book.get("positions_total") == 0 and book.get("pending_orders_total") == 0
             and -5 <= age <= 30):  # the tick may lead a whole-second clock
@@ -240,6 +275,8 @@ def register_job(label: str, plist: Path, log_file: Path, modules: tuple[Path, .
             "Label": label, "ProgramArguments": [sys.executable, str(copies[0]), "watch"],
             "WorkingDirectory": os.getcwd(), "EnvironmentVariables": env,
             "StartInterval": 60, "RunAtLoad": True,
+            # What the job starts for an authorized session outlives one 60 s pass.
+            "AbandonProcessGroup": True,
             "StandardOutPath": str(log_file), "StandardErrorPath": str(log_file),
         }, fh)
     mark = log_file.stat().st_size if log_file.exists() else 0
@@ -306,13 +343,22 @@ def monitoring_policies(template: dict, session_id: str, start, end, timeframes)
     }) for tf in timeframes}
 
 
-def start(minutes: int) -> dict:
+def full_book_approval(record: dict, now: datetime, end: datetime):
+    """The account-bound observation approval for this session: never beyond its deadline,
+    and never longer than the accepted eight-hour contract."""
     from app.platform.demo_bridge import ReadOnlyFullBookApproval
 
-    if not 1 <= minutes <= max_minutes():
+    return ReadOnlyFullBookApproval(
+        scope="READ_ONLY_FULL_BOOK", user_id=record["user_id"], device_id=record["device_id"],
+        **record["identity"], review_id=f"P4B1C_{record['session_id']}",
+        valid_from_utc=now, valid_until_utc=min(end, now + FULL_BOOK_MAX),
+    )
+
+
+def start(minutes: int, *, extra=None, install=None) -> dict:
+    """`extra` and `install` come only from `continuous.py`, which checks its own bound."""
+    if extra is None and not 1 <= minutes <= max_minutes():
         raise Refused(f"session length must be 1-{max_minutes()} minutes")
-    if timedelta(minutes=minutes) > FULL_BOOK_MAX:
-        raise Refused("sessions beyond eight hours need the rolling full-book design")
     user, device = bound_user()
     ws = workspace(user)
     if session_path().exists() or plist_path().exists():
@@ -336,19 +382,19 @@ def start(minutes: int) -> dict:
     if session_id in used_session_ids():
         raise Refused("session identifier already used")
     policies = monitoring_policies(template, session_id, now, end, TIMEFRAMES)
-    full_book = ReadOnlyFullBookApproval(
-        scope="READ_ONLY_FULL_BOOK", user_id=user, device_id=device,
-        account_binding=book["account_binding"], account_masked=book["login_masked"],
-        server=book["server"], symbol=book["symbol_spec"]["symbol"],
-        broker_utc_offset_seconds=book["broker_utc_offset_seconds"],
-        review_id=f"P4B1C_{session_id}", valid_from_utc=now, valid_until_utc=end,
-    )
     record = {"scope": "READ_ONLY_MONITORING", "session_id": session_id, "user_id": user,
               "device_id": device, "valid_from_utc": now.isoformat(),
-              "deadline_utc": end.isoformat(), "clock_drift_s": round(drift, 3)}
+              "deadline_utc": end.isoformat(), "clock_drift_s": round(drift, 3),
+              "phase": "STARTING", "identity": {
+                  "account_binding": book["account_binding"],
+                  "account_masked": book["login_masked"], "server": book["server"],
+                  "symbol": book["symbol_spec"]["symbol"],
+                  "broker_utc_offset_seconds": book["broker_utc_offset_seconds"]},
+              **(extra(now, end) if extra else {})}
+    full_book = full_book_approval(record, now, end)
     write_private(session_path(), json.dumps(record), exclusive=True)
     try:
-        install_watcher()
+        (install or install_watcher)()
     except Exception as failure:
         remove_watcher()
         session_path().unlink(missing_ok=True)
@@ -357,6 +403,8 @@ def start(minutes: int) -> dict:
         write_private(ws / f"approval-{tf}.json", policy.model_dump_json(), exclusive=True)
     write_private(ws / "read-only-full-book-approval.json", full_book.model_dump_json(),
                   exclusive=True)
+    record["phase"] = "ACTIVE"
+    replace_private(session_path(), json.dumps(record))
     ledger({"event": "STARTED", **record})
     return record
 
@@ -382,6 +430,11 @@ def stop_agent() -> int | None:
 
 
 def end(reason: str) -> dict:
+    with session_lock():
+        return _end(reason)
+
+
+def _end(reason: str) -> dict:
     """Revoke: grants removed, monitoring OFF, kill ON, agent stopped, job removed."""
     record = json.loads(session_path().read_text()) if session_path().exists() else {}
     user = record.get("user_id") or bound_user()[0]
@@ -403,13 +456,23 @@ def end(reason: str) -> dict:
               "grants_removed": removed, "agent_pid_stopped": stopped,
               "kill": store.killed(), "mode": store.settings().mode}
     ledger(result)
+    if record:
+        publish(user, {**{name: record.get(name) for name in (
+            "session_id", "kind", "max_until_utc")}, "started_utc": record.get("valid_from_utc"),
+            "deadline_utc": record.get("deadline_utc"), "ended_reason": reason,
+            "ended_utc": result["ended_utc"], "at_utc": result["ended_utc"]})
     session_path().unlink(missing_ok=True)
-    log(**result)
+    log(**{name: value for name, value in result.items() if name != "identity"})
     remove_watcher()  # last: from inside the launchd job this ends the job itself
     return result
 
 
 def watch() -> None:
+    with session_lock():
+        _watch()
+
+
+def _watch() -> None:
     if not session_path().exists():
         log(event="NO_SESSION")
         remove_watcher()
@@ -423,7 +486,7 @@ def watch() -> None:
     except Exception as failure:  # an unverifiable state is a failure
         reason = f"CHECK_FAILED:{type(failure).__name__}"
     if reason:
-        end(reason)
+        _end(reason)
     else:
         log(event="OK", deadline_utc=record["deadline_utc"])
 

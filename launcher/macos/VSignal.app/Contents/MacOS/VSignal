@@ -1,4 +1,6 @@
 #!/bin/zsh
-# Double-click entry point. All behaviour lives in Resources/vsignal-launcher.
+# Double-click entry point: the compiled control panel (built at install from
+# launcher/macos/panel). All behaviour lives in Resources/vsignal-launcher.
 set -u
+[[ -x "${0:A:h}/VSignalPanel" ]] && exec "${0:A:h}/VSignalPanel"
 exec "${0:A:h}/../Resources/vsignal-launcher" gui

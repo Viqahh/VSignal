@@ -221,6 +221,14 @@ export type Dashboard = {
   journey?: { code: string; state: "OK" | "TODO" | "WARN" | "UNKNOWN"; reason?: string; until?: string | null;
     profile?: string | null; fault?: string | null; server?: string | null; order_code?: boolean }[];
   observation_only?: boolean;
+  operation?: {
+    state: string; market: "OPEN" | "CLOSED" | "UNKNOWN";
+    session: { kind?: string | null; deadline_utc?: string | null; max_until_utc?: string | null;
+      ended_utc?: string | null; ended_reason?: string | null };
+    recovery: { state: string; reason?: string; used?: number; limit?: number };
+    timeframes: Record<Timeframe, { enabled: boolean; last_observation_utc: string | null;
+      next_utc: string | null; missed_candle_utc: string | null }>;
+  };
   synthetic_deployment: boolean;
   market_data: { state: string; detail: string | null; provenance: string | null };
   monitoring: Record<Timeframe, Monitoring>;
@@ -290,6 +298,7 @@ export type Dashboard = {
       handset_verified_at: string | null; host: string | null;
       gates: { code: string; state: "PASS" | "BLOCK" | "UNKNOWN" }[];
     };
+    authorization?: { scope: string; current: boolean; valid_until_utc: string; max_messages: number; kinds: string[] } | null;
     last_test?: { alert_id: number; state: string; created_utc: string; current_pairing?: boolean } | null;
     proposed?: string[];
   };

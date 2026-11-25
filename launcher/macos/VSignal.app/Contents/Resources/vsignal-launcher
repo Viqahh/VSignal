@@ -44,6 +44,8 @@ typeset -g SUPPORT="$HOME/Library/Application Support/VSignal"
 typeset -g CONFIG="$SUPPORT/config.env"
 typeset -g GUI=0
 [[ -t 1 ]] || GUI=1
+# The control panel reads this launcher's words itself; only a sensitive question is a dialog.
+typeset -g PANEL="${VSIGNAL_PANEL:-0}"
 
 # --- the gates this launcher must never set --------------------------------
 # Scrubbed out of every child process on every start, in every mode.
@@ -71,7 +73,7 @@ note() {  # a line for the console and, in app mode, a macOS notification
 
 fail() {
   log "ERROR: $*"
-  if (( GUI )); then
+  if (( GUI && ! PANEL )); then
     osascript -e "display alert \"VSignal cannot start\" message \"$*\" as critical" >/dev/null 2>&1
   fi
   exit 1
@@ -642,6 +644,8 @@ start_agent() {
         --state "$AGENT_DIR/agent-state.json" $capture $bridge $tf \
         --tick-seconds "$VSIGNAL_AGENT_TICK_SECONDS" --log "$LOGDIR/agent-cycle.log"
   sleep 3
+  # An authorized continuous session keeps an idle Mac awake, exactly as long as its host runs.
+  running agent && continuous_active && { /usr/bin/caffeinate -i -w "$(<"$(pidfile agent)")" >/dev/null 2>&1 & }
   running agent || log "agent: exited immediately; see $LOGDIR/agent.log (an unauthorized gate or a missing capture file is the usual reason)"
 }
 
@@ -652,7 +656,7 @@ cmd_start() {
   restore_default_runtime
   if running engine && running web; then
     wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5 \
-      && { log "reusing healthy launcher-owned engine and website"; cmd_status; [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]] && open "$WEB_URL$VSIGNAL_WEB_PATH"; return 0; }
+      && { log "reusing healthy launcher-owned engine and website"; cmd_status; [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]] && (( ! PANEL )) && open "$WEB_URL$VSIGNAL_WEB_PATH"; return 0; }
   fi
   stop_one agent
   stop_one web
@@ -672,7 +676,7 @@ cmd_start() {
   start_engine
   start_web
   start_mt5
-  if [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]]; then
+  if [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]] && (( ! PANEL )); then
     open "$WEB_URL$VSIGNAL_WEB_PATH"
   fi
   start_agent
@@ -712,6 +716,9 @@ cmd_status() {
 cmd_stop() {
   # Stopping VSignal ends a Demo session first: grants revoked, kill engaged.
   # Positions and uncertain intents stay tracked; nothing is closed here.
+  # An explicit stop ends a continuous session too: nothing may restart behind it.
+  continuous_active && { session_py end --reason STOP_VSIGNAL >/dev/null 2>&1 \
+    || log "monitoring session end reported a problem; the cutoff remains as fallback"; }
   demo_session_active && { demo_py end --reason STOP_VSIGNAL >/dev/null 2>&1 \
     || log "Demo session end reported a problem; the cutoff remains as fallback"; }
   # An open mobile test ends with it; one that has not opened yet survives a restart.
@@ -802,6 +809,7 @@ cmd_check() {  # offline validation: touches nothing, starts nothing
 # --- owner read-only monitoring sessions (4B-1C) -----------------------------
 
 session_active() { [[ -f "$SUPPORT/readonly-session.json" ]] }
+continuous_active() { session_active && grep -q '"kind": "CONTINUOUS"' "$SUPPORT/readonly-session.json" }
 demo_session_active() { [[ -f "$SUPPORT/demo-session.json" ]] }
 
 session_py() {  # the session module, with the runtime and platform environment
@@ -817,6 +825,38 @@ session_py() {  # the session module, with the runtime and platform environment
     VSIGNAL_EXECUTION_AUTHORIZATION="$VSIGNAL_EXECUTION_AUTHORIZATION" \
     $PROFILE_ENV \
     "$PY" "$RES/readonly_session.py" "$@"
+}
+
+continuous_py() {  # the continuous session module; its launchd job calls `recover` here
+  env $SCRUB -C "$RUNTIME" \
+    PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    VSIGNAL_PLATFORM_ENABLED=true \
+    VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+    VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+    VSIGNAL_STATE_DIR="$STATE" VSIGNAL_SUPPORT="$SUPPORT" \
+    VSIGNAL_MT5_FILES="$VSIGNAL_MT5_FILES" \
+    VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
+    VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
+    VSIGNAL_EXECUTION_AUTHORIZATION="$VSIGNAL_EXECUTION_AUTHORIZATION" \
+    VSIGNAL_BROKER_PROFILE="$VSIGNAL_BROKER_PROFILE" \
+    VSIGNAL_LAUNCHER="$SELF" VSIGNAL_ENGINE_URL="$ENGINE_URL" VSIGNAL_WEB_URL="$WEB_URL" \
+    $PROFILE_ENV \
+    "$PY" "$RES/continuous.py" "$@"
+}
+
+panel_py() {  # the same account view as the page, for the control panel
+  env $SCRUB -C "$RUNTIME" \
+    PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    VSIGNAL_PLATFORM_ENABLED=true VSIGNAL_PLATFORM_MARKET_DATA="$VSIGNAL_MARKET_DATA" \
+    VSIGNAL_PLATFORM_LOOPBACK_ONLY=true \
+    VSIGNAL_PLATFORM_DB="$STATE/platform.db" VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+    VSIGNAL_STATE_DIR="$STATE" VSIGNAL_SUPPORT="$SUPPORT" VSIGNAL_RUNTIME="$RUNTIME" \
+    VSIGNAL_MT5_FILES="$VSIGNAL_MT5_FILES" VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
+    VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
+    VSIGNAL_MT5_LAUNCHER="$VSIGNAL_MT5_LAUNCHER" \
+    VSIGNAL_ENGINE_URL="$ENGINE_URL" VSIGNAL_WEB_URL="$WEB_URL" VSIGNAL_WEB_PATH="$VSIGNAL_WEB_PATH" \
+    VSIGNAL_BROKER_PROFILE="$VSIGNAL_BROKER_PROFILE" $PROFILE_ENV \
+    "$PY" "$RES/panel.py" "$@"
 }
 
 demo_py() {  # the Demo execution session module, same environment as session_py
@@ -864,7 +904,7 @@ print("\n".join(value) if isinstance(value, list) else "" if value is None else 
 
 say() {  # a window the owner reads; the log keeps the same words
   log "$1"
-  (( GUI )) && osascript -e "display alert \"VSignal\" message \"${1//\"/'}\"" >/dev/null 2>&1
+  (( GUI && ! PANEL )) && osascript -e "display alert \"VSignal\" message \"${1//\"/'}\"" >/dev/null 2>&1
   return 0
 }
 
@@ -946,6 +986,7 @@ restore_default_runtime() {  # puts the default release back when no authorizati
 }
 
 cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first missing step
+  PANEL=0  # each step is something to read and do
   [[ -f "$SUPPORT/mobile-test.json" ]] || use_selected_account || return 1
   default_profile_only "The mobile test"
   local out review until now tries=0 step
@@ -967,7 +1008,7 @@ cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first miss
       WAIT_WINDOW) say "Izin berlaku mulai $(print -r -- "$step" | json_field at). Buka lagi panduan ini saat itu."; return 0 ;;
       EXPIRED) cmd_mobile_revoke; say "Waktu izin habis. Tidak ada pesan yang dikirim setelah batas."; return 1 ;;
       BUILD) note "Menyiapkan versi uji sementara…"
-        out=$(mobile_py build 2>&1) && ( mobile_restart ) && load_config || { cmd_mobile_revoke; say "Versi uji tidak dapat disiapkan; izin dicabut. ${out//\"/}"; return 1 } ;;
+        out=$(mobile_py build 2>&1) && ( mobile_restart; session_active && start_agent; true ) && load_config || { cmd_mobile_revoke; say "Versi uji tidak dapat disiapkan; izin dicabut. ${out//\"/}"; return 1 } ;;
       SESSION) cmd_session_start || { say "Sesi pemantauan diperlukan. Perbaiki lalu buka lagi panduan ini."; return 1 } ;;
       TERMINAL) choose_ok "Data terminal belum segar. Pastikan terminal Monex terisolasi terbuka, tersambung, dan EA terpasang." "Periksa lagi" || return 1 ;;
       EA) choose_ok "Di terminal Monex terisolasi: Navigator > Expert Advisors > Refresh. Tarik VSigDemoBridgeMobile ke grafik XAUUSD.m yang memuat VSigDemoBridge; muat preset .set Anda. EA ini tidak memuat kode order." "Periksa lagi" || return 1 ;;
@@ -1006,8 +1047,8 @@ cmd_mobile_revoke() {
   mobile_py revoke --reason OWNER_REVOKED >/dev/null 2>&1 \
     || { mobile_alert "revocation reported a problem; see mobile-test.log"; return 1 }
   if [[ "${RUNTIME:t}" == "mobile-test-build" ]]; then
-    session_active && cmd_session_end
-    mobile_py restore >/dev/null 2>&1 && ( load_config; mobile_restart ) && load_config \
+    session_active && ! continuous_active && cmd_session_end
+    mobile_py restore >/dev/null 2>&1 && ( load_config; mobile_restart; session_active && start_agent; true ) && load_config \
       || { mobile_alert "default release not restored; open VSignal again"; return 1 }
   fi
   note "Izin, ID, dan pemasangan ponsel dihapus; versi biasa dipulihkan. Pesan yang sudah terkirim tidak dapat ditarik. Pasang kembali VSigDemoBridge di terminal."
@@ -1079,6 +1120,67 @@ cmd_session_end() {
   note "Pemantauan diakhiri: izin dihapus, pemantauan mati, agen berhenti."
 }
 
+cmd_continuous_start() {  # hours max-hours soak(0|1) timeframe...
+  running engine && running web || fail "Mulai VSignal dahulu; sesi memerlukan engine dan website."
+  local out hours="$1" most="$2" soak="$3" t; shift 3
+  local -a frames=()
+  for t in "$@"; do frames+=(--timeframe "$t"); done
+  use_selected_account || return 1
+  enroll_agent || return 1
+  out=$(continuous_py start --hours "$hours" --max-hours "$most" $frames ${${(M)soak:#1}:+--soak} 2>&1) || {
+    say "Sesi belum dimulai. $(guide_py check | json_field lines) (${out//\"/})"
+    return 1
+  }
+  log "continuous: $out"
+  stop_one agent
+  start_agent
+  if ! running agent; then
+    session_py end --reason AGENT_START_FAILED >/dev/null 2>&1
+    fail "Host tidak dapat dimulai; sesi diakhiri dan izinnya dihapus."
+  fi
+  out=$(continuous_py monitor on "$@" 2>&1) || { say "Sesi aktif, pemantauan belum menyala: ${out//\"/}"; return 1 }
+  note "Pemantauan berkelanjutan aktif: $(session_line)."
+}
+
+cmd_recover() {  # called by the session's own launchd job: this session's services only
+  continuous_active || { log "recover: no continuous session; nothing is started"; return 1 }
+  GUI=0 VSIGNAL_OPEN_BROWSER=false
+  [[ -z "$VSIGNAL_EXECUTION_AUTHORIZATION" ]] || { log "recover: refused beside an execution authorization"; return 1 }
+  local until
+  until=$(session_py status | json_field minutes_left)
+  [[ "$until" == <-> ]] && (( until > 0 )) || { log "recover: the session has expired"; return 1 }
+  if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 10; then
+    stop_one agent
+    start_agent
+  else
+    cmd_start
+  fi
+  running agent
+}
+
+cmd_emergency() {  # the kill switch everywhere, Demo entries and phone delivery ended
+  # Never waits for another action. Positions are not closed; observation continues so they
+  # stay reconciled. Monitoring has its own stop.
+  demo_session_active && { demo_py end --reason EMERGENCY_STOP >/dev/null 2>&1 || log "Demo session end reported a problem"; }
+  [[ -f "$SUPPORT/mobile-test.json" ]] && { mobile_py revoke --reason EMERGENCY_STOP >/dev/null 2>&1 || log "mobile revocation reported a problem"; }
+  engage_kill_switch
+  note "Penghentian darurat aktif: kill switch ON di semua akun. Posisi terbuka tidak ditutup."
+}
+
+cmd_notify_start() {  # hours messages kind...: ongoing delivery, its own authorization
+  local out hours="$1" messages="$2" k; shift 2
+  local -a kinds=()
+  for k in "$@"; do kinds+=(--kind "$k"); done
+  use_selected_account || return 1
+  default_profile_only "Mobile delivery"
+  out=$(mobile_py preflight 2>&1)
+  [[ "$out" == "[]" ]] || { say "Pengiriman notifikasi belum dapat disiapkan. $(mobile_reason "$out")"; return 1 }
+  out=$(mobile_py authorize --review "ALERTS-$(date +%Y%m%d-%H%M)" --start now --hours "$hours" --messages "$messages" $kinds 2>&1) \
+    || { say "Izin tidak diberikan: ${out//\"/}"; return 1 }
+  log "notify: authorized"
+  cmd_mobile_guide
+}
+
 acquire_lock() {  # one launcher at a time may start, stop or change a session
   local lock="$RUNDIR/launcher.lock" holder
   mkdir -p "$RUNDIR"
@@ -1148,7 +1250,7 @@ if [[ "${1:-start}" == "gui" ]]; then
 fi
 load_config
 case "${1:-start}" in
-  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-guide|mobile-id|mobile-revoke|profile) acquire_lock ;;
+  start|stop|gui|recover|continuous-start|notify-start|scheduler-recover|account|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-guide|mobile-id|mobile-revoke|profile) acquire_lock ;;
 esac
 case "${1:-start}" in
   start)  cmd_start ;;
@@ -1159,6 +1261,20 @@ case "${1:-start}" in
   session-start)  cmd_session_start "${2:-}" ;;
   session-end)    cmd_session_end ;;
   session-status) session_line ;;
+  continuous-start) cmd_continuous_start "${@:2}" ;;
+  continuous-renew) continuous_py renew --hours "${2:-24}" ;;
+  continuous-status) continuous_py status ;;
+  monitor)          continuous_py monitor "${@:2}" ;;
+  evidence)         continuous_py report ${2:+"$2"} ;;
+  recover)          cmd_recover ;;
+  scheduler-recover) running agent && fail "Host sedang berjalan; tidak ada yang perlu dipulihkan."
+    env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+      "$PY" -m mt5.local_gold_scheduler recover --state "$AGENT_DIR/agent-state.json" --confirm ;;
+  emergency)        cmd_emergency ;;
+  notify-start)     cmd_notify_start "${@:2}" ;;
+  account)          panel_py activate "${2:-}" && use_selected_account ;;
+  panel-status)     panel_py status ;;
+  demo-summary)     demo_py summary ;;
   demo-start)  cmd_demo_start ;;
   demo-pause)  demo_py pause ;;
   demo-resume) demo_py resume ;;
@@ -1172,5 +1288,5 @@ case "${1:-start}" in
   profile) cmd_profile "${2:-}" ;;
   profiles) profile_names ;;
   config) print -r -- "$CONFIG" ;;
-  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status|guide|mobile-guide [REVIEW HH:MM]|mobile-id|mobile-revoke|mobile-status]"; exit 2 ;;
+  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|continuous-start HOURS MAX 0|1 TF...|continuous-renew HOURS|continuous-status|monitor on|off [TF]|evidence|emergency|notify-start HOURS MESSAGES KIND...|panel-status|account ID|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status|guide|mobile-guide [REVIEW HH:MM]|mobile-id|mobile-revoke|mobile-status]"; exit 2 ;;
 esac

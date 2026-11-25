@@ -47,4 +47,4 @@ Refresh installs the app that belongs to the runtime and keeps the old one under
 ## Limits
 - A window is opened by the owner at this Mac; the page cannot start or extend one. The terminals' logins, charts and push settings are physical.
 - A terminal fault is the host's own wording; an unknown one shows the generic instruction.
-- Real handset delivery is not verified and needs its own one-message authorization. Background watching, VPS: later phases.
+- One handset test is verified (`CONTINUOUS_OPERATION_P4.md`); ongoing delivery needs its own authorization. Background watching, VPS: later phases.

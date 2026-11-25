@@ -180,3 +180,22 @@ def test_a_new_approval_starts_fresh_bounds_and_history_is_kept(tmp_path):
     events = [e for e in loop.state.document["history"] if e.get("event") == "SESSION_STARTED"]
     assert len(events) == 2
     assert any("MAX_MISSED_BARS" in str(e.get("reason")) for e in loop.state.document["history"])
+
+
+def test_a_closed_market_is_never_due_and_never_missed(tmp_path):
+    h = Harness(tmp_path)
+    h.approve("session-a", T0 - timedelta(minutes=5), minutes=24 * 60)
+    loop = h.scheduler()
+    assert h.tick(loop)["action"] == "CYCLED"
+    reopen = T0 + timedelta(minutes=59)
+    loop._closed = lambda moment: T0 + timedelta(minutes=5) < moment < reopen
+    for minutes in (15, 30, 45):
+        h.now = T0 + timedelta(minutes=minutes)
+        assert h.tick(loop)["reason"] == "MARKET_CLOSED"
+    h.now = T0 + timedelta(minutes=60)
+
+    assert h.tick(loop)["action"] == "CYCLED"
+    assert frame(loop)["missed_bars"] == 0 and frame(loop)["health"] == RUNNING
+    h.now = T0 + timedelta(minutes=90)  # an open candle nobody read is still missed
+    h.tick(loop)
+    assert frame(loop)["missed_bars"] == 1

@@ -188,6 +188,15 @@ def activate(candidate: Path, sha: str) -> None:
     print(f"PASS: runtime now uses {sha}; previous runtime retained at {previous}")
 
 
+def build_panel(candidate: Path) -> None:
+    """The control panel, compiled from this commit's own source into its own bundle."""
+    source = candidate / "launcher/macos/panel/VSignalPanel.swift"
+    if source.is_file():
+        subprocess.run(["/usr/bin/swiftc", "-O", "-parse-as-library", "-target",
+                        "arm64-apple-macos14.0", source, "-o",
+                        candidate / BUNDLE / "Contents/MacOS/VSignalPanel"], check=True)
+
+
 def install_app(candidate: Path) -> None:
     """The app that belongs to this runtime, so the two can never drift apart.
 
@@ -201,6 +210,8 @@ def install_app(candidate: Path) -> None:
         kept.parent.mkdir(mode=0o700, exist_ok=True)
         shutil.copytree(app, kept, symlinks=True)
     app.parent.mkdir(exist_ok=True)
+    # A running executable is replaced, never written into.
+    (app / "Contents/MacOS/VSignalPanel").unlink(missing_ok=True)
     shutil.copytree(source, app, symlinks=True, dirs_exist_ok=True)
     for extra in (path for path in app.rglob("*") if path.is_file()
                   and "__pycache__" not in path.parts
@@ -222,12 +233,14 @@ def main(sha: str) -> None:
     candidate = releases / f"{sha[:12]}-{datetime.now(UTC):%Y%m%dT%H%M%S}"
     candidate.mkdir(mode=0o700)
     paths = ["apps/web", "services/engine/app", "services/engine/pyproject.toml",
-             "mt5", "launcher/macos/python-pins.txt", "launcher/macos/VSignal.app"]
+             "mt5", "launcher/macos/python-pins.txt", "launcher/macos/VSignal.app",
+             "launcher/macos/panel"]
     archive = subprocess.run(["git", "-C", str(REPO), "archive", sha, *paths],
                              capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(candidate, filter="data")
     (candidate / "launcher/macos/VSignal.app").rename(candidate / BUNDLE)
+    build_panel(candidate)
     (candidate / "APPROVED_COMMIT").write_text(sha + "\n")
     print(f"Preparing approved commit {sha[:12]} in {candidate}", flush=True)
     python = shutil.which("python3.13")

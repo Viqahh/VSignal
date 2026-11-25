@@ -580,6 +580,7 @@ class Pipeline:
 
         return {"profile": os.environ.get("VSIGNAL_BROKER_PROFILE") or "default",
                 "terminal_fault": self.terminal_bridge.fault,
+                **self.terminal_bridge.observed(),
                 "mobile_gate": demo_terminal.HOST_MOBILE_SEND_AUTHORIZED,
                 "mobile_pairing": self.terminal_bridge.mobile_pairing}
 
@@ -775,6 +776,8 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 file=sys.stderr,
             )
+        from app.platform import market_hours
+
         scheduler = Scheduler(
             state,
             timeframes,
@@ -789,6 +792,9 @@ def main(argv: list[str] | None = None) -> int:
             bounds=bounds,
             limits=limits,
             observer=pipeline.observer,
+            closed=(lambda moment: market_hours.closed(args.mt5_files / "VSignalDemoState.json",
+                                                       moment))
+            if args.mt5_files is not None else lambda _moment: False,
         )
         scheduler.install_signals()
         outcome = scheduler.run(ticks=args.ticks)

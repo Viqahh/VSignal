@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.platform.alerts import (
+    OPTABLE,
     KINDS,
     OUTBOX,
     DeliveryFailed,
@@ -349,7 +351,7 @@ def _grant(**values):
 
     now = datetime.now(UTC)
     return SimpleNamespace(**{
-        "scope": "STUB", "grant_id": "cd" * 16, "valid_from_utc": now - timedelta(minutes=1),
+        "scope": "STUB", "grant_id": "cd" * 16, "max_messages": 1000, "kinds": tuple(OPTABLE), "valid_from_utc": now - timedelta(minutes=1),
         "valid_until_utc": now + timedelta(days=1), **values})
 
 
@@ -678,8 +680,10 @@ def test_gaps_expiry_recovery_and_the_optional_summary_come_from_the_journal():
     history = [cycle(0, "VERIFIED", "NO_TRADE"), cycle(15, "MISSED", "NONE"),
                cycle(30, "VERIFIED", "BUY"),
                cycle(45, "VERIFIED", "NO_TRADE", now - timedelta(days=1))]
-    journal = SimpleNamespace(cycle_history=lambda limit: history[:limit])
     import tempfile
+
+    journal = SimpleNamespace(cycle_history=lambda limit: history[:limit],
+                              path=Path(tempfile.mkdtemp()) / "journal-M15.db")
 
     store = Store(Path(tempfile.mkdtemp()) / "platform.db")
     outbox = Outbox(store.open)
@@ -693,6 +697,86 @@ def test_gaps_expiry_recovery_and_the_optional_summary_come_from_the_journal():
     observed_cycle(journal, "M15", bar, {**result, "cycle": "DUPLICATE"}, now, outbox=outbox,
                    user_id="u1", emit=lambda **event: seen.append(event["kind"]))
     assert seen == []
+
+
+def test_a_candle_the_broker_was_closed_for_is_not_reported_as_missed():
+    import tempfile
+    from types import SimpleNamespace
+
+    from app.platform.alert_events import observed_cycle
+
+    # Sunday 23:15 UTC: the published week opens Monday 01:01 at UTC+2.
+    now = datetime(2026, 1, 4, 23, 15, tzinfo=UTC)
+    bar = now - timedelta(minutes=15)
+    history = [{"bar_open_utc": (bar - timedelta(minutes=15 * n)).isoformat(),
+                "verification": "MISSED", "direction": "NONE", "recorded_utc": now.isoformat()}
+               for n in range(1, 90)]
+    folder = Path(tempfile.mkdtemp())
+    (folder / "mt5-demo-state.json").write_text(json.dumps({
+        "broker_utc_offset_seconds": 7200, "symbol_spec": {"sessions": "MON:3660-86340;"}}))
+    seen = []
+    store = Store(folder / "platform.db")
+    observed_cycle(SimpleNamespace(cycle_history=lambda limit: history[:limit],
+                                   path=folder / "journal-M15.db"), "M15", bar,
+                   {"cycle": "RECORDED", "verification": "BROKER_VERIFIED",
+                    "direction": "NO_TRADE"}, now, outbox=Outbox(store.open), user_id="u1",
+                   emit=lambda **event: seen.append(event["kind"]))
+    assert seen == []
+
+
+def test_a_bounded_alert_grant_releases_only_its_kinds_and_count_after_a_confirmed_test(
+        tmp_path, monkeypatch):
+    from app.platform.mobile_grant import MobileAlertsGrant
+
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    store, user, _ = _store_account(tmp_path)
+    now = datetime.now(UTC)
+    device = "vsignal-test-device-0123456789"
+    store.redeem_enrollment(store.create_enrollment(user, "mac", now), device, now)
+    agent = store.agents(user, now)[0]["agent_id"]
+    queue = MobileOutbox(store.open)
+    queue.pair(user, {"id_hash": "x", "id_suffix": "YZ", "agent_id": agent}, now)
+    pairing = store.settings(user)["mobile:pairing_id"]
+    for kind in ("BROKER_SIGNAL_OBSERVED", "KILL_SWITCH_ENGAGED"):
+        store.set_setting(user, f"alert:{kind}", "ON")
+    grant = MobileAlertsGrant(
+        scope="MOBILE_ALERTS_BOUNDED", grant_id="ab" * 16, review_id="ALERTS-0001", user_id=user,
+        device_id=device, account_binding="cd" * 16, account_masked="****123",
+        valid_from_utc=now - timedelta(minutes=1), valid_until_utc=now + timedelta(hours=8),
+        max_messages=2, kinds=("BROKER_SIGNAL_OBSERVED",))
+    put = lambda n, kind: queue.prepare(user, n, kind, "x", now, pairing_id=pairing)  # noqa: E731
+    put(1, "BROKER_SIGNAL_OBSERVED")
+    put(2, "KILL_SWITCH_ENGAGED")
+    lease = lambda: queue.lease(user, agent, pairing, now, grant)  # noqa: E731
+    assert lease() == []  # nothing but a test before the handset is confirmed
+    put(3, "MOBILE_TEST")
+    assert [row["alert_id"] for row in lease()] == [3]
+    queue.receipt(user, agent, 3, True, now, pairing_id=pairing)
+    assert lease() == []
+    assert queue.confirm_test(user, 3, now)
+    assert [row["alert_id"] for row in lease()] == [1]  # never the kind the owner did not name
+    queue.receipt(user, agent, 1, True, now, pairing_id=pairing)
+    put(4, "BROKER_SIGNAL_OBSERVED")
+    assert lease() == []  # the count is spent
+
+
+@pytest.mark.parametrize("change", [
+    {"max_messages": 51}, {"kinds": ()}, {"kinds": ("MOBILE_TEST",)}, {"scope": "MOBILE_TEST_ONLY"},
+    {"hours": 25}])
+def test_an_alert_grant_is_bounded(change):
+    from pydantic import ValidationError
+
+    from app.platform.mobile_grant import MobileAlertsGrant
+
+    now = datetime.now(UTC)
+    hours = change.pop("hours", 24)
+    with pytest.raises(ValidationError):
+        MobileAlertsGrant(**{
+            "scope": "MOBILE_ALERTS_BOUNDED", "grant_id": "ab" * 16, "review_id": "ALERTS-0001",
+            "user_id": "ab" * 16, "device_id": "vsignal-test-device", "account_binding": "cd" * 16,
+            "account_masked": "****123", "valid_from_utc": now,
+            "valid_until_utc": now + timedelta(hours=hours), "max_messages": 1,
+            "kinds": ("BROKER_SIGNAL_OBSERVED",), **change})
 
 
 def test_a_repeated_candle_is_not_reported_as_degraded(account):

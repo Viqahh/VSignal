@@ -111,6 +111,7 @@ BAR_ALREADY_HANDLED = "BAR_ALREADY_HANDLED"
 # due inside the session.
 SESSION_START_FRESH_SECONDS = 60
 NO_BAR_YET = "NO_BAR_YET"
+MARKET_CLOSED = "MARKET_CLOSED"
 SHUTDOWN_SIGNAL = "SHUTDOWN_SIGNAL"
 HEARTBEAT_STALE = "HEARTBEAT_STALE"
 STATE_UNREADABLE = "STATE_UNREADABLE"
@@ -176,7 +177,7 @@ EVENT_SESSION = "SESSION_STARTED"
 # scheduler and not a transition. Without this the ring would fill with the
 # churn between them — three entries a candle, the whole ring spent in an
 # afternoon — and the faults worth keeping would be pushed out by it.
-IDLE_REASONS = (WAITING_FOR_BOUNDARY, BAR_ALREADY_HANDLED, NO_BAR_YET)
+IDLE_REASONS = (WAITING_FOR_BOUNDARY, BAR_ALREADY_HANDLED, NO_BAR_YET, MARKET_CLOSED)
 MAX_POLICY_BYTES = 4096
 # A policy file states a window; these are the only fields this module reads,
 # and it reads them to decide whether to run at all, never to compare prices.
@@ -586,6 +587,7 @@ class Scheduler:
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         observer: Callable[[dict], None] | None = None,
+        closed: Callable[[datetime], bool] = lambda _moment: False,
     ):
         self.timeframes = tuple(timeframes)
         if not self.timeframes or any(frame not in WINDOWS for frame in self.timeframes):
@@ -628,6 +630,9 @@ class Scheduler:
         # raises is discarded here, because a reporting failure must not be able
         # to stop monitoring. Recording its own failures is its business.
         self._observer = observer
+        # Whether the broker's own published sessions say the market is closed at
+        # an instant. Unknown is open: an unexplained gap stays a missed candle.
+        self._closed = closed
         self.stopping = ""
         for frame in self.timeframes:
             self.state.document["timeframes"].setdefault(frame, _blank(frame))
@@ -811,6 +816,11 @@ class Scheduler:
             self._set(frame, *self._idle(frame, WAITING_FOR_BOUNDARY))
             return {"action": "WAITING", "reason": WAITING_FOR_BOUNDARY}
         due_at = bar + period(timeframe) + timedelta(seconds=self.limits.grace_seconds)
+        if self._closed(due_at):
+            # The broker is closed when this candle would be read, so there is no
+            # current price to verify it against. It was never due.
+            self._set(frame, *self._idle(frame, MARKET_CLOSED))
+            return {"action": "SKIPPED", "reason": MARKET_CLOSED}
         if now < due_at:
             self._set(frame, *self._idle(frame, WAITING_FOR_BOUNDARY))
             return {
@@ -870,7 +880,13 @@ class Scheduler:
         """Count the candles nobody cycled. They are never back-filled."""
         if handled is None:
             return 0
-        gap = int((bar - handled) / period(timeframe)) - 1
+        step = period(timeframe)
+        gap = int((bar - handled) / step) - 1
+        grace = timedelta(seconds=self.limits.grace_seconds)
+        # A market week is at most 672 M15 candles; a longer gap is counted whole.
+        if 0 < gap <= 2000:
+            gap = sum(not self._closed(handled + (n + 1) * step + grace)
+                      for n in range(1, gap + 1))
         if gap <= 0:
             return 0
         frame["missed_bars"] = int(frame.get("missed_bars", 0)) + gap
