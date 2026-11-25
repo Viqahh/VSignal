@@ -707,7 +707,7 @@ def main(argv: list[str] | None = None) -> int:
         login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
         terminal_bridge = TerminalBridge(
             backend, args.mt5_files, binding, login,
-            mobile_id=os.environ.get("VSIGNAL_MT5_MOBILE_ID", ""),
+            mobile_state=args.state.parent,
             # The host's own copy of the native session grant, written by the launcher.
             session_path=args.state.parent / "demo-execution-session.json",
         )

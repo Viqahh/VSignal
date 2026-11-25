@@ -343,6 +343,24 @@ def test_a_silent_host_raises_nothing_while_the_account_is_not_monitoring(accoun
 # --- handset delivery: every external step below is the test's own stand-in ----
 
 
+def _grant(**values):
+    """A stand-in wider than any real grant, so the queue rules are tested on their own."""
+    from types import SimpleNamespace
+
+    now = datetime.now(UTC)
+    return SimpleNamespace(**{
+        "scope": "STUB", "grant_id": "cd" * 16, "valid_from_utc": now - timedelta(minutes=1),
+        "valid_until_utc": now + timedelta(days=1), **values})
+
+
+def _open(monkeypatch, account=None):
+    """Both the static gate and the owner's grant, stubbed on for one test."""
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    if account is not None:
+        monkeypatch.setattr("app.api.platform._mobile_grant",
+                            lambda _ws, _now: (_grant(device_id=account.device), ""))
+
+
 def _agent(account, path, body=None):
     return account.client.request(
         "GET" if body is None else "POST", f"/api/platform/agent/mobile/{path}", json=body,
@@ -384,9 +402,7 @@ def _queue(connect, user="u", agent="a"):
 
 
 def _paired_and_verified(account, monkeypatch) -> dict:
-    from app.platform import alerts as mobile
-
-    monkeypatch.setattr(mobile, "MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch, account)
     assert account.post(
         "/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"}).status_code == 200
     account.heartbeat()
@@ -663,7 +679,7 @@ def test_a_repeated_candle_is_not_reported_as_degraded(account):
 
 
 def test_stale_ambiguous_and_retryable_messages(outbox: Outbox, monkeypatch):
-    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch)
     queue, pairing = _queue(outbox._connect)
     now = datetime.now(UTC)
     # Stale: a signal whose candle has passed, or an event found late, never leaves.
@@ -673,33 +689,33 @@ def test_stale_ambiguous_and_retryable_messages(outbox: Outbox, monkeypatch):
                          occurred=now - timedelta(hours=1)) == "EXPIRED"
     assert queue.prepare("u", 3, "SIGNAL_ELIGIBLE", "M15 BUY", now, pairing_id=pairing,
                          expires=now + timedelta(minutes=2)) == "HELD"
-    assert queue.lease("u", "a", pairing, now + timedelta(minutes=2)) == []
+    assert queue.lease("u", "a", pairing, now + timedelta(minutes=2), _grant()) == []
     # A row from before expiry existed is never treated as current.
     with outbox._connect() as db:
         db.execute("INSERT INTO mobile_prepared (user_id, alert_id, created_utc, message, state) "
                    "VALUES ('u', 4, ?, 'VSignal · old', 'HELD')", (now.isoformat(),))
-    assert queue.lease("u", "a", pairing, now) == []
+    assert queue.lease("u", "a", pairing, now, _grant()) == []
     # Critical first; one in flight; a lost answer is unknown and is never sent again.
     queue.prepare("u", 5, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing)
     queue.prepare("u", 6, "KILL_SWITCH_ENGAGED", "Kill switch", now, pairing_id=pairing)
-    assert queue.lease("u", "a", pairing, now)[0]["alert_id"] == 6
-    assert MobileOutbox(outbox._connect).lease("u", "a", pairing, now) == []  # restart
+    assert queue.lease("u", "a", pairing, now, _grant())[0]["alert_id"] == 6
+    assert MobileOutbox(outbox._connect).lease("u", "a", pairing, now, _grant()) == []  # restart
     later = now + timedelta(minutes=6)
-    assert queue.lease("u", "a", pairing, later)[0]["alert_id"] == 5
+    assert queue.lease("u", "a", pairing, later, _grant())[0]["alert_id"] == 5
     with pytest.raises(ValueError):
         queue.receipt("u", "other", 6, True, later, pairing_id=pairing)
     assert queue.receipt("u", "a", 6, False, later, code=4518, pairing_id=pairing) == "FAILED_NO_RETRY"
     # Definitely not sent: bounded retries, each a new attempt, never early.
     for attempt in (1, 2):
         assert queue.receipt("u", "a", 5, False, later, attempt=attempt, code=4518, pairing_id=pairing) == "HELD"
-        assert queue.lease("u", "a", pairing, later) == []
+        assert queue.lease("u", "a", pairing, later, _grant()) == []
         later += timedelta(minutes=attempt, seconds=1)
-        assert queue.lease("u", "a", pairing, later)[0]["attempt"] == attempt + 1
+        assert queue.lease("u", "a", pairing, later, _grant())[0]["attempt"] == attempt + 1
     assert queue.receipt("u", "a", 5, False, later, attempt=3, code=4518, pairing_id=pairing) == "FAILED_NO_RETRY"
 
 
 def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outbox, monkeypatch):
-    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch)
     queue, pairing = _queue(outbox._connect)
     now = datetime.now(UTC)
 
@@ -716,7 +732,7 @@ def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outb
     # Dispatch stays under the terminal's ten calls a minute.
     sent = 0
     for _ in range(15):
-        for row in queue.lease("u", "a", pairing, now):
+        for row in queue.lease("u", "a", pairing, now, _grant()):
             sent += 1
             queue.receipt("u", "a", row["alert_id"], True, now, pairing_id=pairing)
     assert sent == 6
@@ -778,7 +794,7 @@ def _pair(account, metaquotes_id):
 
 
 def test_an_old_pairings_answer_never_authorizes_the_new_one(account, monkeypatch):
-    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch, account)
     account.enroll_agent()
     _pair(account, "ABCD1234")
     account.heartbeat()
@@ -807,7 +823,7 @@ def test_an_old_pairings_answer_never_authorizes_the_new_one(account, monkeypatc
 
 
 def test_a_not_sent_answer_after_revocation_is_not_queued_again(account, monkeypatch):
-    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch, account)
     account.enroll_agent()
     _pair(account, "ABCD1234")
     account.heartbeat()
@@ -847,27 +863,27 @@ def test_a_changed_choice_wins_over_a_queued_message(account, monkeypatch, chang
 
 
 def test_a_choice_changed_outside_the_api_still_stops_the_lease(outbox: Outbox, monkeypatch):
-    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch)
     queue, pairing = _queue(outbox._connect)
     now = datetime.now(UTC)
     queue.prepare("u", 1, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing)
     with outbox._connect() as db:
         db.execute("UPDATE user_settings SET value='OFF' WHERE key='alert:EXECUTION_FILLED'")
-    assert queue.lease("u", "a", pairing, now) == []
+    assert queue.lease("u", "a", pairing, now, _grant()) == []
     with outbox._connect() as db:
         assert db.execute("SELECT state FROM mobile_prepared").fetchone()[0] == "REVOKED"
         db.execute("UPDATE agents SET revoked=1")
     queue.prepare("u", 2, "KILL_SWITCH_ENGAGED", "Kill", now, pairing_id=pairing)
-    assert queue.lease("u", "a", pairing, now) == []
+    assert queue.lease("u", "a", pairing, now, _grant()) == []
 
 
 def test_checking_a_message_leases_nothing_and_ends_with_its_lease(outbox: Outbox, monkeypatch):
-    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    _open(monkeypatch)
     queue, pairing = _queue(outbox._connect)
     now = datetime.now(UTC)
     for i in (1, 2):
         queue.prepare("u", i, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing)
-    queue.lease("u", "a", pairing, now)
+    queue.lease("u", "a", pairing, now, _grant())
     late = now + timedelta(minutes=6)
     for moment, expected in ((now, True), (late, False), (late, False)):
         assert MobileOutbox(outbox._connect).valid("u", "a", pairing, 1, 1, moment) is expected
@@ -875,7 +891,7 @@ def test_checking_a_message_leases_nothing_and_ends_with_its_lease(outbox: Outbo
         states = [row[0] for row in db.execute("SELECT state FROM mobile_prepared ORDER BY 1")]
     assert states == ["DISPATCHED", "HELD"]  # the check moved neither
     # After a restart the lease has lapsed: unknown, and only a late answer settles it.
-    assert queue.lease("u", "a", pairing, late)[0]["alert_id"] == 2
+    assert queue.lease("u", "a", pairing, late, _grant())[0]["alert_id"] == 2
     assert not queue.valid("u", "a", pairing, 1, 1, late)
     assert queue.receipt("u", "a", 1, True, late,
                          pairing_id=pairing) == "TERMINAL_ACCEPTED_UNVERIFIED"
@@ -966,3 +982,132 @@ def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(tmp_
     text = mobile_message(row["kind"], row["subject"], evidence="MONITORING_ONLY", occurred=now)
     assert text == ("VSignal · PEMANTAUAN SAJA · XAUUSD.x M15 BUY teramati, bukan izin eksekusi"
                     " · 05/01 10:16 WIB")
+
+
+# --- the owner's native one-message authorization ---------------------------------
+
+
+def _native(workspace, monkeypatch, now, **values):
+    """A real grant file and a matching read-only session, as the launcher writes them."""
+    import json
+    from types import SimpleNamespace
+
+    from app.platform import mobile_grant
+    from app.platform import workspace as module
+
+    body = dict(scope="MOBILE_TEST_ONLY", grant_id="ef" * 16, review_id="review-0001",
+                user_id=workspace.user_id, device_id="device-0123456789",
+                account_binding="ab" * 16, account_masked="****123",
+                valid_from_utc=now.isoformat(),
+                valid_until_utc=(now + timedelta(minutes=30)).isoformat(), max_messages=1)
+    body.update(values)
+    path = workspace.root / mobile_grant.NAME
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    os.write(fd, json.dumps(body).encode())
+    os.close(fd)
+    session = SimpleNamespace(account_binding="ab" * 16, device_id="device-0123456789",
+                              current=lambda _now: True)
+    monkeypatch.setattr(module.Workspace, "read_only_full_book_approval", lambda _self: session)
+    return path, session
+
+
+def test_the_native_grant_is_bound_bounded_and_refused_beside_orders(tmp_path, monkeypatch):
+    from app.platform import demo_bridge, mobile_grant
+
+    _, user, workspace = _store_account(tmp_path)
+    now = datetime.now(UTC)
+    ledger = workspace.store()
+    ledger.set_killed(True)
+    assert mobile_grant.permitted(workspace, now) == (None, "NO_GRANT")  # default OFF
+    path, session = _native(workspace, monkeypatch, now)
+
+    def why(at=now):
+        return mobile_grant.permitted(workspace, at)[1]
+
+    assert why() == ""
+    assert why(now - timedelta(seconds=1)) == why(now + timedelta(minutes=30)) == "NOT_CURRENT"
+    path.chmod(0o644)
+    assert why() == "NO_GRANT"
+    for bad in ({"valid_until_utc": (now + timedelta(minutes=31)).isoformat()},
+                {"max_messages": 2}, {"scope": "ANY"}, {"extra": 1}):
+        _native(workspace, monkeypatch, now, **bad)
+        assert why() == "NO_GRANT"
+    _native(workspace, monkeypatch, now, user_id="f" * 32)
+    assert why() == "BINDING_MISMATCH"
+    path, session = _native(workspace, monkeypatch, now)
+    session.account_binding = "cd" * 16
+    assert why() == "NO_READ_ONLY_SESSION"
+    session.account_binding = "ab" * 16
+    for name in mobile_grant.ORDER_CONSTANTS:
+        with monkeypatch.context() as patch:
+            patch.setattr(demo_bridge, name, True)
+            assert why() == "ORDER_CAPABILITY_PRESENT"
+    for order in (workspace.demo_approval_path(), workspace.demo_session_grant_path()):
+        order.write_text("{}")
+        assert why() == "ORDER_CAPABILITY_PRESENT"
+        order.unlink()
+    ledger.set_killed(False)
+    assert why() == "EXECUTION_NOT_OFF"
+    ledger.set_killed(True)
+    assert why() == ""
+    path.unlink()  # revoked
+    assert why() == "NO_GRANT"
+
+
+def test_a_grant_releases_one_test_once_across_restarts(outbox: Outbox, monkeypatch):
+    _open(monkeypatch)
+    queue, pairing = _queue(outbox._connect)
+    now = datetime.now(UTC)
+    grant = _grant(scope="MOBILE_TEST_ONLY", valid_until_utc=now + timedelta(minutes=2))
+    queue.prepare("u", 1, "KILL_SWITCH_ENGAGED", "Kill", now, pairing_id=pairing)
+    queue.prepare("u", 2, "MOBILE_TEST", "Notification test", now, pairing_id=pairing)
+    queue.prepare("u", 3, "MOBILE_TEST", "Notification test", now, pairing_id=pairing)
+    row, = queue.lease("u", "a", pairing, now, grant)
+    # Only a test, even though the handset was confirmed; and never past the grant's end.
+    assert row["alert_id"] == 2 and row["expires_epoch"] <= grant.valid_until_utc.timestamp()
+    # A certainly-unsent answer may retry the same message; a second one never leaves.
+    queue.receipt("u", "a", 2, False, now, pairing_id=pairing, code=4518)
+    later = now + timedelta(seconds=61)
+    again, = MobileOutbox(outbox._connect).lease("u", "a", pairing, later, grant)
+    assert (again["alert_id"], again["attempt"]) == (2, 2)
+    queue.receipt("u", "a", 2, True, later, pairing_id=pairing, attempt=2)
+    for _ in range(2):
+        assert MobileOutbox(outbox._connect).lease("u", "a", pairing, later, grant) == []
+    # A test queued before the window opened does not count as asked for in it.
+    fresh = _grant(scope="MOBILE_TEST_ONLY", grant_id="aa" * 16, valid_from_utc=later)
+    assert queue.lease("u", "a", pairing, later, fresh) == []
+
+
+def test_without_the_native_grant_every_mobile_route_stays_closed(account, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    account.enroll_agent()
+    _pair(account, "ABCD1234")
+    account.heartbeat()
+    ready = account.dashboard()["alerts"]["readiness"]
+    assert ready["grant_refusal"] == "NO_GRANT" and not ready["can_test"]
+    assert account.post("/alerts/mobile/test").status_code == 409
+    assert _agent(account, "status").json() == {"state": "DISABLED"}
+    assert _agent(account, "lease", {"pairing_id": "ab" * 16}).json() == {"alerts": []}
+    assert not _valid(account, {"alert_id": 1, "attempt": 1, "pairing_id": "ab" * 16})
+    # No route writes a grant.
+    from app.main import app
+
+    assert not [path for path in app.openapi()["paths"] if "grant" in path]
+    root = Path(__file__).resolve().parents[2] / "app"
+    writers = [path.name for path in root.rglob("*.py") if "mobile-test-grant" in path.read_text()]
+    assert writers == ["mobile_grant.py"] and "write" not in (
+        root / "platform/mobile_grant.py").read_text().lower().replace("written", "")
+
+
+def test_one_test_per_grant_and_only_on_its_own_host(account, monkeypatch):
+    _open(monkeypatch, account)
+    account.enroll_agent()
+    _pair(account, "ABCD1234")
+    account.heartbeat()
+    assert account.post("/alerts/mobile/test").status_code == 200
+    assert account.post("/alerts/mobile/test").status_code == 429
+    monkeypatch.setattr("app.api.platform._mobile_grant",
+                        lambda _ws, _now: (_grant(device_id="another-device-0000"), ""))
+    assert _agent(account, "status").json() == {"state": "DISABLED"}
+    assert _agent(account, "lease", {"pairing_id": "ab" * 16}).json() == {"alerts": []}

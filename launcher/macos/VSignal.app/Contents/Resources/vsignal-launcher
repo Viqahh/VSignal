@@ -217,7 +217,7 @@ check_demo_only_authorization() {
   # the owner's own approval file. Refuses on anything it cannot confirm.
   (( AUTHORIZED )) || return 0
   local report
-  report=$(runtime_send_gates)
+  report=$(runtime_send_gates) || fail "Could not establish the runtime's send gates:\n$report"
   print -r -- "$report" | grep -qE '^(MOBILE_SEND_AUTHORIZED|HOST_MOBILE_SEND_AUTHORIZED)=True' \
     && fail "The runtime has a mobile send gate armed. This launcher does not start handset pushes."
   local verdict
@@ -230,21 +230,9 @@ check_demo_only_authorization() {
   log "authorization confirmed: Demo-only, account-bound, and still inside its own window"
 }
 
-runtime_send_gates() {  # what the runtime's own source says, read-only
+runtime_send_gates() {  # what the runtime's own source says, read-only; fails on any doubt
   env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
-    "$PY" -c 'from app.platform import demo_bridge as b
-import mt5.demo_terminal as t, mt5.vsignal_agent as a
-for name, value in (("DEMO_SEND_AUTHORIZED", b.DEMO_SEND_AUTHORIZED),
-                    ("DEMO_SMOKE_SEND_REVIEW_ID", b.DEMO_SMOKE_SEND_REVIEW_ID),
-                    ("MOBILE_SEND_AUTHORIZED", getattr(b, "MOBILE_SEND_AUTHORIZED", False)),
-                    ("HOST_DEMO_COMMAND_AUTHORIZED", t.HOST_DEMO_COMMAND_AUTHORIZED),
-                    ("HOST_DEMO_SMOKE_REVIEW_ID", t.HOST_DEMO_SMOKE_REVIEW_ID),
-                    ("DEMO_UAT_SEND_REVIEW_ID", getattr(b, "DEMO_UAT_SEND_REVIEW_ID", "")),
-                    ("HOST_DEMO_UAT_REVIEW_ID", getattr(t, "HOST_DEMO_UAT_REVIEW_ID", "")),
-                    ("HOST_MOBILE_SEND_AUTHORIZED", t.HOST_MOBILE_SEND_AUTHORIZED),
-                    ("REAL_CAPTURE_AUTHORIZED", a.REAL_CAPTURE_AUTHORIZED),
-                    ("REAL_ACCOUNT_EXPORT_AUTHORIZED", a.REAL_ACCOUNT_EXPORT_AUTHORIZED)):
-    print(f"{name}={value!r}")' 2>&1
+    "$PY" "$RES/send_gates.py" "$RUNTIME" 2>&1
 }
 
 check_runtime_sending_off() {
@@ -271,6 +259,10 @@ check_demo_capable_cold_start() {
   # owner starts a native session and arms entries inside it.
   local armed="$1" other verdict rc
   other=$(print -r -- "$armed" | grep -vE '^(DEMO_SEND_AUTHORIZED|HOST_DEMO_COMMAND_AUTHORIZED)=True$')
+  if [[ "$other" == "$armed" ]]; then
+    check_mobile_capable_start "$armed"
+    return 0
+  fi
   [[ -n "$other" ]] && fail "The runtime has an execution gate armed in its own source:\n$armed\nNothing was started."
   [[ "$VSIGNAL_MT5_DEMO_BRIDGE" == "readonly" && "$VSIGNAL_MT5_DEMO_BINDING" =~ '^[0-9a-f]{32}$' && "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] \
     || fail "A Demo-capable runtime needs VSIGNAL_MT5_DEMO_BRIDGE=readonly with VSIGNAL_MT5_DEMO_BINDING and VSIGNAL_MT5_DEMO_LOGIN. Nothing was started."
@@ -281,6 +273,21 @@ check_demo_capable_cold_start() {
   print -r -- "$verdict" | sed 's/^/[demo-capable] /'
   (( rc == 0 )) || fail "A Demo-capable runtime starts only with the owner's current Demo execution policy for this account. Nothing was started:\n$verdict"
   log "Demo-capable runtime: kill switch engaged, no grant; native sessions only"
+  return 0
+}
+
+check_mobile_capable_start() {
+  # A mobile-capable build starts only with both mobile constants on, no order gate
+  # of any kind, and the owner's own native one-message authorization (scheduled or
+  # current). It claims no order authorization and the kill switch stays engaged.
+  local armed="$1" verdict rc
+  [[ "$(print -r -- "$armed" | sort)" == $'HOST_MOBILE_SEND_AUTHORIZED=True\nMOBILE_SEND_AUTHORIZED=True' ]] \
+    || fail "The runtime has an execution gate armed, or inconsistent mobile gates:\n$armed\nNothing was started."
+  verdict=$(mobile_py verify-start 2>&1)
+  rc=$?
+  print -r -- "$verdict" | sed 's/^/[mobile-capable] /'
+  (( rc == 0 )) || fail "A mobile-capable runtime starts only with the owner's one-message authorization. Nothing was started:\n$verdict"
+  log "mobile-capable runtime: one test message at most, kill switch engaged, no order capability"
   return 0
 }
 
@@ -620,6 +627,7 @@ cmd_status() {
   print -r -- "bridge  demo book publication  $VSIGNAL_MT5_DEMO_BRIDGE"
   print -r -- "session read-only monitoring   $(session_line)"
   print -r -- "demo    execution session      $(demo_line)"
+  print -r -- "mobile  one-message test       $(mobile_line)"
   print -r -- "exec    ${VSIGNAL_EXECUTION_AUTHORIZATION:-OFF (no authorization configured)}"
   print -r -- "logs    $LOGDIR"
   print -r -- "note    'not ours' means this launcher did not start it; stop only ever"
@@ -631,6 +639,9 @@ cmd_stop() {
   # Positions and uncertain intents stay tracked; nothing is closed here.
   demo_session_active && { demo_py end --reason STOP_VSIGNAL >/dev/null 2>&1 \
     || log "Demo session end reported a problem; the cutoff remains as fallback"; }
+  # An open mobile test ends with it; one that has not opened yet survives a restart.
+  mobile_open && { mobile_py revoke --reason STOP_VSIGNAL >/dev/null 2>&1 \
+    || log "mobile test revocation reported a problem; the cutoff remains as fallback"; }
   stop_one agent
   stop_one web
   stop_one engine
@@ -745,6 +756,66 @@ demo_py() {  # the Demo execution session module, same environment as session_py
     "$PY" "$RES/demo_session.py" "$@"
 }
 
+mobile_py() {  # the one-message mobile authorization, same environment as session_py
+  env $SCRUB -C "$RUNTIME" \
+    PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    VSIGNAL_PLATFORM_ENABLED=true \
+    VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+    VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+    VSIGNAL_STATE_DIR="$STATE" VSIGNAL_SUPPORT="$SUPPORT" \
+    VSIGNAL_MT5_FILES="$VSIGNAL_MT5_FILES" \
+    VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
+    VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
+    VSIGNAL_EXECUTION_AUTHORIZATION="$VSIGNAL_EXECUTION_AUTHORIZATION" \
+    "$PY" "$RES/mobile_uat.py" "$@"
+}
+
+mobile_line() {
+  [[ -f "$SUPPORT/mobile-test.json" ]] || { print -r -- "none"; return 0 }
+  mobile_py status 2>/dev/null | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["line"])' 2>/dev/null \
+    || print -r -- "unknown"
+}
+
+mobile_open() {  # an authorization whose state cannot be read counts as open
+  [[ -f "$SUPPORT/mobile-test.json" ]] || return 1
+  [[ "$(mobile_py status 2>/dev/null)" != *'"open": false'* ]]
+}
+
+mobile_alert() {  # $1 refusal text, already free of input
+  log "mobile test: $1"
+  (( GUI )) && osascript -e "display alert \"MT5 Mobile test\" message \"${1//\"/'}\"" >/dev/null 2>&1
+}
+
+cmd_mobile_authorize() {  # the owner's own words at this Mac; no route reaches this
+  local review="${1:-}" start="${2:-}" out
+  if (( GUI )); then
+    review=$(osascript -e 'text returned of (display dialog "Review id for ONE MT5 Mobile test message (8-64 characters). No order sending is authorized." default answer "" with title "VSignal" buttons {"Cancel", "Continue"} default button "Cancel")' 2>/dev/null) || return 1
+    start=$(osascript -e 'text returned of (display dialog "Window start, HH:MM today (or now). It closes by itself 30 minutes later." default answer "now" with title "VSignal" buttons {"Cancel", "Authorize one message"} default button "Cancel")' 2>/dev/null) || return 1
+  fi
+  out=$(mobile_py authorize --review "$review" --start "$start" 2>&1) || { mobile_alert "not authorized: $out"; return 1 }
+  note "MT5 Mobile: $(mobile_line). Orders stay off."
+}
+
+cmd_mobile_id() {  # hidden input piped straight to the module: no variable, argument or log
+  local out
+  running agent || { mobile_alert "start the read-only monitoring session first"; return 1 }
+  if (( GUI )); then
+    out=$(osascript -e 'text returned of (display dialog "Your MetaQuotes ID (from the MT5 app on your phone). It is not stored." default answer "" with hidden answer with title "VSignal" buttons {"Cancel", "Use once"} default button "Cancel")' 2>/dev/null | mobile_py enter-id 2>&1)
+  else
+    print -n -- "MetaQuotes ID (hidden): "
+    out=$(stty -echo 2>/dev/null; head -n 1 | mobile_py enter-id 2>&1)
+    stty echo 2>/dev/null; print
+  fi
+  [[ "$out" == *'"accepted": true'* ]] || { mobile_alert "ID not used: $out"; return 1 }
+  note "MetaQuotes ID taken by the host for this window only."
+}
+
+cmd_mobile_revoke() {
+  mobile_py revoke --reason OWNER_REVOKED >/dev/null 2>&1 \
+    && note "Mobile test authorization, ID and pairing removed. A message already sent cannot be recalled." \
+    || mobile_alert "revocation reported a problem; see mobile-test.log"
+}
+
 demo_unresolved() {  # a session order still needs broker evidence: reconcile after a restart
   demo_py unresolved >/dev/null 2>&1
 }
@@ -826,8 +897,8 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
 
 cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher.log)
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
-    local choice prompt="VSignal is running. Read-only monitoring: $(session_line). Demo execution: $(demo_line)."
-    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
+    local choice prompt="VSignal is running. Read-only monitoring: $(session_line). Demo execution: $(demo_line). Mobile test: $(mobile_line)."
+    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Authorize one mobile test\", \"Enter MetaQuotes ID\", \"Revoke mobile test\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
     case "$choice" in
       "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
       "Start read-only monitoring session") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
@@ -837,6 +908,9 @@ cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher
       "Resume Demo entries") demo_py resume >/dev/null 2>&1 && note "Demo entries resumed for this session." ;;
       "End Demo execution session") demo_py end --reason OWNER_ENDED >/dev/null 2>&1 && note "Demo session ended: grants removed, kill switch on. Open positions are not closed." ;;
       "Show execution session status") osascript -e "display dialog \"Demo execution: $(demo_line)\" buttons {\"OK\"} with title \"VSignal\"" >/dev/null 2>&1 ;;
+      "Authorize one mobile test") cmd_mobile_authorize ;;
+      "Enter MetaQuotes ID") cmd_mobile_id ;;
+      "Revoke mobile test") cmd_mobile_revoke ;;
       "Stop VSignal") cmd_stop ;;
     esac
     exit 0
@@ -855,7 +929,7 @@ if [[ "${1:-start}" == "gui" ]]; then
 fi
 load_config
 case "${1:-start}" in
-  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end) acquire_lock ;;
+  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-authorize|mobile-id|mobile-revoke) acquire_lock ;;
 esac
 case "${1:-start}" in
   start)  cmd_start ;;
@@ -871,6 +945,10 @@ case "${1:-start}" in
   demo-resume) demo_py resume ;;
   demo-end)    demo_py end --reason OWNER_ENDED ;;
   demo-status) demo_line ;;
+  mobile-authorize) cmd_mobile_authorize "${2:-}" "${3:-now}" ;;
+  mobile-id)        cmd_mobile_id ;;
+  mobile-revoke)    cmd_mobile_revoke ;;
+  mobile-status)    mobile_line ;;
   config) print -r -- "$CONFIG" ;;
-  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status]"; exit 2 ;;
+  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status|mobile-authorize REVIEW [HH:MM|now]|mobile-id|mobile-revoke|mobile-status]"; exit 2 ;;
 esac

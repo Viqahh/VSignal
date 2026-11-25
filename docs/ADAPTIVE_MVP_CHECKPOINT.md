@@ -64,14 +64,14 @@ live order, UAT/runtime, credential or owner-policy change.
 | 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
 | 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
 | 17 | Strategy Intelligence MVP: next roadmap phase after 14 | not started | owner authorization |
-| 18 | Smart Alerts, including MT5 Mobile sending | P1 OFFLINE_READY in PR review (25 Nov 2026), not LIVE_VERIFIED; sending off: `SMART_ALERTS_P1.md` | owner: review, then UAT |
+| 18 | Smart Alerts, including MT5 Mobile sending | P1 merged and installed, not LIVE_VERIFIED; sending off: `SMART_ALERTS_P1.md` | owner: handset UAT |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
 | 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
 
 ## Product Development track (25 Nov 2026, independent of quantitative research PR 99/100)
 | Phase | Scope | State |
 |---|---|---|
-| P1 | Smart Alerts and MT5 Mobile notifications (row 18) | PR review |
+| P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; handset UAT pending |
 | P2 | Multi-broker MT5 integration | not started; full requirements after P1 review |
 | P3 | Self-service operation (row 19) | not started |
 | P4 | 24/7 monitoring and recovery (row 12) | not started |
@@ -83,4 +83,4 @@ Monex, including a USD 1,000 Demo account, and allow future compatible MT5 broke
 and the shadow collector as it is. Add no new Monex-specific hardcoding (P1 added none). The 20 rows above stay.
 
 ## Next exact action
-Owner: review the P1 Smart Alerts PR. Earlier entry, still valid where open: Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.
+Owner: authorize the P1 handset UAT (`SMART_ALERTS_P1.md`). P2 starts only after it is closed. Earlier entry, still valid where open: Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.

@@ -213,6 +213,8 @@ class MobileOutbox:
                     PRIMARY KEY(user_id, alert_id))
             """)
             _add_columns(db, "mobile_prepared", self.COLUMNS)
+            db.execute("CREATE TABLE IF NOT EXISTS mobile_grant_use (grant_id TEXT PRIMARY KEY,"
+                       " user_id TEXT NOT NULL, alert_id INTEGER NOT NULL)")
 
     def prepare(self, user_id: str, alert_id: int, kind: str, subject: str, now: datetime, *,
                 evidence: str | None = None, timeframe: str | None = None,
@@ -298,8 +300,13 @@ class MobileOutbox:
                 and db.execute("SELECT 1 FROM agents WHERE id=? AND user_id=? AND revoked=0",
                                (agent_id, user_id)).fetchone() is not None)
 
-    def lease(self, user_id: str, agent_id: str, pairing_id: str, now: datetime) -> list[dict]:
+    def lease(self, user_id: str, agent_id: str, pairing_id: str, now: datetime,
+              grant) -> list[dict]:
         """Hand at most one current message to the paired host, most severe first.
+
+        `grant` is the owner's native authorization, checked by the caller. A
+        test-only grant releases one test, once, ever: the claim is committed
+        with the hand-over and survives a restart.
 
         Authorization, pairing and preferences are read in the transaction that
         commits the hand-over, so a host that dies leaves an unknown outcome,
@@ -323,16 +330,25 @@ class MobileOutbox:
                 return []
             row = db.execute(
                 "SELECT alert_id, message, attempts, expires_utc FROM mobile_prepared "
-                "WHERE user_id=? AND state='HELD' AND next_utc<=? AND (?=0 OR kind='MOBILE_TEST') "
+                "WHERE user_id=? AND state='HELD' AND next_utc<=? AND created_utc>=? "
+                "AND (?=0 OR kind='MOBILE_TEST') "
                 "ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END,"
                 " alert_id LIMIT 1",
-                (user_id, now.isoformat(), int(not handset_verified(settings)))).fetchone()
+                (user_id, now.isoformat(), grant.valid_from_utc.isoformat(),
+                 int(grant.scope == "MOBILE_TEST_ONLY" or not handset_verified(settings))),
+            ).fetchone()
             if row is None:
                 return []
+            if grant.scope == "MOBILE_TEST_ONLY":
+                db.execute("INSERT OR IGNORE INTO mobile_grant_use VALUES (?, ?, ?)",
+                           (grant.grant_id, user_id, row[0]))
+                if db.execute("SELECT alert_id FROM mobile_grant_use WHERE grant_id=?",
+                              (grant.grant_id,)).fetchone()[0] != row[0]:
+                    return []
             db.execute("UPDATE mobile_prepared SET state='DISPATCHED', attempts=attempts+1, "
                        "dispatched_utc=?, agent_id=? WHERE user_id=? AND alert_id=?",
                        (now.isoformat(), agent_id, user_id, row[0]))
-        until = min(datetime.fromisoformat(row[3]), now + MOBILE_LEASE)
+        until = min(datetime.fromisoformat(row[3]), now + MOBILE_LEASE, grant.valid_until_utc)
         return [{"alert_id": row[0], "message": row[1], "attempt": row[2] + 1,
                  "pairing_id": pairing_id, "expires_epoch": int(until.timestamp())}]
 
@@ -459,7 +475,8 @@ def handset_verified(settings: dict[str, str]) -> bool:
     return bool(pairing_id) and settings.get("mobile:verified_pairing") == pairing_id
 
 
-def mobile_readiness(settings: dict[str, str], agents: list[dict]) -> dict:
+def mobile_readiness(settings: dict[str, str], agents: list[dict],
+                     grant_refusal: str = "NO_GRANT") -> dict:
     """Every condition between an alert and a handset. A label, never a permission.
 
     Whether the host gate and the terminal EA can send is not observable from
@@ -470,6 +487,7 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict]) -> dict:
     host = next((a for a in agents if a["agent_id"] == settings.get("mobile:agent_id")), None)
     gates = [
         ("ENGINE_AUTHORIZED", MOBILE_SEND_AUTHORIZED),
+        ("NATIVE_GRANT", grant_refusal == ""),
         ("DEVICE_PAIRED", paired),
         ("HOST_BOUND", paired and host is not None and host["state"] != "REVOKED"),
         ("HOST_REPORTING", paired and host is not None and host["state"] == "LIVE"),
@@ -483,6 +501,7 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict]) -> dict:
         "can_test": can_test,
         "handset_verified_at": settings.get("mobile:verified_at") if verified else None,
         "host": host["label"] if host else None,
+        "grant_refusal": grant_refusal or None,
         "gates": [{"code": code, "state": "PASS" if ok else "BLOCK"} for code, ok in gates] + [
             {"code": "HANDSET_VERIFIED", "state": "PASS" if verified else "BLOCK"},
             {"code": "HOST_AUTHORIZED", "state": "UNKNOWN"},
