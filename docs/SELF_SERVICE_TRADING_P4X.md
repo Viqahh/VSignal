@@ -1,6 +1,6 @@
 # P4 extension — self-service Demo trading, brokers and alerts (checkpoint)
 
-Prompt: `prompts/SELF_SERVICE_TRADING_P4X_PROMPT.md`. This work sent no broker order.
+Prompt: `prompts/SELF_SERVICE_TRADING_P4X_PROMPT.md`. Orders: the two owner-approved Demo entries of 25 Nov 23:00 WIB below; no real-money order.
 
 ## What the owner does, where
 | Task | VSignal.app |
@@ -99,7 +99,7 @@ terminal reopened (automatic login, next candle verified, the closed one MISSED)
 stays, by design). Host SIGKILLed by the developer on the owner's yes: restarted in 50 s, next candle verified.
 PASS, Monex: switch there and back, one-EA migration with backup. Algo Trading and push are off in that terminal after its restart.
 Not verified: a Monex candle through the new EA, complete onboarding, rename, website links, Emergency while armed in the UI,
-terminal-disconnected alert (not opted in), an ongoing (non-test) alert on the handset, any order, fill or close by this build.
+terminal-disconnected alert (not opted in), an ongoing (non-test) alert on the handset.
 
 Installed a26c117, Markets4you: delivery approved without any session, no ID asked, host held the ID, one test message sent by MT5 22:23:53
 WIB and confirmed on the handset by the owner (OWNER_CONFIRMED, 22:25:07). This replaces the evidence the developer had relinked.
@@ -115,6 +115,15 @@ The 22:30 M15 candle was captured and refused EVIDENCE_NOT_FRESH; no decision, n
 3. `POLICY_ABSENT` from the first pass after a start stayed as a block after the approval arrived. It clears with the approval.
 The 5 s freshness limit, strategy and risk rules are unchanged. Chart marks (`VSignalMarks.mqh`): green/red arrows with M15/H1 are recorded
 BROKER_VERIFIED signals; gold marks and entry/TP/SL lines are the broker's own deals and positions. Drawn last by the hub, on change only.
+
+## Live execution, 25 Nov 2026 23:00 WIB, installed 82a3e90, session 22:48-23:18 (owner approved)
+M15 22:45 and H1 22:00 candles captured 23:00:03.5/03.9, BROKER_VERIFIED at 03.76/04.11, both canonical SELL. Trader report ready. Two intents,
+two commands, two broker fills on EGlobalTrade-Demo: 0.01 SELL 3445.76 (M15, 23:00:22) and 3445.67 (H1, 23:00:26), SL 3453.53, TP 3433.53,
+retcode 10009, both reconciled OPEN. The M15 command was first refused by the EA (CASH_RISK_LIMIT, 23:00:06) and executed 16 s later inside its
+45 s life when its checks passed. VSignal's fill alerts were not deliverable (no grant).
+Open findings: (a) a refused command is retried until it expires, and the last refusal stays on the page after a fill; (b) an OPEN ledger row
+keeps the text "outcome remains unknown"; (c) held alerts with no grant spend the hourly alert budget, so fills were RATE_LIMITED. Not verified:
+exit, chart marks on screen.
 
 ## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
 Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.
