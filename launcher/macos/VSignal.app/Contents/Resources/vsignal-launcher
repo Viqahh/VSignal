@@ -925,6 +925,7 @@ session_line() {
 cmd_session_start() {
   running engine && running web || fail "Start VSignal first; a session needs the engine and website running."
   local out
+  enroll_agent || return 1  # a new broker profile has no host yet; nothing is granted before it
   out=$(session_py start ${1:+--minutes} ${1:+"$1"} 2>&1) || {
     log "session refused: $out"
     (( GUI )) && osascript -e "display alert \"Monitoring session not started\" message \"${out//\"/'}\"" >/dev/null 2>&1
