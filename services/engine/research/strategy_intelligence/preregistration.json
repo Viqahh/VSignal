@@ -1,0 +1,207 @@
+{
+ "id": "strategy-intelligence-prereg-v1",
+ "frozen_at": "2026-11-25",
+ "note": "Committed before any outcome of any configuration below was computed. Criteria are never revised afterwards. Nothing here repeats, tunes or reinterprets adaptive-mvp-prereg-v1.",
+ "data": {
+  "gold": "Monex-Demo XAUUSD.m M1 bid OHLC + stored spread, 2022-05-04..2025-12-31 (digests in frozen.json)",
+  "fx": "A10 sealed historical-dataset-v0.2 H1 EURUSD/GBPUSD/USDJPY, 2022-01..2024-12 (family B only)",
+  "evidence_class": "DEVELOPMENT/DIAGNOSTIC. 2022-2025 was already used by adaptive-mvp-prereg-v1. It is not a fresh holdout for any family.",
+  "2026": "never loaded by the experiment. Ticks of 2026 were used only to measure spread and latency before this file was frozen.",
+  "independent_confirmation": "none available. A pass is a research lead; only a new forward window can confirm it."
+ },
+ "execution_model": {
+  "engine": "research.adaptive_mvp.sim.resolve unchanged: next-minute open, bid/ask, 0.20 entry slip, 0.12 stop slip, 0.10 commission, 0.30/oz/night swap ASSUMED, spread > 0.50 refused, stop wins ambiguous minutes",
+  "rules": "the frozen defaults: 3 entries a day, 1 position, 60 min TP cooldown, 1 re-entry after SL (all per configuration), Jakarta day, weekend block",
+  "unit": "R = net per oz / stop distance",
+  "stress": "SLIP_SPREAD_2X is a gate. SWAP_2X, DELAY_1M, ZERO_SLIP, DEMO_LIKE (0.31/0.19, from 2 Demo fills) and a notional swap restatement (7%/yr long, 1%/yr short, post-hoc on recorded trades) are reported"
+ },
+ "families": {
+  "A": {
+   "hypothesis": "Institutional flow concentrates around session opens and the LBMA fixes, so range breaks (or their failure) and moves into a fix carry information the trend rule does not use. Direction comes from the structure only.",
+   "configurations": [
+    "A/ASIA/BREAK/ATR3_2R_24H",
+    "A/ASIA/BREAK/RANGE_1.5R_6H",
+    "A/ASIA/FAIL/ATR3_2R_24H",
+    "A/ASIA/FAIL/RANGE_1.5R_6H",
+    "A/FIX_AM/CONTINUE/ATR3_1R_4H",
+    "A/FIX_AM/REVERSE/ATR3_1R_4H",
+    "A/FIX_PM/CONTINUE/ATR3_1R_4H",
+    "A/FIX_PM/REVERSE/ATR3_1R_4H",
+    "A/LDN_OR30/BREAK/ATR3_2R_24H",
+    "A/LDN_OR30/BREAK/RANGE_1.5R_6H",
+    "A/LDN_OR30/FAIL/ATR3_2R_24H",
+    "A/LDN_OR30/FAIL/RANGE_1.5R_6H",
+    "A/LDN_OR60/BREAK/ATR3_2R_24H",
+    "A/LDN_OR60/BREAK/RANGE_1.5R_6H",
+    "A/LDN_OR60/FAIL/ATR3_2R_24H",
+    "A/LDN_OR60/FAIL/RANGE_1.5R_6H",
+    "A/NY_OR30/BREAK/ATR3_2R_24H",
+    "A/NY_OR30/BREAK/RANGE_1.5R_6H",
+    "A/NY_OR30/FAIL/ATR3_2R_24H",
+    "A/NY_OR30/FAIL/RANGE_1.5R_6H",
+    "A/NY_OR60/BREAK/ATR3_2R_24H",
+    "A/NY_OR60/BREAK/RANGE_1.5R_6H",
+    "A/NY_OR60/FAIL/ATR3_2R_24H",
+    "A/NY_OR60/FAIL/RANGE_1.5R_6H"
+   ]
+  },
+  "B": {
+   "hypothesis": "Gold responds late to, or deviates temporarily from, the US dollar. USD basket proxy = 0.576 EUR + 0.119 GBP + 0.136 JPY (83.1% of DXY weights); it is NOT DXY. JPYLEAD is a rate-sensitive proxy; it is NOT a real yield.",
+   "configurations": [
+    "B/JPYLEAD24_Z1/ATR2_2R_24H",
+    "B/JPYLEAD24_Z1/ATR3_1R_24H",
+    "B/JPYLEAD4_Z1/ATR2_2R_24H",
+    "B/JPYLEAD4_Z1/ATR3_1R_24H",
+    "B/LEAD24_Z1/ATR2_2R_24H",
+    "B/LEAD24_Z1/ATR3_1R_24H",
+    "B/LEAD24_Z2/ATR2_2R_24H",
+    "B/LEAD24_Z2/ATR3_1R_24H",
+    "B/LEAD4_Z1/ATR2_2R_24H",
+    "B/LEAD4_Z1/ATR3_1R_24H",
+    "B/LEAD4_Z2/ATR2_2R_24H",
+    "B/LEAD4_Z2/ATR3_1R_24H",
+    "B/RESID24_Z1.5/ATR2_2R_24H",
+    "B/RESID24_Z1.5/ATR3_1R_24H",
+    "B/RESID24_Z2.5/ATR2_2R_24H",
+    "B/RESID24_Z2.5/ATR3_1R_24H",
+    "B/RESID4_Z1.5/ATR2_2R_24H",
+    "B/RESID4_Z1.5/ATR3_1R_24H",
+    "B/RESID4_Z2.5/ATR2_2R_24H",
+    "B/RESID4_Z2.5/ATR3_1R_24H",
+    "B/USDBREAK20/ATR2_2R_24H",
+    "B/USDBREAK20/ATR3_1R_24H",
+    "B/USDBREAK55/ATR2_2R_24H",
+    "B/USDBREAK55/ATR3_1R_24H"
+   ]
+  },
+  "C": {
+   "hypothesis": "Breakouts pay in trending regimes and fades in ranging regimes; eligibility is decided by efficiency ratio (H1/M15, 120 bars, against its own trailing 1000-bar median) or ATR14 > 1.2 x ATR100 mean.",
+   "configurations": [
+    "C/H1/BBFADE/ALL/ATR2_1R_72H",
+    "C/H1/BBFADE/ALL/ATR3_2R_72H",
+    "C/H1/BBFADE/RANGE/ATR2_1R_72H",
+    "C/H1/BBFADE/RANGE/ATR3_2R_72H",
+    "C/H1/BBFADE/TREND/ATR2_1R_72H",
+    "C/H1/BBFADE/TREND/ATR3_2R_72H",
+    "C/H1/BBFADE/VOLHI/ATR2_1R_72H",
+    "C/H1/BBFADE/VOLHI/ATR3_2R_72H",
+    "C/H1/DONCH20/ALL/ATR2_1R_72H",
+    "C/H1/DONCH20/ALL/ATR3_2R_72H",
+    "C/H1/DONCH20/RANGE/ATR2_1R_72H",
+    "C/H1/DONCH20/RANGE/ATR3_2R_72H",
+    "C/H1/DONCH20/TREND/ATR2_1R_72H",
+    "C/H1/DONCH20/TREND/ATR3_2R_72H",
+    "C/H1/DONCH20/VOLHI/ATR2_1R_72H",
+    "C/H1/DONCH20/VOLHI/ATR3_2R_72H",
+    "C/M15/BBFADE/ALL/ATR3_2R_24H",
+    "C/M15/BBFADE/RANGE/ATR3_2R_24H",
+    "C/M15/BBFADE/TREND/ATR3_2R_24H",
+    "C/M15/BBFADE/VOLHI/ATR3_2R_24H",
+    "C/M15/DONCH20/ALL/ATR3_2R_24H",
+    "C/M15/DONCH20/RANGE/ATR3_2R_24H",
+    "C/M15/DONCH20/TREND/ATR3_2R_24H",
+    "C/M15/DONCH20/VOLHI/ATR3_2R_24H"
+   ]
+  },
+  "D": {
+   "hypothesis": "At D1/W1 costs are small against stops; time-series momentum and channel breaks persist. Carry itself has no local data (no futures curve, no broker swap).",
+   "configurations": [
+    "D/DONCH20/ATR2_2R_10D",
+    "D/DONCH20/ATR3_3R_30D",
+    "D/DONCH55/ATR2_2R_10D",
+    "D/DONCH55/ATR3_3R_30D",
+    "D/TSMOM120/ATR2_2R_10D",
+    "D/TSMOM120/ATR3_3R_30D",
+    "D/TSMOM20/ATR2_2R_10D",
+    "D/TSMOM20/ATR3_3R_30D",
+    "D/TSMOM60/ATR2_2R_10D",
+    "D/TSMOM60/ATR3_3R_30D",
+    "D/W1MA10/ATR2_2R_10D",
+    "D/W1MA10/ATR3_3R_30D"
+   ]
+  },
+  "X": {
+   "hypothesis": "Execution measurement only, on a fixed, already rejected vehicle (canonical signal, ATR2_2R). Cannot promote anything.",
+   "configurations": [
+    "X/M15/MARKET",
+    "X/M15/SPREAD_LE_0.20",
+    "X/M15/SPREAD_LE_0.30",
+    "X/M15/DELAY_1M",
+    "X/M15/DELAY_3M",
+    "X/M15/DELAY_5M",
+    "X/M15/DELAY_15M",
+    "X/M15/DEVIATION_LE_0.05",
+    "X/M15/DEVIATION_LE_0.1",
+    "X/M15/LIMIT_0.05_15M",
+    "X/M15/LIMIT_0.125_15M",
+    "X/M15/LIMIT_0.25_15M",
+    "X/H1/MARKET",
+    "X/H1/SPREAD_LE_0.20",
+    "X/H1/SPREAD_LE_0.30",
+    "X/H1/DELAY_1M",
+    "X/H1/DELAY_3M",
+    "X/H1/DELAY_5M",
+    "X/H1/DELAY_15M",
+    "X/H1/DEVIATION_LE_0.05",
+    "X/H1/DEVIATION_LE_0.1",
+    "X/H1/LIMIT_0.05_15M",
+    "X/H1/LIMIT_0.125_15M",
+    "X/H1/LIMIT_0.25_15M"
+   ]
+  }
+ },
+ "family_E": {
+  "status": "BLOCKED_BY_DATA before any test",
+  "reason": "The only local economic calendar (MT5 cache) decodes to 60,000 events ending January 2019; gold history starts May 2022. Overlap is zero. Release times are not rebuilt from memory."
+ },
+ "time_splits": {
+  "A,C,D": "development 2022-05..2024, validation 2025",
+  "B": "development 2022-05..2023, validation 2024 (FX data ends 2024-12-31)",
+  "walk_forward_oos": [
+   "2023H2",
+   "2024H1",
+   "2024H2",
+   "2025H1",
+   "2025H2"
+  ],
+  "B_walk_forward_oos": [
+   "2023H2",
+   "2024H1",
+   "2024H2"
+  ],
+  "purge_embargo": "a past trade counts only if it EXITED more than 24 h before the scored window (the outcome is complete, so no label overlaps)",
+  "rule": "expanding window; pick the best past expectancy among configurations with >= 100 past trades, positive past expectancy and positive past 2x-stress expectancy; none = no trade in that half"
+ },
+ "selection": "per family: highest 2022-25 (B: 2022-24) net expectancy among configurations with >= 300 trades, positive development, validation and 2x-stress expectancy. If none, the best-ranked with >= 300 trades (or the most-traded) is described as information only and the family fails.",
+ "baseline": "existing default (canonical NONE / FIX_BASE, same timeframe; H1 for D1) in the same out-of-sample halves",
+ "matched_control": "drift control: the same walk-forward decisions, times and geometry, always BUY (gold rose through the sample; a strategy that is only long exposure must not pass)",
+ "multiple_testing": {
+  "max_per_family": 24,
+  "total_configurations": 108,
+  "adjustment": "family-wise p over all A-D configurations: weekly R, centred week bootstrap of the maximum t, 2000 draws, seed 20261125. Both the adjusted p and every other gate are required.",
+  "prior_exposure": "240 configurations of adaptive-mvp-prereg-v1 used the same 2022-2025 bars; reported, not corrected for"
+ },
+ "acceptance": {
+  "source": "adaptive-mvp-prereg-v1 thresholds, unchanged where a holdout is not needed; its holdout gates are applied to the validation year or pooled OOS because no unexposed holdout exists. The last three rows are additions (stricter).",
+  "validation_year_trades_min": 100,
+  "pooled_oos_trades_min": 300,
+  "pooled_expectancy_r": "> 0 and > baseline",
+  "pooled_win_rate": "> baseline",
+  "pooled_profit_factor_min": 1.3,
+  "pooled_max_drawdown_r_max": 20,
+  "pooled_expectancy_ci95_low": "> 0 (weekly block bootstrap, 5000 draws, seed 20261124)",
+  "pooled_stress_2x_expectancy_r": "> 0",
+  "pooled_positive_quarters_min_fraction": 0.6,
+  "pooled_expectancy_vs_drift_control": "> control",
+  "family_wise_p_max": 0.05,
+  "selected_validation_year_profit_factor_min": 1.3,
+  "all_required": true
+ },
+ "stopping": "one run. results/experiment.json is the lock; --verify only reproduces it. No follow-up configuration is added after seeing it.",
+ "if_passed": "freeze a new candidate id and matched control with a future forward window (new simulator module and digest), never touching the installed candidates",
+ "verdict_words": [
+  "RESEARCH_LEAD_READY_FOR_FORWARD_VALIDATION",
+  "NO_CANDIDATE_PASSED",
+  "BLOCKED_BY_DATA"
+ ]
+}
