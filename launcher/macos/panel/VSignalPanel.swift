@@ -3,7 +3,6 @@
 // action is a launcher command. Closing the window ends nothing.
 
 import AppKit
-import CryptoKit
 import SwiftUI
 
 let gold = Color(red: 0.84, green: 0.67, blue: 0.29)
@@ -658,7 +657,7 @@ struct Content: View {
                 } else {
                     Picker("", selection: $minutes) { ForEach([30, 60, 90, 240, 480, 1440], id: \.self) { Text($0 < 120 ? "\($0) menit" : "\($0 / 60) jam") } }.frame(width: 105)
                     // The launcher shows the owner policy's own account, limits and end, and asks.
-                    Button("Mulai sesi Demo…") { startDemo() }
+                    Button("Mulai sesi Demo…") { model.act("Menunggu persetujuan Anda: sesi Demo", ["demo-start", "\(minutes)"]) }
                         .buttonStyle(Press(strong: true)).disabled(!ready || minutes > (policy["max_session_minutes"].int ?? 0))
                     Button(policy["current"].on ? "Ubah izin…" : "Beri izin Demo…") { authorizing = true }
                         .buttonStyle(Press()).disabled(!up || !account["local"]["fresh"].on)
@@ -675,25 +674,6 @@ struct Content: View {
                 Button("Kinerja") { openTab("kinerja") }.buttonStyle(Press())
             }.disabled(!up)
             Text("Hanya akun Demo. Order uang sungguhan tidak tersedia.").font(.caption).foregroundColor(dim)
-        }
-    }
-
-    /// The launcher words the question from the account's own policy; it is asked here, in this
-    /// window, and the start names the exact text that was shown.
-    func startDemo() {
-        model.busy = "Menyiapkan pertanyaan"
-        model.call(["demo-summary", "\(minutes)"]) { _, text in
-            model.busy = nil
-            let row = text.split(separator: "\n").last(where: { $0.hasPrefix("{") }).map(String.init) ?? "{}"
-            let answer = Doc((try? JSONSerialization.jsonObject(with: Data(row.utf8))) ?? [:])
-            guard let question = answer["confirmation"].text else {
-                model.message = "Sesi Demo belum dapat dimulai. " + (answer["refused"].text ?? "Status tidak dapat dibaca.")
-                return
-            }
-            let shown = SHA256.hash(data: Data(question.utf8)).map { String(format: "%02x", $0) }.joined()
-            model.confirm("Izinkan sesi Demo?", question, "Izinkan sesi Demo") {
-                model.act("Memulai sesi Demo", ["demo-start", "\(minutes)", shown])
-            }
         }
     }
 
@@ -753,17 +733,10 @@ struct Content: View {
         }
     }
 
+    /// Asked by the launcher itself, like every permission that can order or send.
     func deliver(_ chosen: [String]) {
-        let kinds = chosen.filter { $0 != "NO_TRADE_SUMMARY" }
-        model.confirm("Izinkan pengiriman notifikasi berkelanjutan?", """
-            Akun: \(name)
-            Dikirim ke MT5 Mobile: \(kinds.count) jenis peringatan yang Anda pilih di website, paling banyak \(messages) pesan (pengulangan dihitung).
-            Berakhir otomatis setelah \(deliveryHours) jam. Izin ini tidak mengizinkan order.\(beside ? " Tetap berlaku saat sesi Demo berjalan, lewat EA notifikasi terpisah." : " Berakhir bila sesi Demo dimulai.")
-            \(doc["alerts"]["readiness"]["handset_verified_at"].exists ? "Ponsel sudah terbukti; tidak ada uji ulang." : "Dimulai dengan satu pesan uji yang Anda konfirmasi.")\(doc["trading"]["demo"]["session"]["active"].on ? "\nLayanan dimulai ulang sebentar; entri Demo dilanjutkan sendiri setelah rekonsiliasi." : "")
-            Cabut: tombol Cabut, Penghentian Darurat, atau Hentikan VSignal.
-            """, "Izinkan") {
-            model.act("Menyiapkan pengiriman", ["notify-start", "\(deliveryHours)", "\(messages)", beside ? "1" : "0"] + kinds)
-        }
+        model.act("Menunggu persetujuan Anda: pengiriman", ["notify-start", "\(deliveryHours)", "\(messages)", beside ? "1" : "0"]
+            + chosen.filter { $0 != "NO_TRADE_SUMMARY" })
     }
 
     // E. System -----------------------------------------------------------------
@@ -976,8 +949,7 @@ struct Authorize: View {
         request["timeframes"] = (m15 ? ["M15"] : []) + (h1 ? ["H1"] : [])
         request["allow_unprotected"] = bare
         guard let data = try? JSONSerialization.data(withJSONObject: request), let text = String(data: data, encoding: .utf8) else { return }
-        model.confirm("Beri izin Demo untuk akun ini?", "\(account["local"]["server"].text ?? "") \(account["local"]["login_masked"].text ?? "")\nLot maks \(values["max_lot"] ?? ""), posisi maks \(values["max_concurrent"] ?? ""), rugi per order \(values["max_cash_loss_per_order"] ?? ""), rugi harian \(values["max_daily_loss"] ?? ""), berlaku \(values["valid_days"] ?? "") hari.\nBelum ada order. Komponen trading hanya menyala selama sesi Demo yang Anda mulai.\(bare ? "\nTERMASUK entri TANPA SL/TP." : "")",
-                      "Beri izin") { model.act("Memberi izin Demo", ["demo-authorize", text]) }
+        model.act("Menunggu persetujuan Anda: izin Demo", ["demo-authorize", text])
     }
 }
 

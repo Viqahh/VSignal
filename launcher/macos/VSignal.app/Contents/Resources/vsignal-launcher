@@ -959,6 +959,22 @@ say() {  # a window the owner reads; the log keeps the same words
   return 0
 }
 
+owner_ok() {  # "text" "yes button": every permission that can order or send. The launcher asks itself,
+  # in a window, whoever called it: no argument, terminal input, or panel answers for the owner.
+  local got
+  [[ -n "$1" && -n "$2" ]] || { log "approval refused: nothing to ask"; return 1 }
+  log "approval asked $(date -u '+%Y-%m-%dT%H:%M:%SZ'): $2"
+  got=$(osascript -e 'on run argv' -e 'tell me to activate' \
+    -e 'set r to display dialog (item 1 of argv) with title "VSignal" buttons {"Batal", item 2 of argv} default button "Batal" cancel button "Batal" giving up after 120' \
+    -e 'if gave up of r then return "TIMEOUT"' -e 'return "PRESSED " & button returned of r' -e 'end run' "$1" "$2" 2>/dev/null)
+  if [[ $? == 0 && "$got" == "PRESSED $2" ]]; then
+    log "approval pressed $(date -u '+%Y-%m-%dT%H:%M:%SZ'): $2"; return 0
+  fi
+  log "approval NOT given $(date -u '+%Y-%m-%dT%H:%M:%SZ'): $2"
+  say "Dibatalkan. Tidak ada izin yang diberikan."
+  return 1
+}
+
 choose_ok() {  # "text" "yes button": true only for that button
   if (( GUI )); then
     osascript -e "tell me to activate" -e "display dialog \"${1//\"/'}\" with title \"VSignal\" buttons {\"Batal\", \"$2\"} default button \"Batal\" cancel button \"Batal\"" >/dev/null 2>&1
@@ -1059,6 +1075,8 @@ cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first miss
     if (( GUI )); then
       now=$(date -v+30M +%H:%M)
       until=$(osascript -e "tell me to activate" -e "text returned of (display dialog \"Izinkan SATU pesan uji MT5 Mobile. Tidak ada order.\n\nBerakhir pukul (JJ:MM, paling lama 30 menit):\" default answer \"$now\" with title \"VSignal\" buttons {\"Batal\", \"Izinkan satu pesan\"} default button \"Batal\" cancel button \"Batal\")" 2>/dev/null) || return 1
+    else
+      owner_ok "Izinkan SATU pesan uji MT5 Mobile sampai $until? Tidak ada order." "Izinkan satu pesan" || return 1
     fi
     out=$(mobile_py authorize --review "$review" --start now --until "$until" 2>&1) || { say "Izin tidak diberikan: $(reason "$out")"; return 1 }
     log "mobile guide: authorized $review until $until"
@@ -1152,21 +1170,35 @@ prepare_start() {  # every owner start: the account's terminal, execution off, t
 
 reason() { print -r -- "$1" | grep '^{' | tail -1 | json_field refused }
 
+cmd_demo_authorize() {  # JSON limits: asked with the very numbers that will be written
+  local text who
+  use_selected_account && enroll_agent || return 1
+  who=$(guide_py profile | json_field account)
+  [[ -n "$who" ]] || { say "Akun terpilih tidak dapat dibaca."; return 1 }
+  text=$(print -r -- "$1" | "$PY" -c 'import json,sys
+d = json.load(sys.stdin)
+print(f"""Beri izin Demo untuk {sys.argv[1]}?
+Lot maks {d["max_lot"]}, total {d["max_exposure_lots"]}, posisi maks {d["max_concurrent"]}, entri per hari {d["max_trades_per_day"]}.
+Rugi per order {d["max_cash_loss_per_order"]}, per hari {d["max_daily_loss"]}. Spread {d["max_spread"]}, toleransi {d["deviation"]}, komisi per lot {d["commission_per_lot"]}.
+{"/".join(d["timeframes"])}. Sesi maks {d["max_session_minutes"]} menit, berlaku {d["valid_days"]} hari.
+Belum ada order; setiap sesi Demo ditanyakan lagi.""" + ("\nTERMASUK entri TANPA SL/TP." if d["allow_unprotected"] else ""))' \
+    "$who" 2>/dev/null) || { say "Pengaturan izin tidak lengkap."; return 1 }
+  owner_ok "$text" "Beri izin" || return 1
+  demo_py authorize "$1"
+}
+
 cmd_demo_start() {  # [minutes]: the owner's confirmation, the session, the build, then arming
   running engine && running web || fail "Mulai VSignal dahulu."
-  local plan text out minutes="${1:-}" confirmed="${2:-}"
+  local plan text out minutes="${1:-}"
   demo_session_active && fail "Sesi Demo sudah berjalan."
   use_selected_account || return 1
   enroll_agent || return 1
   plan=$(demo_py summary ${minutes:+--minutes} ${minutes:+"$minutes"} 2>&1) || { say "Sesi Demo belum dapat dimulai. $(reason "$plan")"; return 1 }
   text=$(print -r -- "$plan" | json_field confirmation)
-  # The panel asked with this same text in its own window; it names the exact text it showed.
-  if (( PANEL )) && [[ -n "$confirmed" ]]; then
-    [[ "$confirmed" == "$(print -rn -- "$text" | shasum -a 256 | cut -c1-64)" ]] \
-      || { say "Akun, izin, atau pengaturan berubah sejak Anda ditanya. Periksa lalu mulai lagi."; return 1 }
-  else
-  choose_ok "$text" "Izinkan sesi Demo" || { log "Demo session start cancelled by the owner"; return 1 }
-  fi
+  owner_ok "$text" "Izinkan sesi Demo" || return 1
+  plan=$(demo_py summary ${minutes:+--minutes} ${minutes:+"$minutes"} 2>/dev/null)
+  [[ "$(print -r -- "$plan" | json_field confirmation)" == "$text" ]] \
+    || { say "Akun, izin, atau pengaturan berubah sejak Anda ditanya. Periksa lalu mulai lagi."; return 1 }
   # The owner said yes to ending what the text named: nothing had to be switched by hand.
   session_active && session_py end --reason OWNER_SWITCHED_TO_DEMO >/dev/null 2>&1
   [[ -f "$SUPPORT/mobile-test.json" ]] && ! mobile_beside && mobile_py revoke --reason OWNER_SWITCHED_TO_DEMO >/dev/null 2>&1
@@ -1369,6 +1401,13 @@ cmd_notify_start() {  # hours messages beside(0|1) kind...: ongoing delivery, it
   fi
   out=$(mobile_py preflight $with 2>&1)
   [[ "$out" == "[]" ]] || { say "Pengiriman notifikasi belum dapat disiapkan. $(mobile_reason "$out")"; return 1 }
+  local who; who=$(guide_py profile | json_field account)
+  [[ -n "$who" ]] || { say "Akun terpilih tidak dapat dibaca."; return 1 }
+  owner_ok "Izinkan pengiriman notifikasi berkelanjutan ke MT5 Mobile?
+Akun: $who
+${#@} jenis peringatan, paling banyak $messages pesan (pengulangan dihitung), berakhir otomatis setelah $hours jam.
+Izin ini tidak mengizinkan order.${${(M)beside:#1}:+ Tetap berlaku saat sesi Demo, lewat EA notifikasi terpisah.}
+Ponsel yang belum terbukti dimulai dengan satu pesan uji. Layanan dimulai ulang sebentar${${(M)resume:#1}:+; entri Demo dilanjutkan setelah rekonsiliasi}." "Izinkan pengiriman" || return 1
   out=$(mobile_py authorize --review "ALERTS-$(date +%Y%m%d-%H%M)" --start now --hours "$hours" --messages "$messages" $with $kinds 2>&1) \
     || { say "Izin tidak diberikan: $(reason "$out")"; return 1 }
   log "notify: authorized"
@@ -1473,10 +1512,10 @@ case "${1:-start}" in
   panel-status)     panel_py status ;;
   demo-summary)     demo_py summary ${2:+--minutes} ${2:+"$2"} ;;
   demo-readiness)   demo_py readiness ;;
-  demo-authorize)   use_selected_account && enroll_agent && demo_py authorize "${2:-}" ;;
+  demo-authorize)   cmd_demo_authorize "${2:-}" ;;
   demo-revoke)      demo_py revoke-policy ;;
   demo-resolve)     demo_py resolve "${2:-}" ;;
-  demo-start)  cmd_demo_start "${2:-}" "${3:-}" ;;
+  demo-start)  cmd_demo_start "${2:-}" ;;
   demo-pause)  demo_py pause ;;
   demo-resume) cmd_demo_resume ;;
   demo-end)    cmd_demo_end ;;

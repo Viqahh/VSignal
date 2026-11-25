@@ -109,7 +109,7 @@ class Profiles(unittest.TestCase):
             self.assertIn("$PROFILE_ENV", function(name))  # each account's own identity
         body = function("cmd_demo_start")
         order = [body.index(text) for text in (
-            "use_selected_account", "choose_ok", "OWNER_SWITCHED_TO_DEMO", "make-safe",
+            "use_selected_account", "owner_ok", "OWNER_SWITCHED_TO_DEMO", "make-safe",
             "demo_py start", "apply_in_process || { demo_failed", "demo_py arm")]
         self.assertEqual(order, sorted(order))  # the owner's yes comes before any grant
         for reason in ("BUILD_FAILED", "AGENT_START_FAILED", "ARM_REFUSED"):
@@ -119,6 +119,47 @@ class Profiles(unittest.TestCase):
         self.assertIn("enroll_agent", function("prepare_start"))
         body = function("cmd_profile")
         self.assertLess(body.index("session_active"), body.index("active-profile"))
+
+
+class OwnerApproval(unittest.TestCase):
+    """Whatever can order or send is asked by the launcher in a window, and only its button is a yes."""
+
+    def asked(self, osascript, text="Boleh?", setup="GUI=0 PANEL=1"):
+        return zsh(PRELUDE + function("owner_ok") + "log() { : }\nsay() { : }\n"
+                   + f"osascript() {{ {osascript} }}\n{setup}\n"
+                   + f"print y | owner_ok '{text}' 'Izinkan sesi Demo' && print YES || print NO").stdout.strip()
+
+    def test_only_the_exact_button_is_a_yes(self):
+        self.assertEqual(self.asked("print 'PRESSED Izinkan sesi Demo'"), "YES")
+        for refused in ("return 1", "print TIMEOUT", "print", "return 0", "print 'PRESSED Batal'",
+                        "print 'PRESSED Izinkan'", "print 'PRESSED Izinkan sesi Demo'; return 143"):
+            self.assertEqual(self.asked(refused), "NO", refused)
+        self.assertEqual(self.asked("print 'PRESSED Izinkan sesi Demo'", text=""), "NO")
+        for setup in ("GUI=1 PANEL=0", "GUI=0 PANEL=0"):
+            self.assertEqual(self.asked("return 1", setup=setup), "NO")
+
+    def test_a_cancel_or_a_changed_plan_grants_nothing(self):
+        stubs = ("running() { true }\ndemo_session_active() { false }\nsession_active() { false }\n"
+                 "use_selected_account() { true }\nenroll_agent() { true }\nreason() { print x }\n"
+                 "say() { : }\nlog() { : }\nfail() { print FAIL; exit 1 }\n"
+                 "session_py() { print -u3 SAFE }\n"
+                 f"PY={__import__('sys').executable}\nSUPPORT=/nonexistent\nCOUNT=$(mktemp)\n")
+        def run(answer, second):
+            return zsh("exec 3>&1\n" + PRELUDE + function("json_field") + function("cmd_demo_start") + stubs
+                       + f"owner_ok() {{ print -u3 ASKED; return {answer} }}\n"
+                       + "demo_py() { if [[ $1 == summary ]]; then print x >> $COUNT; "
+                       + "(( $(wc -l < $COUNT) > 1 )) && print '{\"confirmation\": \"" + second
+                       + "\"}' || print '{\"confirmation\": \"A\"}'; else print -u3 \"CALL $1\"; return 1; fi }\n"
+                       + "apply_in_process() { true }\nload_config() { : }\ncmd_demo_start 60 anyhash").stdout
+        self.assertEqual(run(1, "A").split(), ["ASKED"])
+        self.assertEqual(run(0, "B").split(), ["ASKED"])
+        self.assertIn("CALL start", run(0, "A"))
+
+    def test_every_order_or_send_permission_is_asked_first(self):
+        for name, act in (("cmd_demo_start", "demo_py start"), ("cmd_demo_authorize", "demo_py authorize"),
+                          ("cmd_notify_start", "mobile_py authorize"), ("cmd_mobile_guide", "mobile_py authorize")):
+            body = function(name)
+            self.assertLess(body.index("owner_ok"), body.index(act), name)
 
 
 class GuidedFlows(unittest.TestCase):

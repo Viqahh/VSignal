@@ -44,6 +44,12 @@ Terminals start from `/config:C:\vsignal-start.ini` with `AllowLiveTrading=1` (A
 alone authorizes no order. The hub closes the legacy VSignal EAs' charts. Migration requires a flat terminal and no session, and keeps a
 backup and rollback.
 
+## Owner approval
+Demo policy, Demo start, ongoing delivery and the test message are asked by the launcher itself in a native window (`owner_ok`), whoever called
+it: Batal is the default, two minutes without an answer refuses, only the exact button is a yes, and a plan changed meanwhile is refused.
+Asked, pressed and not-given are written to `launcher.log` with their time. This replaced a panel question whose answer was a hash any local
+process could compute. Limit: a program running as the owner can still press a window or call the Python modules; macOS does not separate them.
+
 ## Settings, transitions and pairing (owner UAT fixes)
 - Settings save with the kill switch ON. Releasing Emergency Stop on the website is refused while a read-only session or phone grant runs.
 - Monitoring to Demo and back is one owner action: the running session ends, the kill switch is set ON and the mode OFF by the start itself.
@@ -77,7 +83,7 @@ only inside a session. If the engine's answer to the host is lost in transit, th
 PASS on Markets4you: launch; close and reopen; one-EA update from the panel (restart, automatic re-login, one EA, two workers); Auto
 Monitoring start; website save with kill ON during monitoring (then reverted); Emergency Stop during a Demo start (rolled back, release
 restored); settings persistence. Workers opened and closed without a session: trader 4 s, notifier 2 s.
-Not a pass: one Demo start was approved at the Mac at 13:17Z, not by an authorization recorded in this work; it was ended by Emergency Stop
+Not a pass: one Demo start was approved at the Mac at 13:17Z; the owner thinks they pressed it but is not certain (PROBABLE, UNCONFIRMED); it was ended by Emergency Stop
 before arming (0 commands, 0 orders). Several non-sending start confirmations were pressed by script during this testing; that stopped when
 the tool permission refused it. Not exercised in the UI: Monitoring stop, Monex selection and migration, broker onboarding, rename, Smart
 Alerts grant, armed Demo start/pause/resume/stop, terminal and host recovery during a session, a candle close through `VSignalCandles`.
