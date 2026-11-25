@@ -72,7 +72,7 @@ live order, UAT/runtime, credential or owner-policy change.
 | Phase | Scope | State |
 |---|---|---|
 | P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; handset UAT closed INCOMPLETE; defects moved to P3 |
-| P2 | Multi-broker MT5 integration | implemented, observation only; Markets4you not connected: `MULTI_BROKER_P2.md` |
+| P2 | Multi-broker MT5 integration | implemented, observation only: `MULTI_BROKER_P2.md` |
 | P3 | Self-service operation (row 19), plus the P1 notification defects | not started |
 | P4 | 24/7 monitoring and recovery (row 12) | not started |
 | P5 | Windows VPS infrastructure (row 13) | not started |
@@ -83,4 +83,4 @@ Monex, including a USD 1,000 Demo account, and allow future compatible MT5 broke
 and the shadow collector as it is. Add no new Monex-specific hardcoding (P1 added none). The 20 rows above stay.
 
 ## Next exact action
-Owner: decide lawful Markets4you access (`MULTI_BROKER_P2.md`). Earlier entry, still valid where open: Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.
+Owner: review P2 (`MULTI_BROKER_P2.md`); confirm lawful Markets4you access with counsel. Earlier entry, still valid where open: Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.

@@ -205,3 +205,17 @@ def test_a_group_readable_or_linked_template_is_refused(session):
     with pytest.raises(session.Refused, match="owner-only"):
         session.start(30)
     assert grants(session) == []
+
+
+def test_an_expired_or_foreign_template_opens_nothing(session, monkeypatch):
+    path = session.template_path()
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    path.write_text(json.dumps({**TEMPLATE, "template_valid_until_utc": past}))
+    with pytest.raises(session.Refused, match="expired"):
+        session.start(30)
+    path.write_text(json.dumps({**TEMPLATE, "server": "Other-Demo"}))
+    with pytest.raises(session.Refused, match="another server"):
+        session.start(30)
+    future = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    path.write_text(json.dumps({**TEMPLATE, "template_valid_until_utc": future}))
+    assert session.owner_template() == TEMPLATE

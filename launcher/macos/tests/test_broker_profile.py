@@ -41,8 +41,10 @@ class Profiles(unittest.TestCase):
     def add(self, name="second", **over):
         args = dict(server="Other-Demo", symbol="GOLDx", login="87654777", offset=10800)
         args.update(over)
-        return self.mod.add(name, args["server"], args["symbol"], args["login"], args["offset"],
-                            self.source, self.experts, self.support)
+        if not (self.root / f"VSignal-MT5-{name}").exists():
+            self.mod.terminal(name, self.source, self.experts, self.support)
+        return self.mod.bind(name, args["server"], args["symbol"], args["login"], args["offset"],
+                             self.support)
 
     def load(self, extra=""):
         return zsh(PRELUDE + function("load_profile") + function("default_profile_only")
