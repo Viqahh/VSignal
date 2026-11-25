@@ -49,7 +49,7 @@ from app.local_gold_exec import (
 )
 from app.platform import alerts as alerting
 from app.platform.alert_events import sweep
-from app.platform import config, pipeline
+from app.platform import config, mobile_grant, pipeline
 from app.platform import synthetic as synthetic_env
 from app.platform.identity import (
     AGENT_HEARTBEAT_TTL,
@@ -421,6 +421,11 @@ class AlertOptRequest(BaseModel):
     enabled: bool
 
 
+def _mobile_grant(workspace: Workspace, now: datetime):
+    """The owner's native one-message authorization, and why it does not hold."""
+    return mobile_grant.permitted(workspace, now)
+
+
 class AlertTimeframeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeframe: Timeframe
@@ -479,14 +484,16 @@ def mobile_test(request: Request) -> dict:
     """Queue one non-sensitive test. Refused with the reasons while any gate blocks."""
     store, principal = _session(request)
     now = _now()
+    grant, refusal = _mobile_grant(_workspace(principal), now)
     ready = alerting.mobile_readiness(
-        store.settings(principal.user_id), store.agents(principal.user_id, now))
+        store.settings(principal.user_id), store.agents(principal.user_id, now), refusal)
     if not ready["can_test"]:
         blocked = ", ".join(gate["code"] for gate in ready["gates"]
                             if gate["state"] == "BLOCK" and gate["code"] != "HANDSET_VERIFIED")
         raise HTTPException(409, f"test notification unavailable: {blocked}")
-    if not store.spend(principal.user_id, "mobile-test", 1, alerting.TEST_COOLDOWN, now):
-        raise HTTPException(429, "one test notification per 10 minutes")
+    if not store.spend(principal.user_id, f"mobile-test:{grant.grant_id}", 1,
+                       timedelta(days=1), now):
+        raise HTTPException(429, "this authorization's one test was already requested")
     pipeline.record(
         alerting.Outbox(store.open), user_id=principal.user_id,
         settings=store.settings(principal.user_id), kind="MOBILE_TEST",
@@ -1545,8 +1552,10 @@ def agent_mobile_status(request: Request) -> dict:
     """Whether this host serves the present pairing. It leases nothing."""
     store, principal = _agent(request)
     settings = store.settings(principal.user_id)
-    ready = alerting.mobile_readiness(settings, store.agents(principal.user_id, _now()))
-    if not ready["can_test"] or settings.get("mobile:agent_id") != principal.agent_id:
+    grant, refusal = _mobile_grant(_workspace(principal), _now())
+    ready = alerting.mobile_readiness(settings, store.agents(principal.user_id, _now()), refusal)
+    if (not ready["can_test"] or grant.device_id != principal.device_id
+        or settings.get("mobile:agent_id") != principal.agent_id):
         return {"state": "DISABLED"}
     return {"state": "READY", "id_hash": settings["mobile:id_hash"],
             "pairing_id": settings["mobile:pairing_id"]}
@@ -1561,8 +1570,11 @@ class MobileLeaseRequest(BaseModel):
 def agent_mobile_lease(request: Request, body: MobileLeaseRequest) -> dict:
     """At most one current message. Before a confirmed test, only a test may leave."""
     store, principal = _agent(request)
+    grant, _ = _mobile_grant(_workspace(principal), _now())
+    if grant is None or grant.device_id != principal.device_id:
+        return {"alerts": []}
     return {"alerts": alerting.MobileOutbox(store.open).lease(
-        principal.user_id, principal.agent_id, body.pairing_id, _now())}
+        principal.user_id, principal.agent_id, body.pairing_id, _now(), grant)}
 
 
 class MobileValidateRequest(MobileLeaseRequest):
@@ -1574,6 +1586,9 @@ class MobileValidateRequest(MobileLeaseRequest):
 def agent_mobile_validate(request: Request, body: MobileValidateRequest) -> dict:
     """May this exact message still be offered to the terminal? It leases nothing."""
     store, principal = _agent(request)
+    grant, _ = _mobile_grant(_workspace(principal), _now())
+    if grant is None or grant.device_id != principal.device_id:
+        return {"valid": False}
     return {"valid": alerting.MobileOutbox(store.open).valid(
         principal.user_id, principal.agent_id, body.pairing_id, body.alert_id, body.attempt,
         _now())}
@@ -2066,7 +2081,8 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
                 kind for kind in alerting.OPTABLE if alerting.opted_in(settings, kind)
             ),
             "timeframes": {frame: alerting.timeframe_on(settings, frame) for frame in TIMEFRAMES},
-            "readiness": alerting.mobile_readiness(settings, agents),
+            "readiness": alerting.mobile_readiness(
+                settings, agents, _mobile_grant(workspace, now)[1]),
             "proposed": ([] if alerting.BROKER_SIGNAL_ALERT_APPROVED
                          else ["BROKER_SIGNAL_OBSERVED"]),
             "last_test": alerting.MobileOutbox(store.open).last_test(principal.user_id),

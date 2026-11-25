@@ -1,6 +1,6 @@
 # P1 Smart Alerts — checkpoint and controlled MT5 Mobile UAT
 
-State: `OFFLINE_READY / PR REVIEW`. **Not `LIVE_VERIFIED`:** no message has been sent and no handset has received one.
+State: `OFFLINE_READY`; installed as `3cd11e6` on 25 Nov 2026 (backup `backup-pre-3cd11e6-*`, signed-in page verified). **Not `LIVE_VERIFIED`:** no message has been sent and no handset has received one.
 `MOBILE_SEND_AUTHORIZED` (engine), `HOST_MOBILE_SEND_AUTHORIZED` (host) are False; the EA notification code is compiled
 out and `EnableMobileSend` is false. Screenshots: `docs/evidence/smart-alerts/` (synthetic account, invented ID).
 
@@ -77,44 +77,52 @@ from what), `api/platform.py` (`/alerts/*`, `/agent/mobile/*`), `mt5/demo_termin
 - Send gates were opened only inside tests, against stand-ins. No terminal, runtime, collector, policy or research file
   was touched.
 - Contract enabled: 258 targeted engine/host tests, 61 web tests.
+- Native integration: 210 targeted engine/host/launcher tests, 42 web tests; flag inspection checked against four real releases.
 - EA, 25 Nov 2026: copied MetaEditor, throwaway Wine prefix, network and home writes denied. Committed source, no send macro:
   0 errors, 0 warnings (`.mq5` sha256 `2af4030e…`, `.ex5` `bd97037c…`). The notification block is excluded from that build, so it was
   also compiled from a scratch copy with `SendNotification` replaced by a stub returning false: 0 errors, 0 warnings. Order
   macro undefined in both. Not installed; both terminal processes kept their process ids.
 
-## Controlled MT5 Mobile UAT (not authorized; every step needs the owner present)
-**Authorization, recorded verbatim by the owner first:** "I authorize one MT5 Mobile test notification on Monex-Demo
-`****258`, isolated terminal, from [start] to [end, at most 30 min] WIB, review id [id]. No order sending is authorized."
+## Native one-message authorization (default OFF)
+`launcher/macos/VSignal.app/Contents/Resources/mobile_uat.py` (menu: Authorize one mobile test, Enter MetaQuotes ID, Revoke
+mobile test) and `app/platform/mobile_grant.py`.
+- Written only by the owner at this Mac, 0600, engine and host copies that must agree. At most 30 minutes, at most two hours
+  ahead, one message, bound to user, host, account binding and review id; a review id is spent for good. No route writes it.
+- A launchd cutoff is confirmed before any copy exists and removes them at the deadline or on any safety failure.
+- Engine and host each refuse beside any order constant, approval, session, released kill switch or enabled mode, and
+  without a current read-only session for the same account and host. Each keeps its own durable one-message claim; only a
+  certainly-unsent answer (4517/4518) may retry that same message.
+- It narrows the static flags and turns none on. They stay False in the default build. `send_gates.py` reads every flag from
+  its canonical source and refuses on a missing, repeated, computed, rebound or differing value (the launcher earlier looked
+  for the engine's mobile flag in the wrong file). A mobile-capable build starts only with both mobile flags, no order
+  gate and a scheduled or current authorization.
+- The MetaQuotes ID goes from a hidden dialog through a pipe, is checked against the page's pairing, sits in a 0600 file until
+  the host deletes it on reading (45 s at most), and lives in the host's memory for the window. No argument, environment
+  variable, log or lasting file. Revoking also ends the pairing. Stop VSignal revokes an open window.
 
-Prerequisites
-1. P1 merged and the runtime refreshed by its own authorization (backup first; new columns are additive).
-2. Kill switch ON, execution DISABLED, auto entry off, no Demo session grant, `HOST_DEMO_COMMAND_AUTHORIZED` and
-   `DEMO_SEND_AUTHORIZED` False. Record all of them before and after.
-3. A reviewed UAT-only build: `MOBILE_SEND_AUTHORIZED=True`, `HOST_MOBILE_SEND_AUTHORIZED=True`, and the EA compiled with
-   `VSIGNAL_DEMO_MOBILE_SEND` only. `VSIGNAL_DEMO_ORDER_SEND` undefined, `ReadOnlyOnly=true`. Record source and `.ex5`
-   hashes. Never commit the flags.
-4. Isolated terminal, own `XAUUSD.m` chart, `EnableMobileSend=true`. StarEA and the other terminal untouched.
-5. Owner puts the MetaQuotes ID into that terminal (Options → Notifications), enables push, keeps exactly one ID, and
-   sets `VSIGNAL_MT5_MOBILE_ID` in the host environment. Owner types it in Peringatan Pintar. Never in chat, Git or logs.
-6. All alert kinds opted out before pairing: once a test is confirmed, held messages may leave. Pairing withdraws older ones.
-7. Native read-only session running so the host reports.
+## Controlled MT5 Mobile UAT (needs the owner present)
+Authorization wording: "I authorize one MT5 Mobile test notification on Monex-Demo `****258`, isolated terminal, from [start]
+to [end, at most 30 min] WIB, review id [id], including the temporary mobile-only build and its rollback. No order
+sending is authorized."
 
-Steps
-1. Kesiapan pengiriman: all engine conditions pass; "Penerimaan di ponsel" does not; host and EA stay unknown.
-2. Owner presses **Kirim pesan uji** once. Expected text: `VSignal · MOBILE TEST · TEST · Notification test · dd/mm hh:mm WIB`.
-3. Evidence of the provider's answer: receipt file relayed, state `TERMINAL_ACCEPTED_UNVERIFIED`, terminal Journal line.
-   4517/4518 retries at most twice; any other answer ends the test.
-4. Before confirming, check the page shows this test without "(perangkat sebelumnya)". Owner checks the handset. Only if the message is visible: press **Pesan uji tampil di ponsel saya**. Record
-   `OWNER_CONFIRMED`, time, masked suffix and a redacted photo. This is the only step that proves receipt.
-5. Nothing further is sent: confirm only one row left the queue, then revoke at once.
+1. Claude: backup; record flags, kill, mode, grants, orders, terminal process ids. Prepare the UAT commit: the default build
+   with exactly two lines changed (`MOBILE_SEND_AUTHORIZED`, `HOST_MOBILE_SEND_AUTHORIZED`), never pushed; and an `.ex5` with only
+   `VSIGNAL_DEMO_MOBILE_SEND` (order macro undefined), both hashed.
+2. Owner, VSignal.app: **Authorize one mobile test**, review id, start time about 15 minutes ahead.
+3. Claude: install the UAT build with `refresh_runtime.py` (refused without step 2), verify flags and state.
+4. Owner, isolated terminal only: Options → Notifications, exactly one MetaQuotes ID, push enabled; replace the bridge EA on
+   its own XAUUSD.m chart with the UAT `.ex5`, `ReadOnlyOnly=true`, `EnableMobileSend=true`, same other inputs.
+5. Owner, VSignal.app: **Start read-only monitoring session**.
+6. Owner, Peringatan Pintar: all kinds off; enter the ID, **Siapkan ID**. When the window opens, VSignal.app: **Enter MetaQuotes ID**.
+7. Owner: **Kirim pesan uji** once. Expected: `VSignal · MOBILE TEST · TEST · Notification test · dd/mm hh:mm WIB`.
+8. Claude: record the terminal's answer. Accepted by the terminal is not receipt.
+9. Owner: only if visible on the phone, **Pesan uji tampil di ponsel saya**, inside the window.
+10. Owner, VSignal.app: **Revoke mobile test**, **End monitoring session now**; restore the previous EA in the terminal.
+11. Claude: install the default build again, archive claim and receipt files, verify flags False, kill ON, DISABLED, no grants,
+    no orders, databases and policy unchanged; final report.
 
-Stop at once on a second message, an unexpected kind, an order or position change, or a wrong handset.
-
-Revocation and rollback: **Hapus ID**; remove `VSIGNAL_MT5_MOBILE_ID`; detach the EA and restore the previous `.ex5`; end the
-session; restore the previous release; confirm the `VSignalDemoMobile*` files (including `.refused`) are gone or archived, both flags are False,
-kill ON, execution DISABLED, no grants, zero orders and intents. Claim and receipt files are evidence: archive, then delete.
-
-Pass: one accepted answer, one owner-confirmed message, trading state identical before and after, revocation verified.
+Stop at once on a second message, an unexpected kind, the wrong phone, or any order or position change. Step 10 alone stops
+everything; the cutoff does the same without anyone.
 
 ## Owner actions left
 1. Review and merge the PR. 2. Opt in to the broker observation alert if wanted (contract approved 25 Nov 2026; off by default).

@@ -836,6 +836,7 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
     pairing = "ab" * 16
 
     class Backend:
+        device = "device-0123456789"
         valid, expires, leases, receipts, answer = True, 300, 0, [], "FAILED_NO_RETRY"
 
         def demo_state(self, _raw):
@@ -861,26 +862,74 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
 
     backend = Backend()
     alert = tmp_path / demo_terminal.MOBILE_FILE
-    bridge = demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456",
-                                          mobile_id="ABCD1234")
+    local = tmp_path / "state"
+    local.mkdir()
+    session = local / "demo-execution-session.json"
+
+    def make():
+        return demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456",
+                                            mobile_state=local, session_path=session)
+
+    def hand(identifier):
+        (local / "mobile-id").write_text(identifier)
+        (local / "mobile-id").chmod(0o600)
+
+    def grant(**values):
+        body = dict(scope="MOBILE_TEST_ONLY", grant_id="ef" * 16, review_id="review-0001",
+                    user_id="a" * 32, device_id=backend.device, account_binding=BINDING,
+                    account_masked="****123", max_messages=1,
+                    valid_from_utc=(NOW() - timedelta(minutes=1)).isoformat(),
+                    valid_until_utc=(NOW() + timedelta(minutes=20)).isoformat())
+        body.update(values)
+        path = local / "mobile-test-grant.json"
+        path.write_text(json.dumps(body))
+        path.chmod(0o600)
+
+    bridge = make()
+    grant()
     (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
     bridge.tick()
     assert not alert.exists() and backend.leases == 0
     monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", True)
+    # No ID, no lease. A handed ID is taken once, deleted, and forgotten with the grant.
+    bridge._mobile()
+    assert backend.leases == 0
+    hand("ABCD1234")
+    for refuse in ({"valid_until_utc": (NOW() - timedelta(seconds=1)).isoformat()},
+                   {"account_binding": "0" * 32}, {"device_id": "another-device-0000"},
+                   {"user_id": "x"}):
+        grant(**refuse)
+        hand("ABCD1234")
+        bridge._mobile()
+        assert bridge.mobile_id == "" and not (local / "mobile-id").exists()
+    grant()
+    for order in ("HOST_DEMO_COMMAND_AUTHORIZED", "HOST_DEMO_SMOKE_REVIEW_ID",
+                  "HOST_DEMO_UAT_REVIEW_ID"):
+        with monkeypatch.context() as patch:
+            patch.setattr(demo_terminal, order, "x")
+            hand("ABCD1234")
+            bridge._mobile()
+        assert bridge.mobile_id == ""
+    session.write_text("{}")
+    hand("ABCD1234")
+    bridge._mobile()
+    assert bridge.mobile_id == "" and backend.leases == 0
+    session.unlink()
     # A wrong handset ID costs no lease, and its fault never reaches the order path.
-    other = demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456",
-                                         mobile_id="WRONG123")
+    other = make()
+    hand("WRONG123")
     with pytest.raises(ValueError, match="differs"):
         other._mobile()
     other._mobile_pass()
     assert backend.leases == 0
+    hand("ABCD1234")
     bridge._mobile()
+    assert not (local / "mobile-id").exists()
     body = alert.read_text()
     assert all(part in body for part in (
         "alert_id=7", f"pairing_id={pairing}", f"account_binding={BINDING}", "expires_epoch="))
     # Holding a message only checks it; a restarted host does the same.
-    for holder in (bridge, demo_terminal.TerminalBridge(
-            backend, tmp_path, BINDING, "123456", mobile_id="ABCD1234")):
+    for holder in (bridge, make()):
         holder._mobile()
     assert alert.exists() and backend.leases == 1
     # The terminal's answer is relayed once and the message is withdrawn.
@@ -920,6 +969,16 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
         spoil()
         bridge._mobile()
         assert not alert.exists() and backend.leases == leases
+
+
+def test_the_host_offers_one_message_per_grant_across_restarts(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", True)
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456",
+                                          mobile_state=tmp_path)
+    assert bridge._mobile_claimed("ef" * 16, 7) and bridge._mobile_claimed("ef" * 16, 7)
+    again = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456",
+                                         mobile_state=tmp_path)
+    assert not again._mobile_claimed("ef" * 16, 8)
 
 
 def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):

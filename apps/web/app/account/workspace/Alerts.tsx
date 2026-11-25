@@ -23,6 +23,8 @@ const GROUPS: { id: string; title: string; kinds: readonly Kind[] }[] = [
 const GATES: Record<string, { title: string; blocked: string }> = {
   ENGINE_AUTHORIZED: { title: "Otorisasi kirim pada engine",
     blocked: "Nonaktif. Pengiriman memerlukan UAT terkontrol yang disetujui pemilik secara terpisah." },
+  NATIVE_GRANT: { title: "Izin satu pesan dari VSignal.app",
+    blocked: "Belum berlaku. Hanya pemilik di Mac ini yang dapat memberikannya, paling lama 30 menit, dengan sesi baca saja aktif." },
   DEVICE_PAIRED: { title: "MetaQuotes ID disiapkan", blocked: "Masukkan MetaQuotes ID dari aplikasi MT5 di ponsel Anda." },
   HOST_BOUND: { title: "Host terikat", blocked: "Daftarkan satu host di Akun & Host, lalu siapkan ID lagi." },
   HOST_REPORTING: { title: "Host melapor", blocked: "Host yang terikat sedang tidak melapor." },
@@ -200,7 +202,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
       </Panel>
       {ask === "test" && <Confirm title="Kirim satu pesan uji?" action="Kirim pesan uji" onCancel={() => setAsk(null)}
         onConfirm={() => { setAsk(null); act("alerts-mobile-test", {}, "Pesan uji diantrekan. Hasil menunggu jawaban terminal."); }}>
-        <p>Satu pesan tanpa data akun atau order akan diserahkan ke terminal yang terikat.</p></Confirm>}
+        <p>Satu pesan tanpa data akun atau order akan diserahkan ke terminal yang terikat. Izin ini hanya untuk satu pesan.</p></Confirm>}
       {ask === "revoke" && <Confirm title="Hapus MetaQuotes ID?" action="Hapus" onCancel={() => setAsk(null)}
         onConfirm={() => { setAsk(null); onMobile(false); }}>
         <p>Pesan yang masih ditahan dibatalkan dan bukti penerimaan tidak berlaku lagi. Pesan yang sudah diserahkan ke terminal tidak dapat ditarik; hasilnya tetap dicatat. Riwayat peringatan di aplikasi tetap ada.</p></Confirm>}

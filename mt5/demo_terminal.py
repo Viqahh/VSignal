@@ -15,6 +15,8 @@ from pathlib import Path
 
 from app.local_gold_mt5_exec import classify_retcode
 from app.platform.alerts import mobile_id_matches
+from app.platform.mobile_grant import NAME as MOBILE_GRANT
+from app.platform.mobile_grant import load as load_mobile_grant
 
 COMMAND_FILE = "VSignalDemoCommand.txt"
 STATE_FILE = "VSignalDemoState.json"
@@ -179,14 +181,15 @@ class TerminalBridge:
     """A bounded polling pass from the existing host loop; terminal I/O is local only."""
 
     def __init__(self, backend, directory: Path, binding: str, login: str,
-                 *, mobile_id: str = "", session_path: Path | None = None) -> None:
+                 *, mobile_state: Path | None = None, session_path: Path | None = None) -> None:
         if (directory.is_symlink() or not directory.is_dir()
             or not re.fullmatch(r"[0-9a-f]{32}", binding)
             or not re.fullmatch(r"[0-9]{4,16}", login)):
             raise ValueError("invalid terminal Files directory")
         self.backend, self.directory = backend, directory
         self.binding, self.login = binding, login
-        self.mobile_id = mobile_id
+        # The MetaQuotes ID lives here only, for one authorized window.
+        self.mobile_state, self.mobile_id = mobile_state, ""
         self.session_path = session_path
         self._last = 0.0
         self._state_mtime = 0
@@ -369,18 +372,58 @@ class TerminalBridge:
             }:
                 alert_path.unlink()
 
+    def _mobile_grant(self):
+        """The host's own copy of the owner's one-message grant, judged here independently."""
+        grant = None
+        if self.mobile_state is not None and HOST_MOBILE_SEND_AUTHORIZED and not (
+            HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID or HOST_DEMO_UAT_REVIEW_ID
+            or (self.session_path is not None and self.session_path.exists())
+        ):
+            grant = load_mobile_grant(self.mobile_state / MOBILE_GRANT)
+            if grant is not None and not (
+                grant.current(datetime.now(UTC)) and grant.account_binding == self.binding
+                and grant.device_id == self.backend.device
+            ):
+                grant = None
+        if self.mobile_state is not None:
+            handed = self.mobile_state / "mobile-id"
+            if grant is None:
+                self.mobile_id = ""
+                handed.unlink(missing_ok=True)
+            elif handed.exists():
+                try:
+                    self.mobile_id = _read(handed, 80).decode("ascii").strip()
+                finally:
+                    handed.unlink(missing_ok=True)
+        return grant
+
+    def _mobile_claimed(self, grant_id: str, alert_id: int) -> bool:
+        """One message per grant, on this host too, across restarts."""
+        marker = self.mobile_state / f"mobile-used-{grant_id}"
+        try:
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            return _read(marker, 32) == str(alert_id).encode()
+        try:
+            os.write(fd, str(alert_id).encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return True
+
     def _mobile(self) -> None:
         pending = self.directory / MOBILE_FILE
+        grant = self._mobile_grant()
         if pending.exists():
             # Only this exact message is checked; nothing new is leased while
             # one is here. Removal cannot recall a message the EA already read:
             # without a receipt the engine records its outcome as unknown.
             command = _mobile_command(pending, self.binding)
-            if (not HOST_MOBILE_SEND_AUTHORIZED or command is None
+            if (grant is None or command is None
                 or not self.backend.mobile_validate(command).get("valid")):
                 pending.unlink(missing_ok=True)
             return
-        if not HOST_MOBILE_SEND_AUTHORIZED or not self.mobile_id:
+        if grant is None or not self.mobile_id:
             return
         status = self.backend.mobile_status()
         if status.get("state") != "READY":
@@ -413,7 +456,9 @@ class TerminalBridge:
             try:
                 # Last check before the terminal can see it. A message refused
                 # here certainly never left, and is reported as such.
-                if not self.backend.mobile_validate(command).get("valid"):
+                if (not self._mobile_claimed(grant.grant_id, alert_id)
+                    or self._mobile_grant() is None
+                    or not self.backend.mobile_validate(command).get("valid")):
                     self.backend.mobile_receipt(
                         {**command, "accepted": False, "code": MOBILE_WITHDRAWN})
                     return

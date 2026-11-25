@@ -1,0 +1,100 @@
+"""The owner's native authorization for one MT5 Mobile test message.
+
+Written only by the VSignal.app launcher (`mobile_uat.py`), never by a route.
+It is independent of every order authorization and is refused beside any: it
+adds no capability, it narrows the static mobile constants, which stay False in
+the default build.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from app import local_gold_mt5_exec
+from app.platform import demo_bridge
+
+MAX_WINDOW = timedelta(minutes=30)
+NAME = "mobile-test-grant.json"
+ORDER_CONSTANTS = ("DEMO_SEND_AUTHORIZED", "DEMO_SMOKE_SEND_REVIEW_ID", "DEMO_UAT_SEND_REVIEW_ID")
+
+
+class MobileTestGrant(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["MOBILE_TEST_ONLY"]
+    grant_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    max_messages: Literal[1]
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= MAX_WINDOW):
+            raise ValueError("a mobile test window is UTC and at most 30 minutes")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_from_utc <= now < self.valid_until_utc
+
+
+def load(path: Path) -> MobileTestGrant | None:
+    """An owner-only regular file, or nothing. Never created here."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2048):
+                return None
+            return MobileTestGrant.model_validate_json(os.read(fd, 2049))
+        finally:
+            os.close(fd)
+    except (OSError, ValidationError, ValueError):
+        return None
+
+
+def orders_possible(workspace) -> bool:
+    """Any order constant, approval or grant: a mobile test never runs beside one."""
+    if local_gold_mt5_exec.DEMO_SEND_AUTHORIZED:
+        return True
+    return any(getattr(demo_bridge, name) for name in ORDER_CONSTANTS) or any(
+        path.exists() for path in (
+            workspace.demo_approval_path(), workspace.broker_first_execution_path(),
+            workspace.demo_uat_approval_path(), workspace.demo_smoke_approval_path(),
+            workspace.demo_session_grant_path()))
+
+
+def permitted(workspace, now: datetime) -> tuple[MobileTestGrant | None, str]:
+    """The current grant, or why no test may leave. Reads only, decided every time."""
+    grant = load(workspace.root / NAME)
+    if grant is None:
+        return None, "NO_GRANT"
+    if not grant.current(now):
+        return None, "NOT_CURRENT"
+    if grant.user_id != workspace.user_id:
+        return None, "BINDING_MISMATCH"
+    if orders_possible(workspace):
+        return None, "ORDER_CAPABILITY_PRESENT"
+    ledger = workspace.store()
+    settings = ledger.settings()
+    if not ledger.killed() or settings.mode != "DISABLED" or settings.auto_execute:
+        return None, "EXECUTION_NOT_OFF"
+    # The same account and host the native read-only session is observing now.
+    session = workspace.read_only_full_book_approval()
+    if (session is None or not session.current(now)
+        or session.account_binding != grant.account_binding
+        or session.device_id != grant.device_id):
+        return None, "NO_READ_ONLY_SESSION"
+    return grant, ""
