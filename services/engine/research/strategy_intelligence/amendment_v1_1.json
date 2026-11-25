@@ -1,0 +1,10 @@
+{
+ "id": "strategy-intelligence-prereg-v1.1",
+ "kind": "DATA_DEFECT_EXCLUSION_ONLY",
+ "found": "after the v1 run had been seen (verdict NO_CANDIDATE_PASSED); found by the coverage inventory, not by looking for better results",
+ "defect": "Server days 2023-10-02..2024-01-26 (83 consecutive trading days, 1,902 rows) hold H1 bars with spread 0 stored in the M1 file. M15 bars, fill minutes and spreads there are not real.",
+ "change": "That interval is removed. The bars before and after are two separate markets: no indicator, signal or position crosses the gap; a position still open at a segment end is dropped. Exposure uses the observed time only.",
+ "unchanged": ["every hypothesis, configuration, parameter, cost, split, selection rule and gate", "the number of configurations (108)", "2026 not loaded"],
+ "both_runs_published": "results/experiment_v1_defective_data.json (v1) and results/experiment.json (v1.1). v1.1 decides; a configuration that passed only because of the exclusion would be reported as such.",
+ "consequence_for_accepted_research": "adaptive-mvp-prereg-v1 used the same rows in its development and 2023H2/2024H1 walk-forward figures. Its 2026 holdout is clean, its verdict (no strategy passed) is not reopened or re-run here."
+}

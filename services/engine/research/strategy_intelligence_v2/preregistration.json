@@ -1,0 +1,99 @@
+{
+ "id": "strategy-intelligence-v2-prereg",
+ "frozen_at": "2026-11-25",
+ "note": "Committed before any V2 outcome was computed. Adaptive (240) and V1 (108) configurations are not repeated or recombined.",
+ "why_these_families": "Macro-conditioned momentum is the most justified available family: it uses information (US real yields, as-released broad dollar) no earlier run had, from official public-domain sources, and daily 24-hour decisions make the 300-trade gate reachable. One small second family tests divergence from real yields. Not run: events (only FOMC dates are available from a permitted source: about 8 a year, so 300 trades is impossible; no consensus), multi-timeframe technical context (no new information), D1/W1 trend and carry (no longer history, no swap, no curve), ML (two daily features and about 800 days do not justify it), COT (publication dates not reliable: 2023 and 2025 delays).",
+ "data": {
+  "gold": "quarantined-v2: Monex-Demo M1 2022-05-04..2025-12-31 without the 83 defective days and 4 rows without spread; two separate segments, every gold indicator restarts",
+  "real_yield": "US Treasury daily par real yield, 10 years; available 18:30 New York on the day. No archived vintage exists; treated as unrevised and stressed with one observation of extra lag",
+  "broad_dollar": "Federal Reserve H.10 broad index exactly as printed in each weekly release; available 17:00 New York on release. It is not DXY",
+  "sensitivity": "recovered-sensitivity-v2 (sealed A10 M1, modelled spread): reported, never decides",
+  "evidence_class": "DEVELOPMENT/DIAGNOSTIC. 2022-2025 gold is exposed (Adaptive, V1). 2026 is not loaded. No unexposed holdout exists; only a forward window can confirm."
+ },
+ "decision": "08:00 UTC weekdays on the H1 bar closing then; one position held at most 24 h; inputs older than 10 days refuse the signal",
+ "execution": "adaptive_mvp.sim unchanged (spread, 0.20/0.12 slip, 0.10 commission, 0.30/night assumed swap); R = net / stop distance",
+ "families": {
+  "M": {
+   "hypothesis": "Gold moves opposite to changes in real yields and the dollar over the next day. Change over 5 or 20 observations, at least 0.5 of its trailing 200-change standard deviation; RY, USD, or both agreeing; alone or only with the completed-D1 close versus its 20-day mean.",
+   "configurations": [
+    "M/RY5/MACRO_ONLY/ATR3_2R_24H",
+    "M/RY5/MACRO_ONLY/ATR2_1R_24H",
+    "M/RY5/WITH_D1_TREND/ATR3_2R_24H",
+    "M/RY5/WITH_D1_TREND/ATR2_1R_24H",
+    "M/RY20/MACRO_ONLY/ATR3_2R_24H",
+    "M/RY20/MACRO_ONLY/ATR2_1R_24H",
+    "M/RY20/WITH_D1_TREND/ATR3_2R_24H",
+    "M/RY20/WITH_D1_TREND/ATR2_1R_24H",
+    "M/USD5/MACRO_ONLY/ATR3_2R_24H",
+    "M/USD5/MACRO_ONLY/ATR2_1R_24H",
+    "M/USD5/WITH_D1_TREND/ATR3_2R_24H",
+    "M/USD5/WITH_D1_TREND/ATR2_1R_24H",
+    "M/USD20/MACRO_ONLY/ATR3_2R_24H",
+    "M/USD20/MACRO_ONLY/ATR2_1R_24H",
+    "M/USD20/WITH_D1_TREND/ATR3_2R_24H",
+    "M/USD20/WITH_D1_TREND/ATR2_1R_24H",
+    "M/BOTH5/MACRO_ONLY/ATR3_2R_24H",
+    "M/BOTH5/MACRO_ONLY/ATR2_1R_24H",
+    "M/BOTH5/WITH_D1_TREND/ATR3_2R_24H",
+    "M/BOTH5/WITH_D1_TREND/ATR2_1R_24H",
+    "M/BOTH20/MACRO_ONLY/ATR3_2R_24H",
+    "M/BOTH20/MACRO_ONLY/ATR2_1R_24H",
+    "M/BOTH20/WITH_D1_TREND/ATR3_2R_24H",
+    "M/BOTH20/WITH_D1_TREND/ATR2_1R_24H"
+   ]
+  },
+  "F": {
+   "hypothesis": "The part of gold's last 5 or 20 daily returns not explained by real yields (60-day beta) fades or persists when beyond 1 or 1.5 of its own spread.",
+   "configurations": [
+    "F/RESID5_Z1/FADE/ATR3_2R_24H",
+    "F/RESID5_Z1/FOLLOW/ATR3_2R_24H",
+    "F/RESID5_Z1.5/FADE/ATR3_2R_24H",
+    "F/RESID5_Z1.5/FOLLOW/ATR3_2R_24H",
+    "F/RESID20_Z1/FADE/ATR3_2R_24H",
+    "F/RESID20_Z1/FOLLOW/ATR3_2R_24H",
+    "F/RESID20_Z1.5/FADE/ATR3_2R_24H",
+    "F/RESID20_Z1.5/FOLLOW/ATR3_2R_24H"
+   ]
+  }
+ },
+ "controls_not_selectable": [
+  "CTRL/D1_TREND_ONLY x 2 exits (technical ablation)",
+  "CTRL/ALWAYS_BUY x 2 exits",
+  "canonical NONE/FIX_BASE H1",
+  "same decisions always BUY"
+ ],
+ "sample_feasibility": "Counted before outcomes: clean out-of-sample time is about 2.2 years or 560 weekdays, so 300 pooled trades needs a trade on just over half the days in every half. Macro-only 5/20 settings can reach it; BOTH and trend-confirmed cells and most F cells probably cannot and will then fail honestly. Gates are not relaxed.",
+ "time_splits": {
+  "development": "2022-05..2024",
+  "validation": "2025",
+  "walk_forward": "V1 half-years and rule (past exits more than 24 h before the half, >= 100 trades, positive, positive at 2x cost)"
+ },
+ "selection": "per family, highest expectancy among configurations with >= 300 trades, positive development, validation and 2x stress",
+ "multiple_testing": {
+  "selection_configurations": 32,
+  "max_per_family": 24,
+  "adjustment": "family-wise max-t week bootstrap over all M and F configurations (V1 function)",
+  "prior_exposure": "348 earlier configurations on the same gold history, reported, not corrected for"
+ },
+ "acceptance": {
+  "validation_year_trades_min": 100,
+  "pooled_oos_trades_min": 300,
+  "pooled_expectancy_r": "> 0, > baseline, > always-BUY on the same days, > technical-only in the same halves",
+  "pooled_win_rate": "> baseline",
+  "pooled_profit_factor_min": 1.3,
+  "pooled_max_drawdown_r_max": 20,
+  "pooled_expectancy_ci95_low": "> 0",
+  "pooled_stress_2x_expectancy_r": "> 0",
+  "pooled_positive_quarters_min_fraction": 0.6,
+  "family_wise_p_max": 0.05,
+  "selected_validation_year_profit_factor_min": 1.3,
+  "all_required": true
+ },
+ "robustness_reported": [
+  "macro inputs one observation later",
+  "recovered data",
+  "cost cases",
+  "BUY/SELL, session, regime, year"
+ ],
+ "stopping": "one run; results/experiment.json is the lock"
+}

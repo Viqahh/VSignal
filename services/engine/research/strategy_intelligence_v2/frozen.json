@@ -1,0 +1,14 @@
+{
+ "strategy_intelligence_v2/preregistration.json": "8706c8a55c87599aa3ddf3fdf41a1b7dba8829c45fb021aacd4935642029108a",
+ "strategy_intelligence_v2/experiment.py": "8ca38b0e1cd973ba2f3ee9528cffd750a161a9706a808b17bebcec00dfd4de64",
+ "strategy_intelligence_v2/strategies.py": "aa0a8229875b06e1fac5aa254263f61a8095b3193953450067a857ecd6ca5497",
+ "strategy_intelligence_v2/macro.py": "3c2cb2ea9a7d05e1ea5bcf77c794be685906a52f55b6b4573401e1facd29b1cf",
+ "strategy_intelligence_v2/quality.py": "93c9aeaa0403fc8914e78ba9db11588a208e3326999ba2da262236b289101447",
+ "results/data_quality.json": "3ab786959a1265a83700d9a8f48d73014f46c15b86d6f485724c665938a6d2dd",
+ "results/macro_manifest.json": "ce59ff7c80301740170ee1d99a9a873c13fcb7aa1e55448453edce8e84503ddf",
+ "adaptive_mvp/sim.py": "42a561febb2c1e16ed9016e3242863f568ac3e820dcff47dc846966e219d5335",
+ "adaptive_mvp/data.py": "fa304f0eadf59466c44e67d6f5ca316b1c3edcce55538a86ce85419f7993201e",
+ "strategy_intelligence/engine.py": "645d83b29150bd0e78824eafc398fbb3bc02108260e47e8770231cd2b1a365db",
+ "strategy_intelligence/experiment.py": "5067af5af3bce1d84fc02d66fcd31647d201692df02ac056887d363df5a45d76",
+ "strategy_intelligence/signals.py": "1d5217ff7d4d1be8cb1085ba2c10412edabe4e1dddbe3f010b235138bff5c6c7"
+}

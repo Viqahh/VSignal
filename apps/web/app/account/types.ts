@@ -152,6 +152,10 @@ export type ResearchFigures = {
 export type Research = {
   verdict: string;
   holdout: string;
+  data_quality?: {
+    interval: string; verdict_changed: boolean;
+    corrected_baseline_expectancy_r: Record<Timeframe, number>;
+  };
   timeframes: Record<Timeframe, {
     baseline_2022_2025: ResearchFigures;
     baseline_holdout_2026: ResearchFigures;
