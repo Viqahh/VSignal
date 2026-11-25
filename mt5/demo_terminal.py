@@ -190,6 +190,10 @@ class TerminalBridge:
         self.binding, self.login = binding, login
         # The MetaQuotes ID lives here only, for one authorized window.
         self.mobile_state, self.mobile_id = mobile_state, ""
+        # The pairing this host has matched the ID against; reported so that a test is not
+        # requested before the ID is here.
+        self.mobile_pairing: str | None = None
+        self.fault: str | None = None
         self.session_path = session_path
         self._last = 0.0
         self._state_mtime = 0
@@ -388,7 +392,7 @@ class TerminalBridge:
         if self.mobile_state is not None:
             handed = self.mobile_state / "mobile-id"
             if grant is None:
-                self.mobile_id = ""
+                self.mobile_id, self.mobile_pairing = "", None
                 handed.unlink(missing_ok=True)
             elif handed.exists():
                 try:
@@ -430,7 +434,9 @@ class TerminalBridge:
             return
         pairing = str(status.get("pairing_id") or "")
         if not mobile_id_matches(str(status.get("id_hash") or ""), self.mobile_id):
+            self.mobile_pairing = None
             raise ValueError("MetaQuotes ID differs from this user's opt-in")
+        self.mobile_pairing = pairing
         for row in self.backend.mobile_lease(pairing).get("alerts", [])[:1]:
             numbers = [row.get(name) for name in ("alert_id", "attempt", "expires_epoch")]
             message = row.get("message")

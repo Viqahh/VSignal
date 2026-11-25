@@ -174,7 +174,7 @@ void ExportState()
       || volume_max < volume_min || contract <= 0) return;
    string login = IntegerToString(ApprovedAccountLogin);
    string masked = "****" + StringSubstr(login, StringLen(login)-3);
-   string state = "{\"account_binding\":\""+AccountBinding+"\","
+   string state = "{"+BuildFacts()+"\"account_binding\":\""+AccountBinding+"\","
       +"\"broker_utc_offset_seconds\":"+IntegerToString(BrokerUtcOffsetSeconds)+","
       +"\"is_demo\":true,"
       +"\"server\":\""+ApprovedServer+"\",\"login_masked\":\""+masked+"\","
@@ -519,6 +519,25 @@ void ProcessMobile()
                     +(accepted ? "1" : "0")+"\r\ncode="+IntegerToString(code)+"\r\n";
    Publish("VSignalDemoMobileReceipt.part", "VSignalDemoMobileReceipt_"+key+".txt", receipt);
 #endif
+}
+
+// What this compiled build contains, so the page and the launcher never have to guess.
+string BuildFacts()
+{
+   bool order_code = false, notify_code = false;
+#ifdef VSIGNAL_DEMO_ORDER_SEND
+   order_code = true;
+#endif
+#ifdef VSIGNAL_DEMO_MOBILE_SEND
+   notify_code = true;
+#endif
+   bool push = TerminalInfoInteger(TERMINAL_NOTIFICATIONS_ENABLED) != 0
+               && TerminalInfoInteger(TERMINAL_MQID) != 0;
+   return "\"ea\":{\"order_code\":"+(order_code ? "true" : "false")
+      +",\"notify_code\":"+(notify_code ? "true" : "false")
+      +",\"notify_enabled\":"+(EnableMobileSend ? "true" : "false")
+      +",\"terminal_push\":"+(push ? "true" : "false")
+      +",\"read_only\":"+(ReadOnlyOnly ? "true" : "false")+"},";
 }
 
 int OnInit()

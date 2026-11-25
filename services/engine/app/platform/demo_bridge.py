@@ -572,8 +572,20 @@ def uat_planned_max_loss(direction: str, lot: Decimal, entry: Decimal, sl: Decim
         Decimal("0.01"), rounding=ROUND_UP)
 
 
+class DemoEa(BaseModel):
+    """What the attached terminal build says it contains. A report, never a permission."""
+
+    model_config = ConfigDict(extra="forbid")
+    order_code: bool
+    notify_code: bool
+    notify_enabled: bool
+    terminal_push: bool  # push allowed and a MetaQuotes ID present in that terminal
+    read_only: bool
+
+
 class DemoState(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    ea: DemoEa | None = None
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     is_demo: bool

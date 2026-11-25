@@ -562,6 +562,51 @@ def _mobile_grant(workspace: Workspace, now: datetime):
     return mobile_grant.permitted(workspace, now)
 
 
+def _terminal_ea(workspace: Workspace, now: datetime) -> dict | None:
+    """What a *fresh* terminal book says its EA contains, or nothing."""
+    try:
+        raw = json.loads(workspace.demo_state_path().read_text())
+        fresh = abs(now - datetime.fromisoformat(raw["read_at_utc"])) <= timedelta(seconds=30)
+        ea = raw.get("ea")
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return ea if fresh and isinstance(ea, dict) else None
+
+
+def _journey(store: Store, principal: Principal, workspace: Workspace, view: dict,
+             monitoring: dict, agents: list[dict], now: datetime) -> list[dict]:
+    """The owner's path to monitoring, in the order it can be acted on. Reads only.
+
+    Every state is something this engine or the account's own host observed; the
+    page turns a code into what to do. `fault` is the host's own word for why the
+    terminal could not be read.
+    """
+    settings = store.settings(principal.user_id)
+    host = next((a for a in agents if a["state"] == "LIVE"), None)
+    report = alerting.host_report(settings, host["agent_id"], now) if host else {}
+    ea = _terminal_ea(workspace, now)
+    approvals = [monitoring[frame].get("approval") or {} for frame in TIMEFRAMES]
+    ended = [a["valid_until_utc"] for a in approvals
+             if a.get("valid_until_utc") and not a.get("active")]
+    enrolled = any(a["state"] != "REVOKED" for a in agents)
+    steps = [
+        ("HOST_ENROLLED", "OK" if enrolled else "TODO", {}),
+        ("APPROVAL", "OK" if all(a.get("active") for a in approvals) else "TODO",
+         {"reason": "EXPIRED" if ended else "NONE", "until": max(ended, default=None)}),
+        ("HOST_REPORTING", "OK" if host else "TODO", {"profile": report.get("profile")}),
+        ("TERMINAL", "OK" if view["connection"] == "LIVE" else "TODO",
+         {"fault": report.get("terminal_fault"),
+          "server": (view["terminal"] or {}).get("server")}),
+        ("EA_BUILD", "WARN" if ea and ea.get("order_code") else "OK" if ea else "UNKNOWN",
+         {"order_code": bool(ea and ea.get("order_code"))}),
+        ("BROKER_CONNECTED", "OK" if workspace.store().connection().get("kind") == "MT5_LOCAL"
+         else "TODO", {}),
+        ("MONITORING", "OK" if any(monitoring[frame]["enabled"] for frame in TIMEFRAMES)
+         else "TODO", {}),
+    ]
+    return [{"code": code, "state": state, **extra} for code, state, extra in steps]
+
+
 class AlertTimeframeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     timeframe: Timeframe
@@ -620,15 +665,16 @@ def mobile_test(request: Request) -> dict:
     """Queue one non-sensitive test. Refused with the reasons while any gate blocks."""
     store, principal = _session(request)
     now = _now()
-    grant, refusal = _mobile_grant(_workspace(principal), now)
+    workspace = _workspace(principal)
+    grant, refusal = _mobile_grant(workspace, now)
     ready = alerting.mobile_readiness(
-        store.settings(principal.user_id), store.agents(principal.user_id, now), refusal)
+        store.settings(principal.user_id), store.agents(principal.user_id, now), refusal,
+        _terminal_ea(workspace, now), now)
     if not ready["can_test"]:
         blocked = ", ".join(gate["code"] for gate in ready["gates"]
                             if gate["state"] == "BLOCK" and gate["code"] != "HANDSET_VERIFIED")
         raise HTTPException(409, f"test notification unavailable: {blocked}")
-    if not store.spend(principal.user_id, f"mobile-test:{grant.grant_id}", 1,
-                       timedelta(days=1), now):
+    if alerting.MobileOutbox(store.open).test_spent(principal.user_id, grant.valid_from_utc):
         raise HTTPException(429, "this authorization's one test was already requested")
     pipeline.record(
         alerting.Outbox(store.open), user_id=principal.user_id,
@@ -1245,10 +1291,21 @@ def redeem(request: Request, body: RedeemRequest) -> dict:
     return issued
 
 
+class HostReport(BaseModel):
+    """What the host observed about itself. It carries no identifier of a handset or login."""
+
+    model_config = ConfigDict(extra="forbid")
+    profile: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")
+    terminal_fault: str | None = Field(default=None, max_length=80)
+    mobile_gate: bool = False
+    mobile_pairing: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
 class HeartbeatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: str = Field(min_length=1, max_length=64)
     scheduler: dict | None = None
+    host: HostReport | None = None
 
 
 @router.post("/agent/account-readonly")
@@ -1694,7 +1751,7 @@ def agent_mobile_status(request: Request) -> dict:
     settings = store.settings(principal.user_id)
     grant, refusal = _mobile_grant(_workspace(principal), _now())
     ready = alerting.mobile_readiness(settings, store.agents(principal.user_id, _now()), refusal)
-    if (not ready["can_test"] or grant.device_id != principal.device_id
+    if (not ready["host_ready"] or grant.device_id != principal.device_id
         or settings.get("mobile:agent_id") != principal.agent_id):
         return {"state": "DISABLED"}
     return {"state": "READY", "id_hash": settings["mobile:id_hash"],
@@ -1767,6 +1824,9 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
     assert principal.agent_id is not None
     store.heartbeat(principal.agent_id, body.status, _now())
     workspace = _workspace(principal)
+    if body.host is not None:
+        store.set_setting(principal.user_id, "host:report", json.dumps(
+            {**body.host.model_dump(), "agent_id": principal.agent_id, "at": _now().isoformat()}))
     if body.scheduler is not None:
         try:
             workspace.write_scheduler_state(body.scheduler)
@@ -2147,12 +2207,16 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
     demo_ready = demo_ready and session_state in ("ACTIVE", "PAUSED")
     accounts = [_account_view(principal, item, now)
                 for item in store.broker_accounts(principal.owner)]
+    shown = next(item for item in accounts if item["active"])
     return {
         "email": principal.email,
         "account_id": principal.user_id,
+        "journey": _journey(store, principal, workspace, shown, monitoring, agents, now),
+        # Demo execution exists only where an owner policy does; elsewhere it is observation.
+        "observation_only": session_policy is None,
         "broker_accounts": accounts,
         "switch_blockers": _switch_blockers(
-            store, workspace, next(item for item in accounts if item["active"]), now),
+            store, workspace, shown, now),
         "synthetic_deployment": config.synthetic(),
         "market_data": _market_data_state(),
         "monitoring": monitoring,
@@ -2228,7 +2292,8 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             ),
             "timeframes": {frame: alerting.timeframe_on(settings, frame) for frame in TIMEFRAMES},
             "readiness": alerting.mobile_readiness(
-                settings, agents, _mobile_grant(workspace, now)[1]),
+                settings, agents, _mobile_grant(workspace, now)[1],
+                _terminal_ea(workspace, now), now),
             "proposed": ([] if alerting.BROKER_SIGNAL_ALERT_APPROVED
                          else ["BROKER_SIGNAL_OBSERVED"]),
             "last_test": alerting.MobileOutbox(store.open).last_test(principal.user_id),

@@ -45,6 +45,16 @@ def uat(deployment, monkeypatch, tmp_path: Path):
     }.items():
         monkeypatch.setenv(key, str(value))
     monkeypatch.delenv("VSIGNAL_EXECUTION_AUTHORIZATION", raising=False)
+    experts = tmp_path / "Experts"
+    experts.mkdir()
+    (support / "ea").mkdir()
+    (support / "ea" / mod.EA_NAME).write_text("notify only")
+    release = support / "runtime-releases/default-release"
+    for name, (off, _) in mod.FLIPS.items():
+        (release / name).parent.mkdir(parents=True, exist_ok=True)
+        (release / name).write_text(f"# source\n{off}\nOTHER = 1\n")
+    (release / "APPROVED_COMMIT").write_text("a" * 40 + "\n")
+    (support / "runtime").symlink_to(release, target_is_directory=True)
     now = datetime.now(UTC)
     store = Store(tmp_path / "platform.db")
     user = store.create_user("owner@example.test", "correct-horse-battery", now)
@@ -70,7 +80,8 @@ def uat(deployment, monkeypatch, tmp_path: Path):
 
 
 def authorize(uat, review="review-0001", minutes=30, **start):
-    return uat.authorize(review, datetime.now(UTC) + timedelta(**start), minutes)
+    begin = datetime.now(UTC) + timedelta(**start)
+    return uat.authorize(review, begin, begin + timedelta(minutes=minutes))
 
 
 def refused(call, *args, **kwargs) -> str:
@@ -83,7 +94,7 @@ def refused(call, *args, **kwargs) -> str:
 def test_a_grant_exists_only_after_a_confirmed_cutoff_and_is_bounded(uat):
     ws = uat.t["ws"]
     assert uat.status()["line"] == "none"
-    for minutes in (0, 31):
+    for minutes in (-1, 0, 31):
         assert "1-30" in refused(authorize, uat, minutes=minutes)
     assert "two hours" in refused(authorize, uat, hours=3)
     assert "review id" in refused(authorize, uat, review="x")
@@ -95,10 +106,13 @@ def test_a_grant_exists_only_after_a_confirmed_cutoff_and_is_bounded(uat):
     engine, host = (load(path) for path in uat.grant_paths(ws))
     assert engine == host and engine.max_messages == 1 and engine.account_masked == "****258"
     assert engine.valid_until_utc - engine.valid_from_utc == timedelta(minutes=30)
+    installed = uat.t["tmp"] / "Experts" / uat.EA_NAME
+    assert installed.read_text() == "notify only"
     for path in (*uat.grant_paths(ws), uat.record_path(), uat.ledger_path()):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert "already exists" in refused(authorize, uat, review="review-0002")
     uat.revoke("TEST")
+    assert not installed.exists()
     assert "already used" in refused(authorize, uat)  # a review id is spent for good
 
 
@@ -127,6 +141,7 @@ def test_it_is_refused_beside_any_order_capability_and_ended_by_one(uat, monkeyp
     authorize(uat)
     uat.watch()
     assert uat.record()["phase"] == "GRANTED"
+    uat.build()
     uat.verify_start()
     arm()
     refused(uat.verify_start)
@@ -151,6 +166,7 @@ def test_a_scheduled_grant_lets_a_build_start_but_not_send_and_copies_must_agree
 
     ws = uat.t["ws"]
     authorize(uat, minutes=10, hours=1)
+    uat.build()
     assert uat.verify_start()["account"] == "****258"
     assert mobile_grant.permitted(ws, datetime.now(UTC)) == (None, "NOT_CURRENT")
     assert uat.status()["open"] is False
@@ -211,5 +227,103 @@ def test_revocation_is_idempotent_and_keeps_the_outcome(uat):
 
 
 def test_bad_input_is_never_echoed(uat, capsys):
-    assert uat.main(["authorize", "--review", "review-0001", "--start", "25:99"]) == 2
+    assert uat.main(["authorize", "--review", "review-0001", "--start", "now",
+                     "--until", "25:99"]) == 2
     assert json.loads(capsys.readouterr().out) == {"refused": "invalid input"}
+
+
+def test_the_end_is_the_owners_own_clock_and_a_late_start_never_extends_it(uat, monkeypatch):
+    now = datetime.now(UTC).replace(microsecond=0)
+    # Asked for 20 minutes ago until 10 minutes from now: what is left is 10 minutes, not 30.
+    uat.authorize("review-0001", now - timedelta(minutes=20), now + timedelta(minutes=10))
+    grant = load(uat.grant_paths(uat.t["ws"])[0])
+    assert grant.valid_until_utc == now + timedelta(minutes=10)
+    assert grant.valid_from_utc >= now
+    assert uat.clock("12:05").astimezone().strftime("%H:%M") == "12:05"
+
+
+def test_the_temporary_build_is_two_lines_bound_to_the_grant_and_put_back(uat):
+    support = uat.t["support"]
+    default = (support / "runtime").resolve()
+    assert refused(uat.build)  # no authorization, no build
+    assert uat.step() == {"step": "AUTHORIZE"}
+    authorize(uat)
+    assert uat.step() == {"step": "BUILD"}
+    assert "not the one" in refused(uat.verify_start)
+    uat.build()
+    build = (support / "runtime").resolve()
+    assert build == uat.mobile_build().resolve() and build != default
+    for name, (off, on) in uat.FLIPS.items():
+        assert (build / name).read_text() == (default / name).read_text().replace(off, on)
+        assert off in (default / name).read_text()
+    uat.verify_start()
+    assert uat.step() == {"step": "SESSION"}
+    # A build changed after it was authorized does not start.
+    changed = build / "mt5/demo_terminal.py"
+    original = changed.read_text()
+    changed.write_text(original + "HOST_DEMO_COMMAND_AUTHORIZED = True\n")
+    assert "not the one" in refused(uat.verify_start)
+    changed.write_text(original)
+    uat.verify_start()
+    uat.revoke("TEST")
+    assert refused(uat.verify_start)
+    assert uat.restore()["restored"] is True and (support / "runtime").resolve() == default
+    assert uat.restore() == {"restored": False}
+
+
+def test_an_ambiguous_flag_is_never_flipped_and_the_default_stays(uat):
+    support = uat.t["support"]
+    default = (support / "runtime").resolve()
+    path = default / "mt5/demo_terminal.py"
+    path.write_text(path.read_text() + "HOST_MOBILE_SEND_AUTHORIZED = False\n")
+    authorize(uat)
+    assert "exactly once" in refused(uat.build)
+    assert (support / "runtime").resolve() == default
+
+
+def test_the_guide_walks_to_ready_and_back(uat, monkeypatch):
+    user, store = uat.t["user"], uat.t["store"]
+    authorize(uat)
+    uat.build()
+    uat.rs.session_path().write_text("{}")
+    state = uat.t["files"] / "VSignalDemoState.json"
+
+    def book(**ea):
+        facts = dict(order_code=False, notify_code=True, notify_enabled=True, read_only=True,
+                     terminal_push=True)
+        facts.update(ea)
+        state.write_text(json.dumps({"read_at_utc": datetime.now(UTC).isoformat(), "ea": facts}))
+
+    assert uat.step()["step"] == "TERMINAL"
+    for fact, wanted in (({"notify_code": False}, "EA"), ({"order_code": True}, "EA"),
+                         ({"notify_enabled": False}, "EA_INPUTS"),
+                         ({"read_only": False}, "EA_INPUTS"),
+                         ({"terminal_push": False}, "TERMINAL_PUSH")):
+        book(**fact)
+        assert uat.step()["step"] == wanted
+    book()
+    assert uat.step()["step"] == "PAIR"
+    agent = store.agents(user, datetime.now(UTC))[0]["agent_id"]
+    MobileOutbox(store.open).pair(user, {"id_hash": "x", "agent_id": agent}, datetime.now(UTC))
+    assert uat.step()["step"] == "HOST"
+    pairing = store.setting(user, "mobile:pairing_id")
+
+    def report(held):
+        store.set_setting(user, "host:report", json.dumps(
+            {"agent_id": agent, "at": datetime.now(UTC).isoformat(), "mobile_pairing": held}))
+
+    report(None)
+    assert uat.step()["step"] == "ENTER_ID"
+    report(pairing)
+    assert uat.step()["step"] == "READY"
+    later = datetime.now(UTC) + timedelta(minutes=31)
+    monkeypatch.setattr(uat.rs, "now_utc", lambda: later)
+    assert uat.step()["step"] == "EXPIRED"
+
+
+def test_preflight_names_what_is_missing_before_asking_for_anything(uat):
+    assert uat.preflight() == []
+    (uat.t["support"] / "ea" / uat.EA_NAME).unlink()
+    uat.t["ws"].store().set_killed(False)
+    assert {"EA_NOT_PREPARED", "KILL_OR_MODE_CHANGED"} <= set(uat.preflight())
+    assert not uat.record()

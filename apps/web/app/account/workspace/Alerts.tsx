@@ -29,8 +29,9 @@ const GATES: Record<string, { title: string; blocked: string }> = {
   HOST_BOUND: { title: "Host terikat", blocked: "Daftarkan satu host di Akun & Host, lalu siapkan ID lagi." },
   HOST_REPORTING: { title: "Host melapor", blocked: "Host yang terikat sedang tidak melapor." },
   HANDSET_VERIFIED: { title: "Penerimaan di ponsel", blocked: "Belum terbukti. Hanya pesan uji yang boleh dikirim lebih dulu." },
-  HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Tidak dapat dipastikan dari halaman ini." },
-  EA_READY: { title: "EA dan izin notifikasi terminal", blocked: "Tidak dapat dipastikan dari halaman ini." },
+  HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Belum dilaporkan atau nonaktif. Disiapkan oleh panduan di VSignal." },
+  HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Masukkan MetaQuotes ID melalui panduan di VSignal. Tombol uji tetap terkunci sampai host melapor." },
+  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "EA khusus notifikasi (tanpa kode order) dan push terminal harus aktif." },
 };
 
 const PAGE = 20;
@@ -155,7 +156,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           <p id="mobile-test-note" className="mt-2 text-xs text-secondary-foreground">
             {readiness.can_test
               ? "Pesan uji tidak memuat data akun atau order. Diterima terminal belum berarti sampai di ponsel."
-              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini."}
+              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini, dan izin satu pesan tidak terpakai. Buka VSignal > Uji notifikasi ponsel (terpandu)."}
           </p>
         </Panel>}
       </div>

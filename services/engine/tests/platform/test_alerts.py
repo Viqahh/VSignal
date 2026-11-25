@@ -361,6 +361,32 @@ def _open(monkeypatch, account=None):
                             lambda _ws, _now: (_grant(device_id=account.device), ""))
 
 
+def _ready(account) -> None:
+    """What the host and terminal report once the ID is held and the notify-only EA runs."""
+    store = Store(Path(os.environ["VSIGNAL_PLATFORM_DB"]))
+    user = account.dashboard()["account_id"]
+    pairing = store.setting(user, "mobile:pairing_id")
+    assert account.client.post("/api/platform/agent/heartbeat", json={
+        "status": "RUNNING", "host": {"mobile_gate": True, "mobile_pairing": pairing or None}},
+        headers=account.agent_headers()).status_code == 200
+    _book(account)
+
+
+def _book(account, at=None, **ea) -> None:
+    import json
+
+    from app.platform.identity import Principal
+    from app.platform.workspace import Workspace
+
+    facts = dict(order_code=False, notify_code=True, notify_enabled=True, terminal_push=True,
+                 read_only=True)
+    facts.update(ea)
+    user = account.dashboard()["account_id"]
+    workspace = Workspace.of(Principal(user_id=user, kind="SESSION", email=""))
+    workspace.demo_state_path().write_text(json.dumps({
+        "read_at_utc": (at or datetime.now(UTC)).isoformat(), "ea": facts}))
+
+
 def _agent(account, path, body=None):
     return account.client.request(
         "GET" if body is None else "POST", f"/api/platform/agent/mobile/{path}", json=body,
@@ -406,6 +432,7 @@ def _paired_and_verified(account, monkeypatch) -> dict:
     assert account.post(
         "/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"}).status_code == 200
     account.heartbeat()
+    _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 200
     test = _pending(account)["alerts"][0]
     assert test["message"].startswith("VSignal · MOBILE TEST · TEST · Notification test")
@@ -429,7 +456,7 @@ def test_sending_is_refused_with_reasons_while_unauthorized(account):
     ready = account.dashboard()["alerts"]["readiness"]
     assert ready["state"] == "DISABLED" and not ready["can_test"]
     assert {g["code"] for g in ready["gates"] if g["state"] == "UNKNOWN"} == {
-        "HOST_AUTHORIZED", "EA_READY"}
+        "HOST_AUTHORIZED", "HOST_ID_HELD", "EA_READY"}
     assert _pending(account) == {"state": "DISABLED", "alerts": []}
 
 
@@ -798,6 +825,7 @@ def test_an_old_pairings_answer_never_authorizes_the_new_one(account, monkeypatc
     account.enroll_agent()
     _pair(account, "ABCD1234")
     account.heartbeat()
+    _ready(account)
     account.post("/alerts/mobile/test")
     old = _pending(account)["alerts"][0]
     # It is already with the terminal: that is said, not hidden.
@@ -827,6 +855,7 @@ def test_a_not_sent_answer_after_revocation_is_not_queued_again(account, monkeyp
     account.enroll_agent()
     _pair(account, "ABCD1234")
     account.heartbeat()
+    _ready(account)
     account.post("/alerts/mobile/test")
     old = _pending(account)["alerts"][0]
     account.post("/alerts/mobile", {"enabled": False})
@@ -1105,9 +1134,88 @@ def test_one_test_per_grant_and_only_on_its_own_host(account, monkeypatch):
     account.enroll_agent()
     _pair(account, "ABCD1234")
     account.heartbeat()
+    _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 200
     assert account.post("/alerts/mobile/test").status_code == 429
     monkeypatch.setattr("app.api.platform._mobile_grant",
                         lambda _ws, _now: (_grant(device_id="another-device-0000"), ""))
     assert _agent(account, "status").json() == {"state": "DISABLED"}
     assert _agent(account, "lease", {"pairing_id": "ab" * 16}).json() == {"alerts": []}
+
+
+def test_an_early_or_incomplete_request_spends_nothing(account, monkeypatch):
+    _open(monkeypatch, account)
+    account.enroll_agent()
+    _pair(account, "ABCD1234")
+    account.heartbeat()
+
+    def blocked():
+        answer = account.post("/alerts/mobile/test")
+        assert answer.status_code == 409, answer.text
+        ready = account.dashboard()["alerts"]["readiness"]
+        assert not ready["can_test"]
+        return {gate["code"] for gate in ready["gates"] if gate["state"] != "PASS"}
+
+    # Pressed before the host holds the ID: the P1 failure. Nothing is queued or spent.
+    assert {"HOST_ID_HELD", "EA_READY"} <= blocked()
+    _ready(account)
+    for fact in ({"notify_code": False}, {"notify_enabled": False}, {"terminal_push": False},
+                 {"read_only": False}, {"order_code": True}):
+        _book(account, **fact)
+        assert "EA_READY" in blocked()
+    _book(account, at=datetime.now(UTC) - timedelta(minutes=2))
+    assert "EA_READY" in blocked()
+    # The same ID prepared again is a new device: the host must match it again.
+    _pair(account, "ABCD1234")
+    _book(account)
+    assert "HOST_ID_HELD" in blocked()
+    assert account.dashboard()["alerts"]["last_test"] is None
+    _ready(account)
+    assert account.post("/alerts/mobile/test").status_code == 200
+    assert account.post("/alerts/mobile/test").status_code == 429  # one is waiting
+    # Withdrawn before any hand-over, it spent nothing; handed over, it is spent for good.
+    _pair(account, "ABCD1234")
+    _ready(account)
+    assert account.post("/alerts/mobile/test").status_code == 200
+    row = _pending(account)["alerts"][0]
+    _answer(account, row, True)
+    _pair(account, "ABCD1234")
+    _ready(account)
+    assert account.post("/alerts/mobile/test").status_code == 429
+
+
+def test_an_old_or_foreign_host_report_is_no_report(account):
+    from app.platform.alerts import host_report
+
+    now = datetime.now(UTC)
+    raw = ('{"agent_id": "a", "at": "%s", "mobile_pairing": "x"}' % now.isoformat())
+    assert host_report({"host:report": raw}, "a", now)["mobile_pairing"] == "x"
+    assert host_report({"host:report": raw}, "b", now) == {}
+    assert host_report({"host:report": raw}, "a", now + timedelta(minutes=3)) == {}
+    assert host_report({"host:report": "{"}, "a", now) == {}
+
+
+def test_the_journey_names_the_next_step_and_never_invents_one(account):
+    def steps():
+        view = account.dashboard()
+        return {item["code"]: item for item in view["journey"]}, view
+
+    first, view = steps()
+    assert view["observation_only"] is True
+    assert [c for c, i in first.items() if i["state"] == "OK"] == []
+    assert first["EA_BUILD"]["state"] == "UNKNOWN" and first["APPROVAL"]["reason"] == "NONE"
+    account.enroll_agent()
+    account.approve("M15")
+    account.approve("H1")
+    account.monitor("M15")
+    account.client.post("/api/platform/agent/heartbeat", json={
+        "status": "BLOCKED", "host": {"profile": "second", "terminal_fault": "wrong binding"}},
+        headers=account.agent_headers())
+    _book(account, order_code=True)
+    now, _ = steps()
+    assert now["HOST_REPORTING"] == {"code": "HOST_REPORTING", "state": "OK", "profile": "second"}
+    assert now["TERMINAL"]["fault"] == "wrong binding" and now["TERMINAL"]["state"] == "TODO"
+    assert now["APPROVAL"]["state"] == "OK" and now["EA_BUILD"]["state"] == "WARN"
+    assert account.client.post("/api/platform/agent/heartbeat", json={
+        "status": "RUNNING", "host": {"login": "1234"}},
+        headers=account.agent_headers()).status_code == 422

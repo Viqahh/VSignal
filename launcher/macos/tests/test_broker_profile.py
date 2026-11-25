@@ -41,8 +41,10 @@ class Profiles(unittest.TestCase):
     def add(self, name="second", **over):
         args = dict(server="Other-Demo", symbol="GOLDx", login="87654777", offset=10800)
         args.update(over)
-        return self.mod.add(name, args["server"], args["symbol"], args["login"], args["offset"],
-                            self.source, self.experts, self.support)
+        if not (self.root / f"VSignal-MT5-{name}").exists():
+            self.mod.terminal(name, self.source, self.experts, self.support)
+        return self.mod.bind(name, args["server"], args["symbol"], args["login"], args["offset"],
+                             self.support)
 
     def load(self, extra=""):
         return zsh(PRELUDE + function("load_profile") + function("default_profile_only")
@@ -90,13 +92,82 @@ class Profiles(unittest.TestCase):
             change()
             self.assertIn("FAIL:", self.load().stdout)
 
+    def test_a_terminal_prompt_is_shown_and_only_the_answer_is_returned(self):
+        import subprocess
+
+        script = ("GUI=0\n" + function("ask") + 'answer=$(ask "Paste it:"); print -r -- "[$answer]"')
+        out = subprocess.run(["zsh", "-c", script], input="CODE123\n", capture_output=True,
+                             text=True, timeout=20)
+        self.assertEqual(out.stdout, "[CODE123]\n")
+        self.assertIn("Paste it:", out.stderr)
+
+    def test_a_copy_outside_applications_refuses_to_act(self):
+        for res, ok in ((f"{self.root}/Applications/VSignal.app/Contents/Resources", True),
+                        (f"{self.root}/worktree/VSignal.app/Contents/Resources", False)):
+            Path(res).mkdir(parents=True)
+            out = zsh(PRELUDE + function("cmd_gui").split("  if running engine")[0] + "print PASSED\n}\n"
+                      + f"HOME={self.root}; RES={res}; cmd_gui").stdout
+            self.assertEqual("PASSED" in out, ok, out)
+
     def test_the_session_environment_and_switch_guard_are_wired(self):
         self.assertIn("$PROFILE_ENV", function("session_py"))
         self.assertIn("$PROFILE_ENV", function("start_agent"))
-        for name in ("cmd_demo_start", "cmd_mobile_authorize"):
+        for name in ("cmd_demo_start", "cmd_mobile_guide"):
             self.assertIn("default_profile_only", function(name))
+        body = function("cmd_session_start")
+        self.assertLess(body.index("enroll_agent"), body.index("session_py start"))
         body = function("cmd_profile")
         self.assertLess(body.index("session_active"), body.index("active-profile"))
+
+
+class GuidedFlows(unittest.TestCase):
+    """The owner's routine path: no terminal, no code copying, and a visible next step."""
+
+    def run_session(self, profile, yes=True, current="default"):
+        return zsh(PRELUDE + function("json_field") + function("use_selected_account")
+                   + f"PY={__import__('sys').executable}\nVSIGNAL_BROKER_PROFILE={current}\n"
+                   + f"guide_py() {{ print -r -- '{profile}' }}\n"
+                   + "say() { print -r -- \"SAY $1\" }\nload_config() { print LOADED }\n"
+                   + f"choose_ok() {{ print ASKED; return {0 if yes else 1} }}\n"
+                   + "cmd_profile() { print -r -- \"SWITCH $1\" }\n"
+                   + "use_selected_account && print OK || print STOP").stdout
+
+    def test_the_terminal_follows_the_account_on_the_page(self):
+        same = self.run_session('{"profile": "default", "enrolled": true, "account": "A"}')
+        self.assertEqual(same.strip(), "OK")
+        known = self.run_session('{"profile": "second", "enrolled": true, "account": "B"}')
+        self.assertIn("SWITCH second", known)
+        self.assertNotIn("ASKED", known)
+        free = self.run_session('{"profile": "second", "enrolled": false, "account": "B"}')
+        self.assertIn("ASKED", free)
+        self.assertIn("STOP", self.run_session(
+            '{"profile": "second", "enrolled": false, "account": "B"}', yes=False))
+        none = self.run_session('{"profile": null, "enrolled": false, "account": "C"}')
+        self.assertIn("SAY Belum ada terminal broker", none)
+        self.assertIn("STOP", none)
+
+    def test_the_guide_revokes_on_a_failed_build_and_never_loops_for_ever(self):
+        body = function("cmd_mobile_guide")
+        build = body[body.index("BUILD)"):body.index("SESSION)")]
+        self.assertIn("( mobile_restart )", build)  # a failed start cannot skip the revocation
+        self.assertIn("cmd_mobile_revoke", build)
+        self.assertIn("tries++ < 40", body)
+        self.assertLess(body.index("mobile_py preflight"), body.index("mobile_py authorize"))
+
+    def test_the_default_release_returns_when_no_authorization_stands(self):
+        start = function("cmd_start")
+        self.assertLess(start.index("restore_default_runtime"), start.index("refuse_foreign"))
+        for name, record, expected in (("mobile-test-build", False, "RESTORED"),
+                                       ("mobile-test-build", True, "KEPT"),
+                                       ("abc-release", False, "KEPT")):
+            with tempfile.TemporaryDirectory() as tmp:
+                if record:
+                    (Path(tmp) / "mobile-test.json").write_text("{}")
+                out = zsh(PRELUDE + function("restore_default_runtime")
+                          + f"SUPPORT={tmp}; RUNTIME=/x/{name}; done=KEPT\n"
+                          + "mobile_py() { done=RESTORED }\nstop_one() { : }\nload_config() { : }\n"
+                          + "log() { : }\nrestore_default_runtime; print $done").stdout
+                self.assertEqual(out.strip(), expected)
 
 
 if __name__ == "__main__":

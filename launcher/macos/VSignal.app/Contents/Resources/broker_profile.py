@@ -1,6 +1,7 @@
 """Prepare one more isolated MT5 terminal for observation. Places no order, opens no network.
 
-    broker_profile.py add NAME --server S --symbol SYM --login N --offset SECONDS [--from DIR]
+    broker_profile.py terminal NAME --from DIR --experts DIR   # before the owner logs in
+    broker_profile.py bind NAME --server S --symbol SYM --offset SECONDS   # login on stdin
 
 Copies only program files from an existing isolated terminal: no account, password,
 broker database, log, chart or MQL5 file crosses over, so nothing of one broker reaches
@@ -36,16 +37,14 @@ def private(path: Path, text: str, mode: int = 0o600) -> None:
         os.close(fd)
 
 
-def add(name: str, server: str, symbol: str, login: str, offset: int, source: Path,
-        experts: Path, support: Path) -> dict:
+def checked(name: str) -> str:
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", name) or name == "default":
         raise Refused("the name needs lowercase letters, digits or dashes")
-    if not re.fullmatch(r"[A-Za-z0-9._ -]{1,64}", server) or server != server.strip():
-        raise Refused("invalid server name")
-    if not re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", symbol):
-        raise Refused("invalid symbol")
-    if not re.fullmatch(r"[0-9]{4,16}", login) or not -50400 <= offset <= 50400:
-        raise Refused("invalid login or offset")
+    return name
+
+
+def terminal(name: str, source: Path, experts: Path, support: Path) -> dict:
+    checked(name)
     for program in PROGRAMS:
         if not (source / program).is_file():
             raise Refused(f"{program} is missing from the source terminal")
@@ -53,10 +52,8 @@ def add(name: str, server: str, symbol: str, login: str, offset: int, source: Pa
         if not (experts / expert).is_file():
             raise Refused(f"{expert} (no-send build) is missing")
     root = support.parent / f"VSignal-MT5-{name}"
-    profile = support / "profiles" / f"{name}.env"
-    if root.exists() or profile.exists():
-        raise Refused("this profile already exists")
-    profile.parent.mkdir(mode=0o700, exist_ok=True)
+    if root.exists():
+        raise Refused("this terminal already exists")
     terminal = root / "terminal"
     for folder in (root, terminal, root / "home", root / "tmp", root / "wine-prefix",
                    terminal / "MQL5", terminal / "MQL5/Experts", terminal / "MQL5/Files"):
@@ -83,6 +80,26 @@ exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" 
   WINEDEBUG=-all LANG=C PATH='/usr/bin:/bin' sandbox-exec -f "$root/sandbox.sb" \\
   '{WINE}' "$root/terminal/terminal64.exe" /portable
 """, 0o700)
+    return {"profile": name, "terminal": str(root / "launch-readonly.command")}
+
+
+def bind(name: str, server: str, symbol: str, login: str, offset: int, support: Path) -> dict:
+    """The owner's own facts, read from the terminal they logged in to."""
+    checked(name)
+    if not re.fullmatch(r"[A-Za-z0-9._ -]{1,64}", server) or server != server.strip():
+        raise Refused("invalid server name")
+    if not re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", symbol):
+        raise Refused("invalid symbol")
+    if not re.fullmatch(r"[0-9]{4,16}", login) or not -50400 <= offset <= 50400:
+        raise Refused("invalid login or offset")
+    root = support.parent / f"VSignal-MT5-{name}"
+    terminal = root / "terminal"
+    profile = support / "profiles" / f"{name}.env"
+    if not (terminal / "MQL5/Files").is_dir():
+        raise Refused("prepare this terminal first")
+    if profile.exists():
+        raise Refused("this profile is already bound")
+    profile.parent.mkdir(mode=0o700, exist_ok=True)
     binding = secrets.token_hex(16)
     private(profile, "\n".join([
         f"VSIGNAL_MT5_FILES={terminal / 'MQL5/Files'}",
@@ -90,7 +107,7 @@ exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" 
         f"VSIGNAL_MT5_DEMO_BINDING={binding}", f"VSIGNAL_MT5_DEMO_LOGIN={login}",
         f"VSIGNAL_MT5_DEMO_SERVER={server}", f"VSIGNAL_MT5_DEMO_SYMBOL={symbol}", ""]))
     presets = terminal / "MQL5/Presets"
-    presets.mkdir(mode=0o700)
+    presets.mkdir(mode=0o700, exist_ok=True)
     private(presets / "VSigDemoBridge.readonly.set", "\n".join([
         f"AccountBinding={binding}", f"ApprovedAccountLogin={login}",
         f"BrokerUtcOffsetSeconds={offset}", "ApprovedCommissionPerLot=-1", "ReadOnlyOnly=true",
@@ -99,25 +116,31 @@ exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" 
     private(presets / "VSigGoldAutoSnapshot.set",
             f"SYMBOL_NAME={symbol}\nEXPECTED_SERVER={server}\n")
     return {"profile": name, "terminal": str(root / "launch-readonly.command"),
-            "presets": [path.name for path in sorted(presets.iterdir())]}
+            "presets": ["VSigDemoBridge.readonly.set", "VSigGoldAutoSnapshot.set"]}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="broker_profile")
     sub = parser.add_subparsers(dest="command", required=True)
-    new = sub.add_parser("add")
+    new = sub.add_parser("terminal")
     new.add_argument("name")
-    for flag in ("--server", "--symbol", "--login"):
-        new.add_argument(flag, required=True)
-    new.add_argument("--offset", type=int, required=True)
     new.add_argument("--from", dest="source", type=Path, required=True)
     new.add_argument("--experts", type=Path, required=True)
+    facts = sub.add_parser("bind")
+    facts.add_argument("name")
+    facts.add_argument("--server", required=True)
+    facts.add_argument("--symbol", required=True)
+    facts.add_argument("--offset", type=int, required=True)
     args = parser.parse_args(argv)
     support = Path(os.environ.get("VSIGNAL_SUPPORT")
                    or Path.home() / "Library/Application Support/VSignal")
     try:
-        print(json.dumps(add(args.name, args.server, args.symbol, args.login, args.offset,
-                             args.source, args.experts, support)))
+        if args.command == "terminal":
+            result = terminal(args.name, args.source, args.experts, support)
+        else:
+            result = bind(args.name, args.server, args.symbol, sys.stdin.readline(32).strip(),
+                          args.offset, support)
+        print(json.dumps(result))
     except (Refused, OSError) as refusal:
         print(json.dumps({"refused": str(refusal)}))
         return 2

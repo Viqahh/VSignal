@@ -280,6 +280,9 @@ def owner_template() -> dict:
     template = json.loads(template_path().read_text())
     if any(field in template for field in WINDOW_FIELDS):
         raise Refused("the policy template must not carry a window or identifiers")
+    until = template.pop("template_valid_until_utc", None)  # the owner's own expiry, if given
+    if until is not None and now_utc() >= datetime.fromisoformat(until):
+        raise Refused("the owner's policy template has expired")
     if (template.get("server"), template.get("symbol")) != identity():
         raise Refused("the policy template is for another server or symbol")
     return template

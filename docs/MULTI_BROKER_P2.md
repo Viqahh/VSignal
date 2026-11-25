@@ -5,7 +5,7 @@
 | Engine, web, launcher, host, EA source | OFFLINE_READY |
 | Owner-local runtime | see "Runtime" |
 | Monex-Demo through the new code | see "Runtime" |
-| Markets4you Demo | **NOT CONNECTED.** Blocker below. Nothing about it is claimed from mocks |
+| Markets4you Demo | terminal connected 25 Nov 2026 by the owner (no bypass): figures below are the terminal's own |
 
 ## Design
 A broker account is its own 32-hex account id. The existing tables and the workspace folder are already keyed by that id, so
@@ -31,16 +31,21 @@ A person's first account **is** their old user id: no row or file moves. `broker
   content filter. Official pages could not be read, and the filter was not bypassed. Press lists of domains blocked at
   Bappebti's request (2020, 2021) include Forex4you-branded Indonesian domains; those lists are old and are not proof of the
   present status of Markets4you. This is a legal and regulatory question for the owner and counsel (roadmap rows 6 and P6).
-- Therefore **not verified**: MT5 Demo availability, account types, server name, gold symbol, currencies, a USD 1,000 Demo, cent
-  contracts, costs, hours, broker time and DST, data rights. None is assumed in code.
+- The owner already held a Demo login and connected their own isolated terminal from this network without any workaround. Whether that
+  is permitted to the owner remains the owner's and counsel's question; the website itself is still filtered.
+- Observed in the terminal: server `EGlobalTrade-Demo` (E-Global Trade and Finance Group, Inc.), Demo, hedging, USD, balance 1000.00,
+  leverage 1:500, symbol `XAUUSD`: 3 digits, tick 0.001 = USD 0.10 per lot, contract 100, lot 0.01-200 step 0.01, stops and freeze
+  level 0, margin about USD 707 per lot, swap -69 / -6.375 (mode 1), FOK flag, sessions Mon-Fri. Broker time UTC+1, measured twice.
+- Not verified: commission (unreviewed, shown unavailable), the DST rule, data rights beyond the owner's statement, cent accounts.
 
 ## Adding a broker (once access is confirmed lawful)
-1. Owner: open the Demo account with the broker, note server, gold symbol, login, currency; choose USD 1,000 only if offered.
-2. `broker_profile.py add NAME --server … --symbol … --login … --offset … --from <isolated terminal> --experts <no-send build folder>`.
-3. Owner: start that terminal, log in, attach both EAs with the prepared presets (no-send build).
-4. Owner policy template `profiles/NAME.policy-template.json` (0600): server, symbol, broker time and DST proof, data rights,
+1. `broker_profile.py terminal NAME --from <isolated terminal> --experts <no-send build folder>`.
+2. Owner: start that terminal and log in privately. Server, gold symbol, currency, balance and offset are read from it.
+3. `broker_profile.py bind NAME --server … --symbol … --offset …` (login on standard input).
+4. Owner: attach both EAs with the prepared presets (no-send build).
+5. Owner policy template `profiles/NAME.policy-template.json` (0600): server, symbol, broker time and DST proof, data rights,
    freshness and spread bounds. No Monex proof may be copied.
-5. VSignal.app: Choose broker terminal. Page: add and select the account, enrol the host, start the read-only session.
+6. VSignal.app: Choose broker terminal. Page: add and select the account, enrol the host, start the read-only session.
 
 ## P1 closure
 Handset UAT `P1-UAT-20261125-A`: **CLOSED INCOMPLETE**. No message left the host. Sending OFF; the order-capable 24 Nov `VSigDemoBridge` is
