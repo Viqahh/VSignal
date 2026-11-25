@@ -88,7 +88,7 @@ def enrol_code() -> str:
 
 def differs() -> bool | None:
     """Is the installed app older or newer than the runtime it came with? None if unknown."""
-    expected = Path(os.environ.get("VSIGNAL_RUNTIME", "")) / "launcher/macos/VSignal.app/Contents"
+    expected = Path(os.environ.get("VSIGNAL_RUNTIME", "")) / "launcher/macos/VSignal-bundle/Contents"
     here = Path(__file__).resolve().parents[1]
     if not expected.is_dir():
         return None

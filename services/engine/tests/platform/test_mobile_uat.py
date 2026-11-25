@@ -327,3 +327,12 @@ def test_preflight_names_what_is_missing_before_asking_for_anything(uat):
     uat.t["ws"].store().set_killed(False)
     assert {"EA_NOT_PREPARED", "KILL_OR_MODE_CHANGED"} <= set(uat.preflight())
     assert not uat.record()
+
+
+def test_the_guide_refuses_while_the_page_shows_another_account(uat):
+    store, user = uat.t["store"], uat.t["user"]
+    other = store.add_broker_account(user, "Other", datetime.now(UTC))
+    store.set_setting(user, "broker:active", other)
+    assert uat.preflight() == ["PAGE_SHOWS_ANOTHER_ACCOUNT"]
+    store.set_setting(user, "broker:active", user)
+    assert uat.preflight() == []

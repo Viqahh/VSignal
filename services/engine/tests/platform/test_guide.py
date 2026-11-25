@@ -108,7 +108,7 @@ def test_each_ordinary_failure_is_named_with_what_to_do(guide, monkeypatch):
     template.write_text(json.dumps({"server": "Monex-Demo", "symbol": "XAUUSD.m",
                                     "template_valid_until_utc": past}))
     assert "kedaluwarsa" in said()
-    app = guide.t["tmp"] / "runtime/launcher/macos/VSignal.app/Contents/Resources"
+    app = guide.t["tmp"] / "runtime/launcher/macos/VSignal-bundle/Contents/Resources"
     app.mkdir(parents=True)
     (app / "guide.py").write_text("another version")
     monkeypatch.setenv("VSIGNAL_RUNTIME", str(guide.t["tmp"] / "runtime"))
