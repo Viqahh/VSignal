@@ -185,6 +185,16 @@ def test_a_dead_service_is_restarted_with_a_bounded_budget_and_backoff(c):
     assert operation.session(c.t["store"].settings(c.t["user"]))["ended_reason"] == "RECOVERY_LIMIT"
 
 
+def test_one_slow_answer_is_not_a_failure_but_two_are(c, monkeypatch):
+    c.start(24, 24, ("M15",))
+    monkeypatch.setattr(c, "service_running", lambda _name: True)
+    c.t["up"]["http://web"] = False
+    tick(c)
+    assert c.current()["recovery"]["reason"] == "WEB_SLOW"
+    tick(c)
+    assert ["/launcher", "recover"] in c.t["calls"]
+
+
 def test_recovery_is_shown_while_it_runs_and_after(c):
     c.start(24, 24, ("M15",))
     c.t["agent"]["pid"] = None

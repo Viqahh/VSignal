@@ -1161,9 +1161,11 @@ cmd_recover() {  # called by the session's own launchd job: this session's servi
 cmd_emergency() {  # the kill switch everywhere, Demo entries and phone delivery ended
   # Never waits for another action. Positions are not closed; observation continues so they
   # stay reconciled. Monitoring has its own stop.
+  local failed=0
+  ( engage_kill_switch ) || failed=1
   demo_session_active && { demo_py end --reason EMERGENCY_STOP >/dev/null 2>&1 || log "Demo session end reported a problem"; }
   [[ -f "$SUPPORT/mobile-test.json" ]] && { mobile_py revoke --reason EMERGENCY_STOP >/dev/null 2>&1 || log "mobile revocation reported a problem"; }
-  engage_kill_switch
+  (( failed )) && fail "Kill switch belum dapat dipastikan. Gunakan tombol darurat di website dan hentikan VSignal."
   note "Penghentian darurat aktif: kill switch ON di semua akun. Posisi terbuka tidak ditutup."
 }
 

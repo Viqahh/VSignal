@@ -217,6 +217,14 @@ def agent_pid() -> int | None:
     return pid if "mt5.vsignal_agent" in command else None
 
 
+def service_running(name: str) -> bool:
+    try:
+        os.kill(int((rs.state_dir() / f"run/{name}.pid").read_text().strip()), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def scheduler() -> dict:
     try:
         return json.loads((rs.agent_dir() / "agent-state.json").read_text())
@@ -243,6 +251,11 @@ def diagnose(record: dict, now: datetime) -> tuple[str, str]:
         ("ENGINE", alive(os.environ.get("VSIGNAL_ENGINE_URL", "") + "/health", b'"ok"')),
         ("WEB", alive(os.environ.get("VSIGNAL_WEB_URL", ""))),
         ("HOST", agent_pid() is not None)) if not ok]
+    # One slow answer from a live service is not a failure; two passes in a row are.
+    slow, record["slow"] = record.get("slow", []), [name for name in down if name != "HOST"]
+    if down and all(name in record["slow"] and name not in slow for name in down) and all(
+            service_running(name.lower()) for name in down):
+        return "WAIT", "+".join(down) + "_SLOW"
     if down:
         return "RESTART", "+".join(down) + "_DOWN"
     try:

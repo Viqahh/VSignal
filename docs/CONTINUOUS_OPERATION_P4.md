@@ -39,6 +39,10 @@ Handset evidence of review `UAT-20261125-1435`: one MOBILE_TEST, terminal accept
 owner revoked 07:41:42Z, pairing ended, nothing in flight, grants and notification EA file removed, default build restored. One test message;
 it proves no ongoing delivery.
 
+## Defect found in preflight
+The installed launcher ran its shell under Rosetta and hung after the 14:41 revocation with the launcher lock held (a child's exit was never
+delivered). The app now runs native arm64; the panel is arm64 and starts every command natively.
+
 ## Governance notes
 - Phase 4B-1C enforced 90 minutes "until 24 h is approved" and refused more than 8 h "until the rolling full-book design is approved". The P4
   prompt approves 24-hour sessions; both earlier limits still hold for the ordinary session.
