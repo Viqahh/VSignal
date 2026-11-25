@@ -1,11 +1,11 @@
 # P4 extension — self-service Demo trading, brokers and alerts (checkpoint)
 
-Prompt: `prompts/SELF_SERVICE_TRADING_P4X_PROMPT.md`. Nothing here has sent a broker order or a handset message.
+Prompt: `prompts/SELF_SERVICE_TRADING_P4X_PROMPT.md`. This work sent no broker order.
 
 ## What the owner does, where
 | Task | VSignal.app |
 |---|---|
-| Add a broker | Broker & Akun, Tambah akun broker. Prepares an isolated terminal; the owner logs in there; `VSigDiscover` reports the account; choose the gold symbol; attach two read-only EAs; approve monitoring for 7 days |
+| Add a broker | Broker & Akun, Tambah akun broker. Prepares an isolated terminal; the owner logs in there; the one `VSignal` EA, started with the terminal, reports the account; choose the gold symbol; approve monitoring for 7 days |
 | Rename, disconnect, remove, reopen a terminal, renew monitoring approval | Broker & Akun |
 | Authorize Demo execution for one account | Auto Trading Demo, Beri izin Demo. Limits, commission, validity (at most 31 days), optional no-SL/TP |
 | Trade | Mulai sesi Demo (30 min to 24 h), Jeda, Lanjutkan, Akhiri. Every missing condition is listed with its reason |
@@ -33,9 +33,23 @@ Four independent layers still each refuse alone: engine policy, grant and approv
 ## Capability build (`capability.py`)
 The release keeps every send constant False. A standing authorization derives a copy with exactly its own lines changed (Demo: 2, mobile: 2,
 both: 4); its digest is recorded; only that build starts and only while it stands. Ending it restores the release.
-EAs are three builds of one source plus discovery, hashed in `mt5/ea-manifest.sha256` (`mt5/build.sh`): `VSigDemoBridge` reads,
-`VSigDemoTrader` trades and cannot notify, `VSigNotifier` notifies and has no order or book code. Order plus notification does not compile.
-`VSigDemoTrader` is copied to a terminal only by the owner's authorization and removed by its revocation.
+
+## One EA (reviewed replacement for four hand-attached ones)
+The owner sees one EA per terminal, `VSignal.ex5`: the book, discovery and worker hub, with no order or notify code. It opens internal
+worker charts from templates: `VSignalCandles` (M15, H1) always, `VSignalTrader` only during a Demo session, `VSignalNotifier` only during a
+sending grant. They stay separate programs, so the order/notification exclusion holds: order + notify, hub + order and hub + notify do not
+compile. All are hashed in `mt5/ea-manifest.sha256`. Worker files are placed before the terminal starts and stay there; what may run is
+decided by `VSignalWorkers.txt`, the session files and the engine, host and kill-switch layers above.
+Terminals start from `/config:C:\vsignal-start.ini` with `AllowLiveTrading=1` (Algo Trading on, so it is no longer clicked by hand); that setting
+alone authorizes no order. The hub closes the legacy VSignal EAs' charts. Migration requires a flat terminal and no session, and keeps a
+backup and rollback.
+
+## Settings, transitions and pairing (owner UAT fixes)
+- Settings save with the kill switch ON. Releasing Emergency Stop on the website is refused while a read-only session or phone grant runs.
+- Monitoring to Demo and back is one owner action: the running session ends, the kill switch is set ON and the mode OFF by the start itself.
+- Pairing, handset evidence and the host-held ID outlive a sending grant; the same ID entered again changes nothing. The full ID is only in
+  the macOS Keychain. Sending still needs its own grant.
+- Refusals and session endings are shown in Indonesian; codes stay in logs.
 
 ## Notifications beside orders
 `MobileAlertsGrant.beside_demo` (default false, chosen by the owner) is the only exception to "never beside order capability"; the test
@@ -55,9 +69,19 @@ closes nothing. Open positions keep their broker SL/TP and stay reconciled; a po
 - EA: four builds, 0 errors, 0 warnings; the forbidden combination fails to compile.
 
 ## Limits
-One account operates at a time. Only isolated terminals VSignal prepared or knows. EAs are attached by the owner by hand. A Demo session
+One account operates at a time. Only isolated terminals VSignal prepared or knows. A Demo session
 observes instead of, not beside, a read-only session. A live login's discovery needs a moving gold quote. The 24 h close and the loss guard run
 only inside a session. If the engine's answer to the host is lost in transit, the outcome stays unknown until the owner settles it.
+
+## Interactive UI evidence, 25 Nov 2026 (developer, installed 02e8586 and its predecessors)
+PASS on Markets4you: launch; close and reopen; one-EA update from the panel (restart, automatic re-login, one EA, two workers); Auto
+Monitoring start; website save with kill ON during monitoring (then reverted); Emergency Stop during a Demo start (rolled back, release
+restored); settings persistence. Workers opened and closed without a session: trader 4 s, notifier 2 s.
+Not a pass: one Demo start was approved at the Mac at 13:17Z, not by an authorization recorded in this work; it was ended by Emergency Stop
+before arming (0 commands, 0 orders). Several non-sending start confirmations were pressed by script during this testing; that stopped when
+the tool permission refused it. Not exercised in the UI: Monitoring stop, Monex selection and migration, broker onboarding, rename, Smart
+Alerts grant, armed Demo start/pause/resume/stop, terminal and host recovery during a session, a candle close through `VSignalCandles`.
+No broker order and no new handset message.
 
 ## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
 Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.

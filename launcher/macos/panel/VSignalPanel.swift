@@ -96,6 +96,10 @@ let words: [String: String] = [
     "ATTACH_EA": "Pasang EA VSignal", "APPROVE_MONITORING": "Setujui pemantauan", "FINISH": "Hubungkan akun",
     "DEMO_POLICY_PRESENT": "izin Demo masih ada", "ACCOUNT_SELECTED": "akun sedang dipilih",
     "ORDER_CAPABILITY_PRESENT": "ada izin order; pilih 'juga saat Auto Trading'",
+    "OWNER_SWITCHED_TO_DEMO": "beralih ke Auto Trading Demo",
+    "EMERGENCY_STOP": "Emergency Stop", "AGENT_START_FAILED": "host gagal dimulai", "ARM_REFUSED": "syarat Auto Trading belum terpenuhi",
+    "STARTUP_FAILED": "gagal dimulai", "STARTUP_TIMEOUT": "terlalu lama dimulai", "GRANT_INVALID": "izin sesi tidak berlaku lagi",
+    "EXECUTION_AUTHORIZATION_CONFIGURED": "izin order muncul saat sesi baca saja",
 ]
 /// Each code of a list in the owner's words; an unknown one is shown as it is.
 func sayAll(_ text: String?) -> String {
