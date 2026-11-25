@@ -51,7 +51,7 @@ harder. Normal outcomes are assumed for PF; a stop does not create expectancy (b
 ## Data integrity and preserved evidence
 
 PR 100 is unchanged in substance: quarantined gold, corrected Adaptive figures beside the originals, V1 and V2 negative
-results, the Kinerja notice. Current `main` (P1 Smart Alerts, 101 and 102) is merged into this branch; Product Development text
+results, the Kinerja notice. Current `main` (through P2, PR 103) is merged into this branch; Product Development text
 and its next action are kept verbatim, and the 20 roadmap rows and P1-P6 table are kept.
 
 ## Exact blockers
@@ -69,3 +69,9 @@ shadow candidate reaching its own forward verdict. Otherwise no further research
 
 Standard web searches and the four papers that could be opened (Baltussen et al., the CBS thesis, the UTS paper,
 Forecast-to-Fill); other items rest on abstracts or search summaries and are marked so. The `vsignal-mvp` skill is not installed.
+
+## Checks
+
+Engine suite on this branch after merging `main` through PR 102: 6,995 pass, 312 skipped, 3 fail (the long-known three, roadmap item
+15); web 866 unit tests and typecheck pass; V2 results still reproduce exactly. After the later merge of PR 103 the research,
+shadow, platform and web suites were run again; the PR states the result.
