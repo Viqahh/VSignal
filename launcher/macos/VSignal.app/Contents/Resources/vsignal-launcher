@@ -82,8 +82,10 @@ ask() {  # ask "prompt" -> answer on stdout, non-zero if cancelled
   if (( GUI )); then
     answer=$(osascript -e "text returned of (display dialog \"$prompt\" default answer \"\" with title \"VSignal\")" 2>/dev/null) || return 1
   else
-    print -n -- "$prompt "
-    read -r answer || return 1
+    # Callers capture standard output: the prompt goes to the terminal, the answer is not echoed.
+    print -nu2 -- "$prompt "
+    read -rs answer || return 1
+    print -u2
   fi
   print -r -- "$answer"
 }
@@ -963,6 +965,9 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
 }
 
 cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher.log)
+  # macOS may open a worktree or backup copy by name. An old one knows no broker profile.
+  [[ "${RES:h:h:A}" == "${HOME:A}/Applications/VSignal.app" ]] \
+    || fail "This is not the installed VSignal. Open VSignal from your home Applications folder."
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
     local choice prompt="VSignal is running. Read-only monitoring: $(session_line). Demo execution: $(demo_line). Mobile test: $(mobile_line)."
     choice=$(osascript -e "choose from list {\"Open Gold page\", \"Choose broker terminal\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Authorize one mobile test\", \"Enter MetaQuotes ID\", \"Revoke mobile test\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
