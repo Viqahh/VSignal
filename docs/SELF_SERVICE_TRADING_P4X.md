@@ -89,5 +89,14 @@ the tool permission refused it. Not exercised in the UI: Monitoring stop, Monex 
 Alerts grant, armed Demo start/pause/resume/stop, terminal and host recovery during a session, a candle close through `VSignalCandles`.
 No broker order and no new handset message.
 
+## Owner UAT, 25 Nov 2026, installed 68b707b (owner pressed; results checked in logs, stored state and terminals)
+PASS, Markets4you live Demo: Demo start cancelled (nothing granted); Auto Monitoring start and stop; M15 and H1 captures by
+`VSignalCandles`, BROKER_VERIFIED; delivery cancelled; Demo start, arm, pause, resume, end (no order, release restored, kill ON); closed
+terminal reopened (automatic login, next candle verified, the closed one MISSED); panel Emergency Stop with monitoring on (monitoring
+stays, by design). Host SIGKILLed by the developer on the owner's yes: restarted in 50 s, next candle verified.
+PASS, Monex: switch there and back, one-EA migration with backup. Algo Trading and push are off in that terminal after its restart.
+Not verified: a Monex candle through the new EA, complete onboarding, rename, website links, Emergency while armed in the UI,
+terminal-disconnected alert (not opted in), a new handset message, any order, fill or close by this build.
+
 ## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
 Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.
