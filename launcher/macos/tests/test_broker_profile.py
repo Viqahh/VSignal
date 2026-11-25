@@ -92,6 +92,23 @@ class Profiles(unittest.TestCase):
             change()
             self.assertIn("FAIL:", self.load().stdout)
 
+    def test_a_terminal_prompt_is_shown_and_only_the_answer_is_returned(self):
+        import subprocess
+
+        script = ("GUI=0\n" + function("ask") + 'answer=$(ask "Paste it:"); print -r -- "[$answer]"')
+        out = subprocess.run(["zsh", "-c", script], input="CODE123\n", capture_output=True,
+                             text=True, timeout=20)
+        self.assertEqual(out.stdout, "[CODE123]\n")
+        self.assertIn("Paste it:", out.stderr)
+
+    def test_a_copy_outside_applications_refuses_to_act(self):
+        for res, ok in ((f"{self.root}/Applications/VSignal.app/Contents/Resources", True),
+                        (f"{self.root}/worktree/VSignal.app/Contents/Resources", False)):
+            Path(res).mkdir(parents=True)
+            out = zsh(PRELUDE + function("cmd_gui").split("  if running engine")[0] + "print PASSED\n}\n"
+                      + f"HOME={self.root}; RES={res}; cmd_gui").stdout
+            self.assertEqual("PASSED" in out, ok, out)
+
     def test_the_session_environment_and_switch_guard_are_wired(self):
         self.assertIn("$PROFILE_ENV", function("session_py"))
         self.assertIn("$PROFILE_ENV", function("start_agent"))
