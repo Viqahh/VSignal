@@ -514,7 +514,7 @@ def opt_alert(request: Request, body: AlertOptRequest) -> dict:
     if body.kind not in alerting.OPTABLE:
         raise HTTPException(422, "unknown alert kind")
     if body.kind == "BROKER_SIGNAL_OBSERVED" and not alerting.BROKER_SIGNAL_ALERT_APPROVED:
-        raise HTTPException(409, "this alert awaits the owner's contract approval")
+        raise HTTPException(409, "this alert's contract is not in force")
     if body.enabled and not alerting.opted_in(store.settings(principal.user_id), body.kind):
         store.set_setting(principal.user_id, f"alert_since:{body.kind}", _now().isoformat())
     store.set_setting(

@@ -54,10 +54,11 @@ KINDS: dict[str, str] = {
     "BROKER_SIGNAL_OBSERVED": "INFO",
     "MOBILE_TEST": "INFO",
 }
-# PROPOSED contract (docs/BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md). Until the
-# owner approves it and this constant is changed in review, the kind cannot be
-# opted into, recorded or sent.
-BROKER_SIGNAL_ALERT_APPROVED = False
+# Owner-approved additive contract, 25 Nov 2026
+# (docs/BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md). It lets a user opt in to a
+# monitoring-only alert and authorizes no execution and no external sending.
+# False withdraws it: the kind cannot be opted into, recorded or handed over.
+BROKER_SIGNAL_ALERT_APPROVED = True
 # What the handset shows in place of the kind.
 HANDSET_TITLE = {"BROKER_SIGNAL_OBSERVED": "PEMANTAUAN SAJA"}
 SIGNAL_KINDS = ("SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED")

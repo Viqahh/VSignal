@@ -57,14 +57,13 @@ from what), `api/platform.py` (`/alerts/*`, `/agent/mobile/*`), `mt5/demo_termin
 - No notification code path reaches an order path (tested). Failure reasons carry type names, never messages or IDs.
 
 ## Known limits
-- **Broker-first signals raise no BUY/SELL alert today.** The accepted contract lets `BROKER_VERIFIED` monitor only and the
-  installed runtime is broker-first, so `SIGNAL_ELIGIBLE` will not fire there. A separate monitoring-only kind is prepared
-  and closed: `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`, for owner approval.
+- The installed runtime is broker-first, so `SIGNAL_ELIGIBLE` (`VERIFIED` only) does not fire there. Broker observations
+  raise the separate opt-in `BROKER_SIGNAL_OBSERVED`, monitoring only: `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md` (accepted).
 - Events are recorded when the host or the owner's page asks. With both silent (cutoff stopped the agent, page closed)
   an event is recorded at the next request, and its handset message has usually expired. Background watching is P4.
 - A missed-candle gap may include market closure: no session calendar exists. Position limits count VSignal's own ledger.
 - A session end cannot be told from expiry after its grant is removed; the alert says so.
-- The MQL5 source is contract-checked only; MetaEditor compilation is a UAT step. Alert bodies stay English.
+- The EA compiles (below) but the send-enabled build has never been built or run. Alert bodies stay English.
 - `VSigGoldNotificationSender.mq5` is the older one-shot sender. It is not used by this path and is unchanged.
 
 ## Verification (25 Nov 2026)
@@ -76,7 +75,12 @@ from what), `api/platform.py` (`/alerts/*`, `/agent/mobile/*`), `mt5/demo_termin
   opted-out message was leased). After: 209 targeted engine/host tests pass, 1 known
   baseline failure (`test_broker_history_multiwindow…`); 61 targeted web tests, 3 browser journeys. Full suites not repeated.
 - Send gates were opened only inside tests, against stand-ins. No terminal, runtime, collector, policy or research file
-  was touched. MetaEditor was not run.
+  was touched.
+- Contract enabled: 258 targeted engine/host tests, 61 web tests.
+- EA, 25 Nov 2026: copied MetaEditor, throwaway Wine prefix, network and home writes denied. Committed source, no send macro:
+  0 errors, 0 warnings (`.mq5` sha256 `2af4030e…`, `.ex5` `bd97037c…`). The notification block is excluded from that build, so it was
+  also compiled from a scratch copy with `SendNotification` replaced by a stub returning false: 0 errors, 0 warnings. Order
+  macro undefined in both. Not installed; both terminal processes kept their process ids.
 
 ## Controlled MT5 Mobile UAT (not authorized; every step needs the owner present)
 **Authorization, recorded verbatim by the owner first:** "I authorize one MT5 Mobile test notification on Monex-Demo
@@ -113,7 +117,7 @@ kill ON, execution DISABLED, no grants, zero orders and intents. Claim and recei
 Pass: one accepted answer, one owner-confirmed message, trading state identical before and after, revocation verified.
 
 ## Owner actions left
-1. Review and merge the PR. 2. Approve or decline `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`.
+1. Review and merge the PR. 2. Opt in to the broker observation alert if wanted (contract approved 25 Nov 2026; off by default).
 3. Authorize a runtime refresh. 4. Authorize the UAT above. 5. Provide the P2 requirements.
 
 ## Integration with parallel research (PR 100)

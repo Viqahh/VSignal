@@ -897,7 +897,7 @@ def test_a_newer_candle_withdraws_only_the_older_signal(account, monkeypatch):
     assert account.dashboard()["alerts"]["recent"][0]["mobile_state"] == "EXPIRED"
 
 
-# --- proposed broker-first observation: off until the owner approves the contract --
+# --- owner-approved broker-first observation: monitoring only, off by default ------
 
 
 def _signal(**values):
@@ -908,27 +908,32 @@ def _signal(**values):
         "bar_open_utc": datetime(2026, 1, 5, 3, 0, tzinfo=UTC), **values})
 
 
-def test_the_broker_observation_is_closed_until_the_contract_is_approved(account):
+def test_the_broker_observation_is_off_until_the_user_opts_in(account, monkeypatch):
     from app.platform import alerts
 
-    assert alerts.BROKER_SIGNAL_ALERT_APPROVED is False
-    refused = account.post("/alerts/opt", {"kind": "BROKER_SIGNAL_OBSERVED", "enabled": True})
-    assert refused.status_code == 409
-    assert not opted_in({"alert:BROKER_SIGNAL_OBSERVED": "ON"}, "BROKER_SIGNAL_OBSERVED")
-    assert account.dashboard()["alerts"]["proposed"] == ["BROKER_SIGNAL_OBSERVED"]
-    # Approval never turns it on for anyone.
-    assert "BROKER_SIGNAL_OBSERVED" not in alerts.INHERITS
+    kind = "BROKER_SIGNAL_OBSERVED"
+    # The approval covers this alert and nothing else.
+    assert alerts.BROKER_SIGNAL_ALERT_APPROVED is True
+    assert alerts.MOBILE_SEND_AUTHORIZED is False
+    # Every other choice ON, SIGNAL_ELIGIBLE included, does not turn it on.
+    account.opt_in(*[name for name in alerts.OPTABLE if name != kind])
+    listed = account.dashboard()["alerts"]
+    assert kind not in listed["opted_in"] and listed["proposed"] == []
+    account.opt_in(kind)
+    assert kind in account.dashboard()["alerts"]["opted_in"]
+    assert account.dashboard()["execution"]["kill_switch"] is True
+    # Withdrawing the contract closes it whatever the user saved.
+    monkeypatch.setattr(alerts, "BROKER_SIGNAL_ALERT_APPROVED", False)
+    assert kind not in account.dashboard()["alerts"]["opted_in"]
+    assert account.post("/alerts/opt", {"kind": kind, "enabled": True}).status_code == 409
 
 
-def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(
-    tmp_path, monkeypatch,
-):
+def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(tmp_path):
     from types import SimpleNamespace
 
     from app.platform import alert_events
 
     store, user, _ = _store_account(tmp_path)
-    store.set_setting(user, "alert:BROKER_SIGNAL_OBSERVED", "ON")
     outbox = Outbox(store.open)
     now = datetime(2026, 1, 5, 3, 16, tzinfo=UTC)
     policy = SimpleNamespace(server="Any-Demo", symbol="XAUUSD.x")
@@ -938,8 +943,8 @@ def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(
             outbox, user_id=user, settings=store.settings(user), now=at, **event))
 
     observe(_signal())
-    assert outbox.list(user) == []  # not approved
-    monkeypatch.setattr("app.platform.alerts.BROKER_SIGNAL_ALERT_APPROVED", True)
+    assert outbox.list(user) == []  # not opted in
+    store.set_setting(user, "alert:BROKER_SIGNAL_OBSERVED", "ON")
     for signal in (_signal(verification="VERIFIED"), _signal(direction="NO_TRADE"),
                    _signal(timeframe="H1")):
         observe(signal)

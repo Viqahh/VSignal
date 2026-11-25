@@ -90,7 +90,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
                 const proposed = alerts.proposed?.includes(kind) ?? false;
                 return (
                   <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border text-sm">
-                    <span className="flex-1">{label(kind)}{proposed && <span className="block text-xs text-secondary-foreground">Menunggu persetujuan pemilik atas perubahan kontrak</span>}</span>
+                    <span className="flex-1">{label(kind)}{proposed && <span className="block text-xs text-secondary-foreground">Tidak tersedia: kontraknya tidak berlaku</span>}</span>
                     <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={on} disabled={busy || proposed}
                       onChange={() => act("alerts-opt", { kind, enabled: !on },
                         `Pencatatan "${label(kind)}" ${on ? "dimatikan" : "diaktifkan"}.`)} />
@@ -99,7 +99,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
               })}
               {item.id === "signal" && <p className="mt-2 text-xs text-secondary-foreground">
                 Sinyal memenuhi syarat hanya untuk keputusan berstatus Terverifikasi. Pengamatan broker bersifat pemantauan
-                saja: bukan izin eksekusi, dan belum aktif. Ringkasan NO_TRADE hanya di aplikasi.
+                saja: bukan izin eksekusi. Ringkasan NO_TRADE hanya di aplikasi.
               </p>}
             </fieldset>
           ))}

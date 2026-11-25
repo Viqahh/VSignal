@@ -357,7 +357,7 @@ def _observed_cycle(journal, timeframe, bar, cycle, now, outbox, user_id, emit) 
 
 
 def broker_signal(signal, policy, timeframe: str, now: datetime, emit) -> None:
-    """A broker-verified BUY/SELL observation. Monitoring only; PROPOSED, off.
+    """A broker-verified BUY/SELL observation. Monitoring only, opt-in, off by default.
 
     `signal` is what the canonical decision path already offered for this
     candle; nothing here decides a direction. It is not `SIGNAL_ELIGIBLE`, and

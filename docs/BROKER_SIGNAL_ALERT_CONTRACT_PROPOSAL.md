@@ -1,9 +1,13 @@
-# Proposed contract change — broker-first BUY/SELL observation alert
+# Accepted contract — broker-first BUY/SELL observation alert
 
-Status: **PROPOSED, awaiting owner approval. Disabled.** `BROKER_SIGNAL_ALERT_APPROVED = False` (`app/platform/alerts.py`)
-refuses opting in, recording and handing over. Additive to `GOLD_BROKER_FIRST.md`; that document is unchanged.
+Status: **ACCEPTED by the owner, 25 Nov 2026** (file name kept, the approval cites it). Implemented in PR 101; opt-in OFF for
+everyone; not installed. `BROKER_SIGNAL_ALERT_APPROVED = True` (`app/platform/alerts.py`); False withdraws it entirely.
+Additive to `GOLD_BROKER_FIRST.md`, which carries the amendment.
 
-| | Today (accepted) | Proposed |
+Approval, verbatim: "I approve the additive contract in `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`: BROKER_VERIFIED BUY/SELL may
+raise a monitoring-only alert. It authorizes no execution and no external sending."
+
+| | Before | Now |
 |---|---|---|
 | `BROKER_VERIFIED` BUY/SELL | monitors; "never alerts, reserves, trades" | may also record `BROKER_SIGNAL_OBSERVED` in the account's alert history |
 | `SIGNAL_ELIGIBLE` | `VERIFIED` only | unchanged |
@@ -21,9 +25,4 @@ Rules of `BROKER_SIGNAL_OBSERVED`
 - **Once** per VSignal account, server, symbol, timeframe and completed candle. An account has one connected broker
   account today; P2 must add the broker account to the key when that changes.
 - **Expiry:** when the next candle completes, when monitoring stops, or after 30 minutes, whichever is first.
-- **Opt-in:** off for everyone after approval too; follows the M15/H1 choice. NO_TRADE never raises it.
-
-Approval wording: "I approve the additive contract in `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`: BROKER_VERIFIED BUY/SELL may
-raise a monitoring-only alert. It authorizes no execution and no external sending." Then: one reviewed commit sets the
-constant, updates the "never alerts" lines in `GOLD_BROKER_FIRST.md` and `local_gold.py`, and the runtime is refreshed separately.
-If declined: leave the constant False; nothing else changes.
+- **Opt-in:** off until the user turns it on; follows the M15/H1 choice. NO_TRADE never raises it.
