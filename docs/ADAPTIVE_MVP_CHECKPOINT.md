@@ -44,6 +44,12 @@ live order, UAT/runtime, credential or owner-policy change.
 - PR 97 merged as `7d50ed0` and installed; PR 96 closed as superseded, its documentation is included. Runtime evidence:
   `GOLD_MONITOR_UI_UX_CHECKPOINT.md`.
 
+## Strategy Intelligence MVP (25 Nov 2026)
+- 108 pre-registered configurations in five families; `NO_CANDIDATE_PASSED`. Events blocked by data. No shadow candidate,
+  product, policy or runtime change. Report: `STRATEGY_INTELLIGENCE_REPORT.md`.
+- Broker ticks decoded read-only; spread by hour measured. Swap still unknown.
+- Data defect: M1 history of 2 Oct 2023 - 26 Jan 2024 is hourly. Accepted 2022-25 figures carry this caveat; not re-run.
+
 ## Master roadmap — everything still open
 | # | Item | State | Needs |
 |---|---|---|---|
@@ -53,9 +59,9 @@ live order, UAT/runtime, credential or owner-policy change.
 | 4 | Send-capable EA on the isolated terminal; owner policy valid to 2 Dec 2026, 23:59 WIB (verified read-only in the installed policy; PR 96's 1 Dec was before the renewal) | open | owner decision |
 | 5 | Signed-in check of the installed Gold Monitor page | done 24 Nov 2026 on `7d50ed0` (owner signed in; view only) | - |
 | 6 | Monex Pasal 9 disclosure; regulator and amendments; 5-year ledger retention | open | owner, counsel |
-| 7 | Broker swap evidence; spread and slippage by time of day from ticks | open | research 1 |
-| 8 | Session-structure signals; D1-W1 trend/carry | not started | pre-registration |
-| 9 | Cross-market drivers; dated event archive | not started | data source, maybe paid |
+| 7 | Broker swap evidence; spread and slippage by time of day from ticks | partly done: spread and quote movement measured on 900,151 ticks; swap and slippage open | owner reads swap specification; more ticks; Demo fills |
+| 8 | Session-structure signals; D1-W1 trend/carry | tested and rejected (24 + 12 configurations); carry not testable | futures curve or swap; longer history |
+| 9 | Cross-market drivers; dated event archive | USD proxy tested and rejected (24); DXY, real yields and events blocked by data | download approval (FRED/ALFRED, free) or paid source |
 | 10 | EA stop modification (break-even, trailing) | blocked | a candidate passing shadow first |
 | 11 | Phase 4B-2 controlled Demo Auto Trading beyond the 24 Nov session | not authorized | owner; no validated strategy |
 | 12 | 24-hour / 24-7 read-only monitoring | not authorized | owner |
@@ -63,10 +69,11 @@ live order, UAT/runtime, credential or owner-policy change.
 | 14 | Gold Monitor UI/UX MVP | done: merged and installed as `7d50ed0` | - |
 | 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
 | 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
-| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | not started | owner authorization |
+| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | PR review: `NO_CANDIDATE_PASSED` | owner review |
 | 18 | Smart Alerts, including MT5 Mobile sending | not started; alerts stay record-only | owner |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
 | 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
 
 ## Next exact action
-Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.
+Owner: review the Strategy Intelligence PR; decide whether the 2022-25 figures shown in Kinerja get a data caveat.
+Separately: read `shadow_collector.py status` after 26 Nov 12:30 WIB.
