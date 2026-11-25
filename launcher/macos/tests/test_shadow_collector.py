@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
@@ -51,7 +52,9 @@ class ShadowCollectorTests(unittest.TestCase):
 
     def test_uninstall_keeps_the_ledgers(self):
         (sc.DATA / "a.ndjson").write_text("x")
-        sc.uninstall()
+        with patch.object(sc, "launchctl") as launchctl:  # never the owner's own running job
+            sc.uninstall()
+        launchctl.assert_called_once()
         self.assertEqual((sc.DATA / "a.ndjson").read_text(), "x")
 
     @unittest.skipUnless(Path("/usr/bin/sandbox-exec").exists(), "macOS sandbox only")
