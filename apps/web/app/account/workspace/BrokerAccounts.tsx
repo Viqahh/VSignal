@@ -40,7 +40,7 @@ const APP = "Buka VSignal di folder Applications Anda, lalu pilih Mulai pemantau
 const FAULT: [RegExp, string][] = [
   [/binding|identity|login/i, "Terminal yang terbuka bukan akun yang terdaftar. Masuk ke akun Demo yang benar di terminal terisolasi."],
   [/tick_at|stale|future/i, "Harga broker tidak bergerak: pasar tutup atau koneksi terputus. Data akan pulih sendiri setelah tersambung."],
-  [/No such file|unsafe|missing|FileNotFound/i, "EA belum mengirim data. Pasang VSigDemoBridge pada grafik emas di terminal terisolasi."],
+  [/No such file|unsafe|missing|FileNotFound/i, "EA belum mengirim data. Pasang EA VSignal di terminal akun ini."],
   [/422|403/, "Data terminal ditolak: akun, simbol, atau izinnya tidak cocok dengan sesi ini."],
 ];
 const STEP: Record<string, (item: Step) => { title: string; todo: string }> = {
@@ -49,7 +49,7 @@ const STEP: Record<string, (item: Step) => { title: string; todo: string }> = {
     ? `Izin berakhir${item.until ? ` ${wib(item.until)} WIB` : ""}. ${APP}` : APP }),
   HOST_REPORTING: () => ({ title: "Host melapor", todo: "Sesi sudah ada tetapi agen belum melapor. Tunggu satu menit; bila tetap, akhiri lalu mulai lagi sesinya." }),
   TERMINAL: (item) => ({ title: "Data terminal segar", todo: FAULT.find(([test]) => test.test(item.fault ?? ""))?.[1]
-    ?? "Buka terminal terisolasi untuk akun ini, pastikan tersambung dan VSigDemoBridge terpasang." }),
+    ?? "Buka terminal terisolasi untuk akun ini, pastikan tersambung dan EA VSignal terpasang." }),
   EA_BUILD: (item) => ({ title: "EA terminal melapor", todo: item.order_code
     ? "EA trader terpasang: dapat mengirim order Demo, hanya dalam sesi yang Anda izinkan di VSignal.app."
     : "Isi EA belum dilaporkan; terlihat setelah terminal mengirim data dari versi terbaru." }),

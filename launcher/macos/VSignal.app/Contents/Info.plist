@@ -16,6 +16,17 @@
 	<string>VSignal</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>local.vsignal.launcher</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>vsignal</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSArchitecturePriority</key>
 	<array>
 		<string>arm64</string>

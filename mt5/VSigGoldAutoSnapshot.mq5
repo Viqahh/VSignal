@@ -13,8 +13,13 @@
 //
 // D2 as approved (PM, 2026-11-05): a 5 second timer as the design baseline —
 // not a proven latency — one file per completed bar, and never an overwrite.
+#ifdef VSIGNAL_MANAGED
+string SYMBOL_NAME = "";      // from VSignalConfig.txt, read once at start
+string EXPECTED_SERVER = "";
+#else
 input string SYMBOL_NAME = "XAUUSD.m";
 input string EXPECTED_SERVER = "Monex-Demo";
+#endif
 // M15 or H1 only; OnInit refuses anything else. Use the chart period for each instance.
 ENUM_TIMEFRAMES SNAPSHOT_PERIOD;
 // 500 ms: a new capture challenge is armed within half a second, so the
@@ -181,8 +186,28 @@ string BarLine(const string label, const MqlRates &bar, const datetime running_o
           + label + ".running_open_server=" + TimeToString(running_open, TIME_DATE|TIME_SECONDS) + "\r\n";
 }
 
+#ifdef VSIGNAL_MANAGED
+bool Managed()
+{
+   const int handle = FileOpen("VSignalConfig.txt", FILE_READ|FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
+   if(handle == INVALID_HANDLE) return false;
+   while(!FileIsEnding(handle))
+   {
+      string line = FileReadString(handle);
+      StringTrimRight(line);
+      if(StringFind(line, "symbol=") == 0) SYMBOL_NAME = StringSubstr(line, 7);
+      if(StringFind(line, "server=") == 0) EXPECTED_SERVER = StringSubstr(line, 7);
+   }
+   FileClose(handle);
+   return SYMBOL_NAME != "" && EXPECTED_SERVER != "";
+}
+#endif
+
 int OnInit()
 {
+#ifdef VSIGNAL_MANAGED
+   if(!Managed()) return INIT_FAILED;
+#endif
    SNAPSHOT_PERIOD = _Period;
    if(SNAPSHOT_PERIOD != PERIOD_M15 && SNAPSHOT_PERIOD != PERIOD_H1)
    {
@@ -244,6 +269,7 @@ void OnTimer()
    }
 
    // A single startup attachment keeps the M15 and H1 observers on this isolated terminal.
+#ifndef VSIGNAL_MANAGED   // a managed observer is opened by the VSignal EA, one per timeframe
    static bool h1_attached = false;
    if(SNAPSHOT_PERIOD == PERIOD_M15 && !h1_attached)
    {
@@ -260,6 +286,7 @@ void OnTimer()
          && ChartApplyTemplate(h1_chart, "VSignalReadOnlyObserver.tpl"))
          h1_attached = true;
    }
+#endif
 
    long digits, spread_float, spread_points, stops, freeze, chart_mode;
    double point, tick_size, tick_value, contract_size, volume_min, volume_step;

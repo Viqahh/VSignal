@@ -17,14 +17,17 @@ build() {  # name source define...
   iconv -f UTF-16 -t UTF-8 "$name.log" | grep -E 'error|warning' | sed "s/^/$name: /"
   [[ -f "$name.ex5" ]] && iconv -f UTF-16 -t UTF-8 "$name.log" | grep -q 'Result: 0 errors, 0 warnings'
 }
-build VSigDemoBridge VSigDemoBridge.mq5
-build VSigDemoTrader VSigDemoBridge.mq5 VSIGNAL_DEMO_ORDER_SEND
-build VSigNotifier VSigDemoBridge.mq5 VSIGNAL_DEMO_MOBILE_SEND VSIGNAL_NOTIFIER_ONLY
-build VSigDiscover VSigDiscover.mq5
-# The forbidden combination must not compile.
-if build Forbidden VSigDemoBridge.mq5 VSIGNAL_DEMO_ORDER_SEND VSIGNAL_DEMO_MOBILE_SEND; then
-  print -u2 -- 'order and notification code compiled into one build'; exit 1
-fi
-for name in VSigDemoBridge VSigDemoTrader VSigNotifier VSigDiscover; do cp "$name.ex5" "$here/$name.ex5"; done
+cp "$here/VSignalHub.mqh" .
+build VSignal VSigDemoBridge.mq5 VSIGNAL_HUB
+build VSignalTrader VSigDemoBridge.mq5 VSIGNAL_DEMO_ORDER_SEND
+build VSignalNotifier VSigDemoBridge.mq5 VSIGNAL_DEMO_MOBILE_SEND
+build VSignalCandles VSigGoldAutoSnapshot.mq5 VSIGNAL_MANAGED
+# The forbidden combinations must not compile.
+for bad in 'VSIGNAL_DEMO_ORDER_SEND VSIGNAL_DEMO_MOBILE_SEND' 'VSIGNAL_HUB VSIGNAL_DEMO_ORDER_SEND' \
+           'VSIGNAL_HUB VSIGNAL_DEMO_MOBILE_SEND'; do
+  if build Forbidden VSigDemoBridge.mq5 ${=bad} >/dev/null; then print -u2 -- "compiled: $bad"; exit 1; fi
+done
+names=(VSignal VSignalTrader VSignalNotifier VSignalCandles)
+for name in $names; do cp "$name.ex5" "$here/$name.ex5"; done
 cd "$here"
-shasum -a 256 VSigDemoBridge.mq5 VSigDiscover.mq5 VSigDemoBridge.ex5 VSigDemoTrader.ex5 VSigNotifier.ex5 VSigDiscover.ex5 >ea-manifest.sha256
+shasum -a 256 VSigDemoBridge.mq5 VSignalHub.mqh VSigGoldAutoSnapshot.mq5 ${names/%/.ex5} >ea-manifest.sha256

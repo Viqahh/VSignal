@@ -99,7 +99,7 @@ def test_each_ordinary_failure_is_named_with_what_to_do(guide, monkeypatch):
     for change, text in (({"account_binding": "cd" * 16}, "bukan akun"),
                          ({"server": "Other"}, "bukan akun"), ({"age": 90}, "berhenti"),
                          ({"tick": 90}, "tidak bergerak"), ({"ea": None}, "versi lama"),
-                         ({"ea": {"order_code": True}}, "dapat mengirim order Demo"),
+                         ({"ea": {"order_code": True}}, "EA lama yang dapat mengirim order"),
                          ({"positions_total": 1}, "posisi")):
         book(**change)
         assert text in said(), change

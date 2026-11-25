@@ -60,15 +60,16 @@ def demo(who) -> dict:
     import demo_session
 
     answer = {"session": demo_session.status(), "summary": None, "refusal": None,
-              "readiness": []}
+              "readiness": [], "transition": []}
     try:
         if rs.bound_user()[0] != who.user_id:
             raise rs.Refused("terminal yang aktif bukan milik akun ini")
         answer["readiness"] = demo_session.readiness()
+        answer["transition"] = demo_session.transition()
         answer["summary"] = demo_session.summary()
     except Exception as failure:  # noqa: BLE001 - a refusal is the answer
-        answer["refusal"] = (str(failure) if isinstance(failure, rs.Refused)
-                             else type(failure).__name__)
+        answer["refusal"] = (rs.explain(str(failure)) if isinstance(failure, rs.Refused)
+                             else f"status tidak dapat dibaca ({type(failure).__name__})")
     return answer
 
 
@@ -76,12 +77,32 @@ def mobile() -> dict:
     import mobile_uat
 
     try:
-        return {**mobile_uat.status(), "preflight": mobile_uat.preflight(),
-                "preflight_beside": mobile_uat.preflight(beside_demo=True)}
+        # The owner's own start turns execution off first, so that is not something to fix.
+        def left(beside):
+            return [rs.explain(code) for code in mobile_uat.preflight(beside_demo=beside)
+                    if code != "KILL_OR_MODE_CHANGED"]
+
+        return {**mobile_uat.status(), "preflight": left(False), "preflight_beside": left(True)}
     except Exception as failure:  # noqa: BLE001
         return {"active": (rs.support() / "mobile-test.json").exists(), "open": None,
                 "line": type(failure).__name__, "preflight": ["UNREADABLE"],
                 "preflight_beside": ["UNREADABLE"]}
+
+
+def hub() -> dict:
+    """The one EA of the selected terminal, in its own words."""
+    import workers
+
+    try:
+        problem = workers.hub_problem()
+        seen = workers.report("hub")
+    except KeyError:
+        return {"problem": "", "text": "", "workers": []}
+    if not problem and workers.outdated():
+        problem = "HUB_OUTDATED"
+    return {"problem": problem, "text": rs.explain(problem),
+            "algo_allowed": (seen.get("ea") or {}).get("algo_allowed"),
+            "workers": [name for name in str(seen.get("workers", "")).split(",") if name]}
 
 
 def policy_until() -> str | None:
@@ -125,7 +146,7 @@ def status() -> dict:
                    "halted": (continuous.scheduler().get("supervision") or {}).get("halted")},
         "continuous": {**continuous.status(),
                        "session": rs.status() if rs.session_path().exists() else None},
-        "evidence": None, "onboarding": onboarding.status(),
+        "evidence": None, "hub": hub(), "onboarding": onboarding.status(),
         "monitoring_policy_until": policy_until(),
     }
     store, who = principal()
@@ -197,6 +218,7 @@ def status() -> dict:
                    "authorization": page["alerts"]["authorization"],
                    "last_test": page["alerts"]["last_test"],
                    "opted_in": page["alerts"]["opted_in"],
+                   "id_suffix": page["alerts"]["mobile"]["id_suffix"],
                    "paired": page["alerts"]["mobile"]["enabled"], "native": mobile()},
     }
     try:
@@ -250,13 +272,16 @@ def activate(account: str) -> dict:
 
 def main(argv: list[str]) -> int:
     try:
+        if argv[:1] == ["hub"]:
+            print(hub()["problem"] or "ok")
+            return 0
         if argv[:1] == ["positions"]:
             print(positions())
             return 0
         print(json.dumps(activate(argv[1]) if argv[:1] == ["activate"] else status(),
                          ensure_ascii=False, default=str))
     except rs.Refused as refusal:
-        print(json.dumps({"refused": str(refusal)}, ensure_ascii=False))
+        print(json.dumps({"refused": rs.explain(str(refusal))}, ensure_ascii=False))
         return 2
     return 0
 

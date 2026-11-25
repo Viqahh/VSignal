@@ -143,7 +143,7 @@ def check() -> dict:
     data = book()
     now = datetime.now(UTC)
     if data is None:
-        found(f"Terminal {server} belum mengirim data. Buka terminal dan pasang VSigDemoBridge "
+        found(f"Terminal {server} belum mengirim data. Buka terminal dan pasang EA VSignal "
               f"pada grafik {symbol}.")
     else:
         try:
@@ -162,7 +162,7 @@ def check() -> dict:
         if ea is None:
             found("EA di terminal ini versi lama dan tidak melaporkan isinya. Pasang versi terbaru.")
         elif ea.get("order_code"):
-            found("EA di terminal ini dapat mengirim order Demo, hanya dalam sesi yang Anda izinkan.")
+            found("EA lama yang dapat mengirim order masih terpasang. Pilih Perbarui ke satu EA.")
         if data.get("positions_total") or data.get("pending_orders_total"):
             found("Ada posisi atau order tertunda; sesi pemantauan tidak dapat dimulai.")
     try:

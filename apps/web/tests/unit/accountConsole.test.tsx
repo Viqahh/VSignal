@@ -236,7 +236,7 @@ describe("account console", () => {
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input, { target: { value: "ABCD1234" } });
     open("Peringatan Pintar");
-    fireEvent.click(screen.getByRole("button", { name: "Siapkan ID" }));
+    fireEvent.click(screen.getByRole("button", { name: "Simpan ID" }));
     await waitFor(() => expect(bodyOf("/api/platform/alerts-mobile"))
       .toEqual({ enabled: true, metaquotes_id: "ABCD1234" }));
     expect(await screen.findByText("MT5 Mobile disiapkan. Pengiriman tetap nonaktif.")).toBeTruthy();
@@ -341,7 +341,7 @@ describe("account console", () => {
 
     await screen.findByText("Darurat aktif");
     open("Auto Trading");
-    expect(screen.getByRole("button", { name: "Lepas penghentian darurat" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Lepas untuk simulasi" })).toBeTruthy();
     expect(bodyOf("/api/platform/exec-kill")).toEqual({ engaged: true });
     // The engine refuses a settings change while the switch is engaged; the
     // page does not offer to send one.

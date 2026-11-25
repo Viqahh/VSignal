@@ -1249,8 +1249,11 @@ def test_an_early_or_incomplete_request_spends_nothing(account, monkeypatch):
         assert "EA_READY" in blocked()
     _book(account, at=datetime.now(UTC) - timedelta(minutes=2))
     assert "EA_READY" in blocked()
-    # The same ID prepared again is a new device: the host must match it again.
+    # The same ID again changes nothing; another one is a new device the host must match.
     _pair(account, "ABCD1234")
+    _book(account)
+    assert account.dashboard()["alerts"]["readiness"]["can_test"]
+    _pair(account, "WXYZ9876")
     _book(account)
     assert "HOST_ID_HELD" in blocked()
     assert account.dashboard()["alerts"]["last_test"] is None
@@ -1258,12 +1261,12 @@ def test_an_early_or_incomplete_request_spends_nothing(account, monkeypatch):
     assert account.post("/alerts/mobile/test").status_code == 200
     assert account.post("/alerts/mobile/test").status_code == 429  # one is waiting
     # Withdrawn before any hand-over, it spent nothing; handed over, it is spent for good.
-    _pair(account, "ABCD1234")
+    _pair(account, "QRST4567")
     _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 200
     row = _pending(account)["alerts"][0]
     _answer(account, row, True)
-    _pair(account, "ABCD1234")
+    _pair(account, "MNOP2345")
     _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 429
 

@@ -496,7 +496,7 @@ class Pipeline:
             history = self.capture.history(timeframe)
             if self.terminal_bridge is not None:
                 try:
-                    self.terminal_bridge.refresh_state()
+                    self.terminal_bridge.refresh_state(current=True)
                 except CycleUnavailable:
                     raise
                 except (AgentError, OSError, ValueError) as failure:

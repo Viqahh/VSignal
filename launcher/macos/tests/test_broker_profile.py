@@ -57,14 +57,8 @@ class Profiles(unittest.TestCase):
         self.add()
         root = self.root / "VSignal-MT5-second"
         names = {path.name for path in root.rglob("*") if path.is_file()}
-        self.assertEqual(names, {"terminal64.exe", "MetaEditor64.exe", "VSigDemoBridge.ex5",
-                                 "VSigDiscover.ex5",
-                                 "VSigGoldAutoSnapshot.ex5", "sandbox.sb",
-                                 "launch-readonly.command", "VSigDemoBridge.readonly.set",
-                                 "VSigGoldAutoSnapshot.set"})
-        preset = (root / "terminal/MQL5/Presets/VSigDemoBridge.readonly.set").read_text()
-        for line in ("ReadOnlyOnly=true", "EnableMobileSend=false", "ApprovedCommissionPerLot=-1"):
-            self.assertIn(line, preset)
+        self.assertEqual(names, {"terminal64.exe", "MetaEditor64.exe", "VSignal.ex5",
+                                 "sandbox.sb", "launch-readonly.command", "vsignal-start.ini"})
         self.assertEqual(stat.S_IMODE(os.stat(self.support / "profiles/second.env").st_mode), 0o600)
         for call in (lambda: self.add(), lambda: self.add("../x"), lambda: self.add("default"),
                      lambda: self.add("b", server='x"; rm'), lambda: self.add("c", login="abc")):
@@ -115,13 +109,14 @@ class Profiles(unittest.TestCase):
             self.assertIn("$PROFILE_ENV", function(name))  # each account's own identity
         body = function("cmd_demo_start")
         order = [body.index(text) for text in (
-            "use_selected_account", "mobile_beside", "choose_ok", "demo_py start",
-            "apply_in_process", "demo_py arm")]
+            "use_selected_account", "choose_ok", "OWNER_SWITCHED_TO_DEMO", "make-safe",
+            "demo_py start", "apply_in_process || { demo_failed", "demo_py arm")]
         self.assertEqual(order, sorted(order))  # the owner's yes comes before any grant
         for reason in ("BUILD_FAILED", "AGENT_START_FAILED", "ARM_REFUSED"):
             self.assertIn(f"demo_failed {reason}", body)  # every failure takes it all back
         body = function("cmd_session_start")
-        self.assertLess(body.index("enroll_agent"), body.index("session_py start"))
+        self.assertLess(body.index("prepare_start"), body.index("session_py start"))
+        self.assertIn("enroll_agent", function("prepare_start"))
         body = function("cmd_profile")
         self.assertLess(body.index("session_active"), body.index("active-profile"))
 

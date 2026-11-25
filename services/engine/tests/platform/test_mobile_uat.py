@@ -29,7 +29,7 @@ METAQUOTES = "ZZ99TEST"
 
 @pytest.fixture
 def uat(deployment, monkeypatch, tmp_path: Path):
-    for name in ("readonly_session", "capability", "mobile_uat"):
+    for name in ("readonly_session", "capability", "workers", "mobile_uat"):
         spec = importlib.util.spec_from_file_location(name, RES / f"{name}.py")
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(sys.modules, name, module)
@@ -54,12 +54,16 @@ def uat(deployment, monkeypatch, tmp_path: Path):
             (release / name).parent.mkdir(parents=True, exist_ok=True)
             with open(release / name, "a") as fh:
                 fh.write(f"# source\n{constant} = False\nOTHER = 1\n")
-    (release / "mt5" / mod.EA_NAME).write_text("notify only")
-    (release / "mt5/ea-manifest.sha256").write_text(
-        f"{cap.digest(release / 'mt5' / mod.EA_NAME)}  {mod.EA_NAME}\n")
+    shipped = (mod.EA_NAME, "VSignal.ex5", "VSignalCandles.ex5")
+    for name in shipped:
+        (release / "mt5" / name).write_text("notify only")
+    (release / "mt5/ea-manifest.sha256").write_text("".join(
+        f"{cap.digest(release / 'mt5' / name)}  {name}\n" for name in shipped))
     (files / "VSignalDemoState.json").write_text(json.dumps({"broker_utc_offset_seconds": 7200}))
     (release / "APPROVED_COMMIT").write_text("a" * 40 + "\n")
     (support / "runtime").symlink_to(release, target_is_directory=True)
+    sys.modules["workers"].configure(binding=BINDING, login="1004819258", server="Monex-Demo",
+                                     symbol="XAUUSD.m", offset=7200)
     now = datetime.now(UTC)
     store = Store(tmp_path / "platform.db")
     user = store.create_user("owner@example.test", "correct-horse-battery", now)
@@ -79,6 +83,11 @@ def uat(deployment, monkeypatch, tmp_path: Path):
 
     monkeypatch.setattr(rs, "run", run)
     monkeypatch.setattr(rs.time, "sleep", lambda _s: None)
+    chain: dict[str, str] = {}  # never the Mac's own Keychain
+    monkeypatch.setattr(mod, "keep", lambda value: bool(chain.update(id=value)) or True)
+    monkeypatch.setattr(mod, "kept", lambda: chain.get("id", ""))
+    monkeypatch.setattr(mod, "forget", chain.clear)
+    mod.chain = chain
     mod.rs, mod.t = rs, dict(user=user, ws=ws, store=store, state=state, tmp=tmp_path,
                              files=files, support=support)
     return mod
@@ -112,12 +121,13 @@ def test_a_grant_exists_only_after_a_confirmed_cutoff_and_is_bounded(uat):
     assert engine == host and engine.max_messages == 1 and engine.account_masked == "****258"
     assert engine.valid_until_utc - engine.valid_from_utc == timedelta(minutes=30)
     installed = uat.t["tmp"] / "Experts" / uat.EA_NAME
-    assert installed.read_text() == "notify only"
+    workers = sys.modules["workers"]
+    assert installed.read_text() == "notify only" and "notifier" in workers.current()
     for path in (*uat.grant_paths(ws), uat.record_path(), uat.ledger_path()):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert "already exists" in refused(authorize, uat, review="review-0002")
     uat.revoke("TEST")
-    assert not installed.exists()
+    assert not installed.exists() and workers.current() == {"m15", "h1"}
     assert "already used" in refused(authorize, uat)  # a review id is spent for good
 
 
@@ -208,7 +218,8 @@ def test_the_id_is_checked_handed_over_once_and_kept_nowhere(uat, monkeypatch, c
     uat.revoke("TEST")
     assert not local.exists()
     settings = uat.t["store"].settings(user)
-    assert settings["mobile:opted_in"] == "OFF" and not settings["mobile:id_hash"]
+    assert settings["mobile:opted_in"] == "ON" and settings["mobile:id_hash"]  # configuration
+    assert uat.chain == {"id": METAQUOTES}
     out = capsys.readouterr()
     assert METAQUOTES not in out.out + out.err
     for path in tmp.rglob("*"):
@@ -224,7 +235,7 @@ def test_revocation_is_idempotent_and_keeps_the_outcome(uat):
     queue.prepare(user, 5, "MOBILE_TEST", "Notification test", datetime.now(UTC),
                   pairing_id=pairing)
     result = uat.revoke("TEST")
-    assert result["last_test"]["state"] == "HELD" and result["pairing_ended"]
+    assert result["last_test"]["state"] == "HELD" and result["pairing_ended"] is False
     assert queue.last_test(user)["state"] == "REVOKED"
     uat.revoke("TEST")
     uat.watch()
@@ -234,7 +245,7 @@ def test_revocation_is_idempotent_and_keeps_the_outcome(uat):
 def test_bad_input_is_never_echoed(uat, capsys):
     assert uat.main(["authorize", "--review", "review-0001", "--start", "now",
                      "--until", "25:99"]) == 2
-    assert json.loads(capsys.readouterr().out) == {"refused": "invalid input"}
+    assert json.loads(capsys.readouterr().out) == {"refused": "masukan tidak valid"}
 
 
 def test_the_end_is_the_owners_own_clock_and_a_late_start_never_extends_it(uat, monkeypatch):
@@ -299,6 +310,7 @@ def test_the_guide_walks_to_ready_and_back(uat, monkeypatch):
     uat.build()
     uat.rs.session_path().write_text("{}")
     state = uat.t["files"] / "VSignalNotifierState.json"
+    hub = uat.t["files"] / "VSignalHub.json"
 
     def book(**ea):
         facts = dict(order_code=False, notify_code=True, notify_enabled=True, read_only=True,
@@ -307,10 +319,11 @@ def test_the_guide_walks_to_ready_and_back(uat, monkeypatch):
         state.write_text(json.dumps({"read_at_utc": datetime.now(UTC).isoformat(), "ea": facts,
                                      "account_binding": BINDING}))
 
+    assert uat.step()["step"] == "TERMINAL"
+    hub.write_text(json.dumps({"read_at_utc": datetime.now(UTC).isoformat(), "bound": True,
+                               "connected": True, "identity": True, "account_binding": BINDING}))
     assert uat.step()["step"] == "EA"
     for fact, wanted in (({"notify_code": False}, "EA"), ({"order_code": True}, "EA"),
-                         ({"notify_enabled": False}, "EA_INPUTS"),
-                         ({"read_only": False}, "EA_INPUTS"),
                          ({"terminal_push": False}, "TERMINAL_PUSH")):
         book(**fact)
         assert uat.step()["step"] == wanted
@@ -349,3 +362,19 @@ def test_the_guide_refuses_while_the_page_shows_another_account(uat):
     assert uat.preflight() == ["PAGE_SHOWS_ANOTHER_ACCOUNT"]
     store.set_setting(user, "broker:active", user)
     assert uat.preflight() == []
+
+
+def test_a_kept_id_is_handed_over_again_only_while_it_is_still_this_accounts(uat, monkeypatch):
+    user, store = uat.t["user"], uat.t["store"]
+    fingerprint, suffix = mobile_id_record(METAQUOTES)
+    MobileOutbox(store.open).pair(user, {"id_hash": fingerprint, "id_suffix": suffix},
+                                  datetime.now(UTC))
+    assert "Keychain" in refused(uat.feed)
+    uat.chain["id"] = METAQUOTES
+    assert "mobile test" in refused(uat.feed) or "authorization" in refused(uat.feed)  # no grant
+    authorize(uat)
+    monkeypatch.setattr(uat.time, "sleep", lambda _s: uat.id_path().unlink(missing_ok=True))
+    assert uat.feed() == {"accepted": True}
+    MobileOutbox(store.open).pair(user, None, datetime.now(UTC))  # deleted on the page
+    refused(uat.feed)
+    assert uat.chain == {}

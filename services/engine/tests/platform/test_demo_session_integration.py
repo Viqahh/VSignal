@@ -54,6 +54,20 @@ def state(now, **changes):
     return book
 
 
+def one_ea(files, **changes):
+    """What the one attached EA and, inside a session, its trader worker report."""
+    facts = {"order_code": False, "notify_code": False, "notify_enabled": False,
+             "terminal_push": True, "algo_allowed": True, "read_only": True}
+    at = NOW().isoformat()
+    (files / "VSignalHub.json").write_text(json.dumps({
+        "ea": facts, "hub": 1, "account_binding": BINDING, "identity": True, "bound": True,
+        "demo": True, "connected": True, "measured_offset": 7200, "workers": "m15,h1,",
+        "read_at_utc": at, **changes}))
+    (files / "VSignalTraderState.json").write_text(json.dumps({
+        "ea": {**facts, "order_code": True, "read_only": False}, "account_binding": BINDING,
+        "read_at_utc": at}))
+
+
 def load(name: str):
     if str(RESOURCES) not in sys.path:
         sys.path.insert(0, str(RESOURCES))
@@ -111,7 +125,15 @@ def native(account, client, deployment, monkeypatch, tmp_path):
     ledger = workspace.store()
     ledger.save_settings(ledger.settings().model_copy(update={"auto_timeframes": ("M15", "H1")}))
     rs = load("readonly_session")
-    load("capability")
+    cap = load("capability")
+    workers = load("workers")
+    ea = tmp_path / "shipped.ex5"
+    ea.write_text("ea")
+    monkeypatch.setattr(cap, "expert", lambda _name: ea)
+    (files.parent / "Experts").mkdir(exist_ok=True)
+    workers.configure(binding=BINDING, login=LOGIN, server="Monex-Demo", symbol="XAUUSD.m",
+                      offset=7200, commission="0")
+    one_ea(files)
     ds = load("demo_session")
     calls: list[list[str]] = []
     cutoff = {"ok": True}

@@ -30,6 +30,7 @@ from tests.platform.test_demo_session_integration import (
     commands_published,
     load,
     native,
+    one_ea,
     signal,
     started,
 )
@@ -62,16 +63,10 @@ def other(native, monkeypatch, tmp_path):
     target = tmp_path / "second.policy-template.json"
     target.write_text(json.dumps({**template, **OTHER}))
     target.chmod(0o600)
-    experts = native["files"].parent / "Experts"
-    experts.mkdir()
     for key, value in {"VSIGNAL_AGENT_DIR": agent, "VSIGNAL_POLICY_TEMPLATE": target,
                        "VSIGNAL_MT5_DEMO_SERVER": OTHER["server"],
                        "VSIGNAL_MT5_DEMO_SYMBOL": OTHER["symbol"]}.items():
         monkeypatch.setenv(key, str(value))
-    cap = sys.modules["capability"]
-    ea = tmp_path / "VSigDemoTrader.ex5"
-    ea.write_text("trader")
-    monkeypatch.setattr(cap, "expert", lambda _name: ea)
     with native["store"].open() as db:  # this fixture's host token is the profile's own
         db.execute("UPDATE agents SET token_hash=?", (__import__("hashlib").sha256(
             b"t" * 40).hexdigest(),))
@@ -88,6 +83,7 @@ def feed(env, document):
     """The agent's next pass: the terminal's file and the engine's copy."""
     write(env, document)
     ws = env["ws"]
+    one_ea(env["files"])
     ws.write_demo_state(demo_bridge.DemoState.model_validate(document).model_dump(mode="json"))
 
 
@@ -136,10 +132,73 @@ def test_another_broker_is_authorized_armed_and_published_under_its_own_identity
     text = demo_terminal.write_command(other["files"], row, binding=BINDING, login=LOGIN,
                                        grant=host).read_text()
     assert "symbol=XAUUSD\r\n" in text or "symbol=XAUUSD\n" in text
-    preset = (other["files"].parent / "Presets/VSigDemoTrader.set").read_text()
-    assert "ApprovedServer=EGlobalTrade-Demo" in preset and "ReadOnlyOnly=false" in preset
-    assert oct((other["files"].parent / "Experts/VSigDemoTrader.ex5").stat().st_mode & 0o777
-               ) == "0o600"
+    # The order-capable worker exists in the terminal only while the session stands.
+    from_hub = sys.modules["workers"]
+    assert from_hub.current() == {"m15", "h1", "trader"}
+    assert (other["files"].parent / "Experts/VSignalTrader.ex5").exists()
+    assert from_hub.configured()["server"] == "EGlobalTrade-Demo"
+    other["ds"].end("OWNER_ENDED")
+    assert from_hub.current() == {"m15", "h1"}
+    assert not (other["files"].parent / "Experts/VSignalTrader.ex5").exists()
+
+
+@pytest.mark.parametrize(("state", "why"), [
+    ({"bound": False}, "HUB_NOT_READY"), ({"identity": False}, "HUB_WRONG_ACCOUNT"),
+    ({"connected": False}, "TERMINAL_OFFLINE"), ({"account_binding": "e" * 32}, "HUB_WRONG_ACCOUNT"),
+    ({"read_at_utc": "2026-01-01T00:00:00+00:00"}, "HUB_MISSING"),
+    ({"ea": {"algo_allowed": False}}, "ALGO_TRADING_OFF"),
+])
+def test_the_one_ea_is_the_only_terminal_condition_and_each_fault_is_said_in_words(
+        other, state, why):
+    other["ds"].authorize(dict(ASK))
+    one_ea(other["files"], **state)
+    with pytest.raises(other["rs"].Refused, match=why):
+        other["ds"].start(30)
+    assert not other["ds"].record_path().exists()
+    assert why not in other["rs"].explain(why)
+
+
+def test_a_trader_that_never_comes_up_is_never_armed(other):
+    other["ds"].authorize(dict(ASK))
+    settings = other["ws"].store().settings()
+    other["ws"].store().save_settings(settings.model_copy(
+        update={"max_exposure_lots": Decimal("0.04")}))
+    other["ds"].start(30)
+    feed(other, book())
+    (other["files"] / "VSignalTraderState.json").unlink()
+    with pytest.raises(other["rs"].Refused, match="TRADER_NOT_UP"):
+        other["ds"].arm(wait=1)
+    assert other["ws"].store().killed()
+
+
+def test_the_start_names_what_it_ends_and_safe_is_only_the_safe_direction(other):
+    ds, rs, ledger = other["ds"], other["rs"], other["ws"].store()
+    ds.authorize(dict(ASK))
+    ledger.save_settings(ledger.settings().model_copy(update={"max_exposure_lots": Decimal("0.04")}))
+    rs.session_path().write_text("{}")
+    assert ds.transition() == ["MONITORING"]
+    assert "pemantauan baca saja diakhiri" in ds.summary(30)["confirmation"]
+    (rs.support() / "mobile-test.json").write_text('{"beside_demo": true}')
+    assert ds.transition() == ["MONITORING"]  # a grant that covers trading goes on
+    (rs.support() / "mobile-test.json").write_text('{"beside_demo": false}')
+    assert "NOTIFICATIONS" in ds.transition()
+    ledger.set_killed(False)
+    ledger.save_settings(ledger.settings().model_copy(update={"mode": "SIMULATED"}))
+    assert rs.make_safe(other["user"])["changed"]
+    assert ledger.killed() and ledger.settings().mode == "DISABLED"
+    ds.record_path().write_text("{}")
+    with pytest.raises(rs.Refused):
+        rs.make_safe(other["user"])  # never under a Demo session
+
+
+def test_settings_save_with_the_stop_on_and_the_page_cannot_break_an_observation(other):
+    account = other["account"]
+    body = {**account.dashboard()["execution"]["settings"], "manual_lot": "0.02"}
+    assert other["ws"].store().killed()
+    assert account.post("/exec/settings", body).status_code == 200
+    other["ws"].read_only_full_book_path().write_text("{}")
+    assert account.post("/exec/kill", {"engaged": False}).status_code == 409
+    assert other["ws"].store().killed()
 
 
 def test_settings_wider_than_the_policy_are_named_before_anything_starts(other):
@@ -208,7 +267,6 @@ def test_a_replaced_or_revoked_policy_stays_in_the_ledger_and_leaves_nothing_arm
     ds.end("OWNER_ENDED")
     ds.revoke_policy()
     assert not other["ws"].demo_execution_policy_path().exists()
-    assert not (other["files"].parent / "Experts/VSigDemoTrader.ex5").exists()
     with pytest.raises(other["rs"].Refused):
         ds.start(30)
 
@@ -647,7 +705,7 @@ def found(**changes):
 
 @pytest.fixture
 def guided(native, monkeypatch, tmp_path):
-    for name in ("guide", "broker_profile", "onboarding"):
+    for name in ("guide", "broker_profile", "workers", "onboarding"):
         load(name)
     ob = sys.modules["onboarding"]
     support = native["rs"].support()
@@ -697,8 +755,12 @@ def test_a_new_broker_is_added_empty_bound_from_its_own_report_and_isolated(guid
     ob.bind("new-broker", "GOLDx")
     env = ob.env_of("new-broker")
     assert (env["VSIGNAL_MT5_DEMO_SERVER"], env["VSIGNAL_MT5_DEMO_SYMBOL"]) == ("New-Demo", "GOLDx")
-    preset = (files.parent / "Presets/VSigDemoBridge.readonly.set").read_text()
-    assert "BrokerUtcOffsetSeconds=10800" in preset and "ReadOnlyOnly=true" in preset
+    found_config = ob.workers.read(files / "VSignalConfig.txt")
+    assert found_config["utc_offset_seconds"] == "10800" and found_config["symbol"] == "GOLDx"
+    assert found_config["commission_per_lot"] == ""  # unreviewed: nothing may trade
+    assert ob.workers.read(files / "VSignalWorkers.txt")["trader"] == "0"
+    startup = ob.root("new-broker") / "wine-prefix/drive_c/vsignal-start.ini"
+    assert "Expert=VSignal\r\nSymbol=GOLDx" in startup.read_bytes().decode()
     terminal = next(t for t in ob.status()["terminals"] if t["name"] == "new-broker")
     assert terminal["step"] == "ATTACH_EA"
     # The same broker login is never registered twice.
@@ -742,6 +804,10 @@ def test_the_monitoring_approval_is_the_owners_bounded_and_for_this_terminal(gui
     assert template["max_spread"] == "0.40" and template["broker_utc_offset_seconds"] == 7200
     assert oct(rs.template_path().stat().st_mode & 0o777) == "0o600"
     rs.owner_template()
+    # The broker's clock moved: the EA measured it, and the terminal's own facts follow.
+    one_ea(guided.t["files"], measured_offset=10800)
+    ob.approve("0.40", 7)
+    assert ob.workers.configured()["utc_offset_seconds"] == "10800"
     write(guided.t, monex(NOW() - timedelta(minutes=5)))
     with pytest.raises(ob.Refused):
         ob.approve("0.40", 7)
@@ -752,3 +818,45 @@ def test_the_published_journey_still_works_on_the_default_broker(native):
     assert arm(native).status_code == 200
     assert commands_published(native)["state"] == "READY"
     assert isinstance(adapter(native), Mt5DemoBroker)
+
+
+def test_moving_a_terminal_to_one_ea_keeps_everything_it_replaces(guided):
+    ob, files = guided, guided.t["files"]
+    home = ob.workers.files().parents[2]
+    mql = files.parent
+    (mql / "Experts").mkdir(exist_ok=True)
+    (mql / "Experts/VSigDemoTrader.ex5").write_text("old")
+    script = home / "launch-readonly.command"
+    script.write_text('exec wine "$root/terminal/terminal64.exe" /portable\n')
+    (files / "VSignalConfig.txt").unlink()
+    ob.upgrade()
+    kept = next((guided.t["support"] / "terminal-backup").iterdir())
+    assert (kept / "VSigDemoTrader.ex5").read_text() == "old"
+    assert (kept / "launch-readonly.command").read_text().endswith("/portable\n")
+    assert "vsignal-start.ini" in script.read_text()
+    assert ob.workers.configured()["account_binding"] == BINDING
+    ob.upgrade()  # safe to repeat
+    assert script.read_text().count("vsignal-start.ini") == 1
+    write(guided.t, monex(NOW(), positions_total=1, positions=[position("x")]))
+    with pytest.raises(ob.Refused):
+        ob.upgrade()  # never beside a position
+
+
+def test_the_same_handset_is_never_paired_twice_and_its_proof_outlives_a_grant(native):
+    account, store, user = native["account"], native["store"], native["user"]
+    first = account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"})
+    assert first.json()["state"] == "PREPARED_DISABLED"
+    pairing = store.setting(user, "mobile:pairing_id")
+    for key, value in (("verified_pairing", pairing), ("verified_at", NOW().isoformat())):
+        store.set_setting(user, f"mobile:{key}", value)
+    queue = alerts.MobileOutbox(store.open)
+    queue.prepare(user, 1, "EXECUTION_FILLED", "x", NOW(), pairing_id=pairing)
+    queue.release(user)  # what the end of any grant does
+    assert alerts.handset_verified(store.settings(user))
+    again = account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "ABCD1234"}).json()
+    assert again["state"] == "UNCHANGED" and again["handset_verified"]
+    assert store.setting(user, "mobile:pairing_id") == pairing
+    account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "OTHER999"})
+    assert not alerts.handset_verified(store.settings(user))  # another handset proves nothing
+    account.post("/alerts/mobile", {"enabled": False})
+    assert store.setting(user, "mobile:id_hash") == ""

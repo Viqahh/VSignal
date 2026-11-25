@@ -114,15 +114,16 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
   const daily = (kind: "loss_limit" | "profit_target") => usd ? `$${eff[`daily_${kind}_usd`]}` : `${eff[`daily_${kind}_pct`]}%`;
   const hidden = (home: string) => Object.keys(errors).some((key) => HIDDEN_FIELD_HOME[key] === home);
 
-  const startBlock = execution.kill_switch ? "Penghentian darurat aktif."
+  const startBlock = execution.kill_switch ? "Untuk akun Demo, mulai dari VSignal.app. Untuk simulasi, lepas penghentian darurat dahulu."
     : settings.mode === "DISABLED" ? "Pilih mode eksekusi lalu simpan."
       : settings.auto_execute ? "Entri otomatis sudah aktif."
         : dirty ? "Simpan atau reset perubahan dahulu; Mulai hanya memakai pengaturan tersimpan."
           : settings.mode === "MT5_DEMO" && sessionState !== undefined && sessionState !== "READY"
             ? "Mulai sesi Demo dari VSignal.app; konfirmasi di sana juga menyalakan entri otomatis."
             : state === "BLOCKED" ? text(execution.status?.reason) || "Eksekusi diblokir." : "";
-  const saveBlock = execution.kill_switch ? "Lepas penghentian darurat untuk menyimpan."
-    : invalid ? Object.values(errors)[0] : "";
+  // Settings are configuration: they save with execution off and the emergency stop on.
+  const saveBlock = invalid ? Object.values(errors)[0] : "";
+  const toSave = execution.kill_switch ? { ...draft, mode: "DISABLED" as const, auto_execute: false } : draft;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -150,10 +151,12 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               ? "Tidak ada entri baru; posisi terbuka tidak ditutup."
               : "Tombolnya selalu terlihat di bilah atas; menolak semua entri baru tanpa menutup posisi."}
           </p>
-          {execution.kill_switch && <button type="button" className={secondary} disabled={busy}
+          {execution.kill_switch && <p className="w-full text-xs text-secondary-foreground">
+            Pengaturan tetap dapat disimpan. Untuk Auto Trading Demo tidak perlu dilepas di sini: Mulai sesi Demo di VSignal.app mengaturnya setelah Anda menyetujui.</p>}
+          {execution.kill_switch && !dashboard.switch_blockers?.includes("SESSION_OPEN") && <button type="button" className={secondary} disabled={busy}
             onClick={() => act("exec-kill", { engaged: false },
               "Penghentian darurat dilepas. Eksekusi tetap nonaktif sampai Anda mengaktifkannya.")}>
-            Lepas penghentian darurat
+            Lepas untuk simulasi
           </button>}
         </div>
       </Panel>
@@ -163,7 +166,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
       <form ref={form} id={formId} noValidate className="flex min-w-0 flex-col gap-4" onSubmit={(event) => {
         event.preventDefault();
         if (!invalid) setFixing([]);
-        if (!invalid) act("exec-settings", draft, "Pengaturan eksekusi disimpan.");
+        if (!invalid) act("exec-settings", toSave, "Pengaturan eksekusi disimpan.");
       }}>
         <div className="grid min-w-0 gap-4 xl:grid-cols-[3fr_2fr]">
           <Panel title="1. Pilih profil">
@@ -194,8 +197,9 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
             <div className="flex flex-col gap-4">
               <Segmented label="Eksekusi" value={draft.mode} onChange={(value) => set("mode", value)}
                 options={[{ value: "DISABLED", label: "Nonaktif" }, { value: "SIMULATED", label: "Simulasi" },
-                  { value: "MT5_DEMO", label: "MT5 Demo", disabled: !demoReady && draft.mode !== "MT5_DEMO" }]}
-                note={demoReady ? undefined : "MT5 Demo terkunci sampai ada otorisasi dan sesi Demo yang berlaku."} />
+                  ...(draft.mode === "MT5_DEMO" || demoReady ? [{ value: "MT5_DEMO" as const, label: "MT5 Demo" }] : [])]}
+                note="Auto Trading Demo dinyalakan dari VSignal.app (Mulai sesi Demo); mode di sini mengikuti sendiri." />
+              <a className={`${secondary} no-underline`} href="vsignal://auto-trading">Buka VSignal.app</a>
               <fieldset aria-label="Timeframe aktif" className="grid grid-cols-2 gap-3">
                 {TIMEFRAMES.map((frame) => {
                   const on = draft.auto_timeframes.includes(frame);
@@ -349,7 +353,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
         className="sticky bottom-0 z-10 -mx-4 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm lg:mx-0 lg:rounded-t-xl lg:border-x">
         <p role="status" aria-label="Status formulir" className={`mb-2 text-xs ${invalid ? "text-red-300" : dirty ? "text-warning" : "text-secondary-foreground"}`}>
           {invalid ? `${Object.keys(errors).length} nilai perlu diperbaiki — ${Object.values(errors)[0]}`
-            : dirty ? `Perubahan belum disimpan.${execution.kill_switch ? ` ${saveBlock}` : ""}`
+            : dirty ? `Perubahan belum disimpan.${execution.kill_switch ? " Dapat disimpan sekarang; eksekusi tetap mati." : ""}`
               : settings.auto_execute ? `Entri otomatis: ${label(state)}. Semua perubahan tersimpan.`
                 : `Semua perubahan tersimpan.${startBlock ? ` Mulai belum tersedia: ${startBlock}` : ""}`}
         </p>

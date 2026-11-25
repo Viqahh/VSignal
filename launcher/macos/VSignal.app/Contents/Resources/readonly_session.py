@@ -211,6 +211,90 @@ def unsafe(user: str) -> str:
     return ""
 
 
+def make_safe(user: str) -> dict:
+    """The safe direction only: kill switch on, execution off. Part of the owner's own start of
+    anything that requires it, so no control elsewhere has to be found first. Never under a
+    Demo session, and never the other way."""
+    if (support() / "demo-session.json").exists():
+        raise Refused("DEMO_SESSION_PRESENT")
+    store = ledger_store(user)
+    settings = store.settings()
+    changed = not store.killed() or settings.mode != "DISABLED" or settings.auto_execute
+    if changed:
+        store.set_killed(True)
+        store.save_settings(settings.model_copy(
+            update={"mode": "DISABLED", "auto_execute": False}))
+    return {"safe": True, "changed": changed}
+
+
+# The owner reads these. A code or sentence with no entry is shown as it is.
+WORDS = (
+    ("KILL_OR_MODE_CHANGED", "penghentian darurat tidak aktif atau mode eksekusi tidak mati"),
+    ("DEMO_SESSION_PRESENT", "sesi Demo sedang berjalan; akhiri dahulu di Auto Trading Demo"),
+    ("ORDER_CAPABILITY_PRESENT", "ada izin order; pilih 'juga saat Auto Trading Demo'"),
+    ("EXECUTION_GRANT_PRESENT", "izin eksekusi masih ada; akhiri sesi Demo dahulu"),
+    ("EXECUTION_AUTHORIZATION_CONFIGURED", "konfigurasi eksekusi lama masih aktif"),
+    ("UNRESOLVED_ORDER", "ada hasil order yang belum pasti; selesaikan di Auto Trading Demo"),
+    ("FOREIGN_POSITION", "ada posisi yang bukan milik VSignal; tutup sendiri di MetaTrader"),
+    ("LEDGER_POSITION_MISSING", "menunggu riwayat broker untuk posisi yang sudah tertutup; "
+                                "coba lagi dalam satu menit"),
+    ("TRADER_NOT_UP", "komponen trading belum menyala di terminal; pastikan terminal terbuka "
+                      "dan EA VSignal terpasang"),
+    ("HUB_MISSING", "EA VSignal belum terpasang di terminal ini"),
+    ("HUB_NOT_READY", "EA VSignal belum terdaftar untuk akun ini; buka Broker & Akun"),
+    ("HUB_WRONG_ACCOUNT", "terminal masuk ke akun lain atau bukan akun Demo"),
+    ("TERMINAL_OFFLINE", "terminal tidak tersambung ke broker"),
+    ("ALGO_TRADING_OFF", "nyalakan tombol Algo Trading di MetaTrader"),
+    ("SYMBOL_NOT_TRADABLE", "simbol tidak dapat diperdagangkan atau komisi belum diisi"),
+    ("PAGE_SHOWS_ANOTHER_ACCOUNT", "terminal aktif bukan milik akun yang dipilih"),
+    ("EA_NOT_PREPARED", "EA notifikasi versi ini tidak ditemukan; perbarui VSignal"),
+    ("TERMINAL_FOLDER_MISSING", "folder terminal broker tidak ditemukan"),
+    ("ALREADY_AUTHORIZED", "izin notifikasi sebelumnya masih berlaku; cabut dahulu"),
+    ("a session or cutoff job already exists; end it first",
+     "pemantauan sudah berjalan; akhiri dahulu"),
+    ("a Demo execution session or its cutoff already exists; end it first",
+     "sesi Demo sudah berjalan"),
+    ("a read-only monitoring session is active; end it first",
+     "pemantauan baca saja masih berjalan; akhiri dahulu"),
+    ("a mobile test authorization already exists; revoke it first",
+     "izin notifikasi sebelumnya masih berlaku; cabut dahulu"),
+    ("a pending command or stale challenge exists in the terminal folder",
+     "perintah lama masih di folder terminal; tunggu satu menit lalu coba lagi"),
+    ("is not a fresh, flat, bound", "belum segar, belum tanpa posisi, atau bukan akun terdaftar:"),
+    ("is not a fresh, bound", "belum segar atau bukan akun terdaftar:"),
+    ("the isolated terminal book", "data terminal"),
+    ("this Mac is not enrolled for this broker account", "Mac ini belum terhubung ke akun ini"),
+    ("this device is not bound to exactly one account", "Mac ini belum terikat ke satu akun"),
+    ("no owner-placed policy template", "pemantauan akun ini belum disetujui; pilih Perbarui "
+                                        "persetujuan di Broker & Akun"),
+    ("the owner's policy template has expired", "persetujuan pemantauan berakhir; pilih Perbarui "
+                                                "persetujuan di Broker & Akun"),
+    ("monitoring must be OFF before a new session", "pemantauan lama masih menyala; hentikan "
+                                                    "dahulu di website"),
+    ("the Demo execution policy is bound to another host", "izin Demo milik Mac lain"),
+    ("the Demo execution policy is bound to another account", "izin Demo milik akun lain"),
+    ("no Demo execution session is active", "tidak ada sesi Demo"),
+    ("the host did not take the ID; nothing was kept", "host belum menerima ID; coba lagi"),
+    ("this ID differs from the one prepared on the page", "ID berbeda dari yang disiapkan di "
+                                                          "Peringatan Pintar"),
+    ("prepare the ID on the Peringatan Pintar page first", "siapkan MetaQuotes ID di Peringatan "
+                                                           "Pintar dahulu"),
+    ("the mobile test window is not open", "izin notifikasi belum atau tidak lagi berlaku"),
+    ("invalid input", "masukan tidak valid"),
+)
+
+
+def explain(text: str) -> str:
+    """The owner's words for a refusal."""
+    for code, words in WORDS:
+        text = text.replace(code, words)
+    return text
+
+
+def refusal(failure) -> str:
+    return json.dumps({"refused": explain(str(failure))}, ensure_ascii=False)
+
+
 def ntp_offset() -> float:
     out = run(["sntp", "time.apple.com"], capture_output=True, text=True, timeout=20).stdout
     return abs(float(out.strip().splitlines()[-1].split()[0]))
@@ -511,8 +595,8 @@ def main(argv: list[str] | None = None) -> int:
     begin.add_argument("--minutes", type=int, default=DEFAULT_MAX_MINUTES)
     stop = sub.add_parser("end")
     stop.add_argument("--reason", default="OWNER_ENDED")
-    sub.add_parser("watch")
-    sub.add_parser("status")
+    for name in ("watch", "status", "make-safe", "flat"):
+        sub.add_parser(name)
     args = parser.parse_args(argv)
     try:
         if args.command == "start":
@@ -524,10 +608,15 @@ def main(argv: list[str] | None = None) -> int:
                 end(args.reason)
         elif args.command == "watch":
             watch()
+        elif args.command == "make-safe":
+            print(json.dumps(make_safe(bound_user()[0])))
+        elif args.command == "flat":
+            fresh_book(now_utc())
+            print(json.dumps({"flat": True}))
         else:
             print(json.dumps(status()))
-    except Refused as refusal:
-        print(json.dumps({"refused": str(refusal)}))
+    except Refused as failure:
+        print(refusal(failure))
         return 2
     return 0
 

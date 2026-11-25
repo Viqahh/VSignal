@@ -466,6 +466,17 @@ class MobileOutbox:
             return db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND "
                               "state='DISPATCHED'", (user_id,)).fetchone()[0]
 
+    def release(self, user_id: str) -> int:
+        """A sending authorization ended. What waits is withdrawn; the owner's ID, the terminal
+        pairing and the handset evidence are theirs and stay, and allow nothing by themselves.
+
+        Returns how many messages were already with the terminal and cannot be recalled."""
+        with self.connect() as db:
+            db.execute("UPDATE mobile_prepared SET state='REVOKED' WHERE user_id=? AND "
+                       "state='HELD'", (user_id,))
+            return db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND "
+                              "state='DISPATCHED'", (user_id,)).fetchone()[0]
+
     def withdraw(self, user_id: str, kind: str, timeframe: str, before: datetime) -> None:
         """A message that is no longer true is never handed over."""
         with self.connect() as db:

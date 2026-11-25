@@ -10,8 +10,8 @@ Authorization model (one owner policy per account, one narrower session):
 - `authorize` writes `demo-execution-policy.json` (0600) for the selected account, from the
   owner's own native confirmation, and only from that account's own fresh terminal book: a
   Demo account, the enrolled host, the bound login, server and symbol, and the capabilities
-  execution needs. At most 31 days. Nothing renews it and no route writes it. It also puts
-  the send-enabled EA, checked against the release, and its preset in that terminal.
+  execution needs. At most 31 days. Nothing renews it and no route writes it. The terminal's
+  one EA stays a reader; its trader worker exists only between `start` and `end`.
 - `start` checks the policy, the enrolled host and the Demo book (flat, or holding only
   positions the ledger already reconciled), registers an independent launchd cutoff and
   confirms it reports OK, and only then writes the session grant (engine copy, host copy)
@@ -34,7 +34,6 @@ import hashlib
 import json
 import os
 import secrets
-import shutil
 import sqlite3
 import sys
 import time
@@ -50,7 +49,6 @@ from readonly_session import Refused  # noqa: E402
 LABEL = "com.vsignal.demo-session"
 SESSION_MAX_MINUTES = 1440  # the owner chooses, at most 24 h; nothing renews a session
 POLICY_MAX_DAYS = 31
-EA_NAME, PRESET = "VSigDemoTrader.ex5", "VSigDemoTrader.set"
 LOST_AFTER_SECONDS = 180
 UNKNOWN_FOR = timedelta(minutes=15)  # before the owner may settle an outcome by hand
 # STARTING: cutoff registered, no grant yet, zero send authority. A start that
@@ -176,14 +174,18 @@ def eligibility(book: dict | None) -> list[str]:
     return found
 
 
-def experts() -> Path:
-    return Path(os.environ["VSIGNAL_MT5_FILES"]).parent / "Experts"
+FIELD = {"max_lot": "lot maksimum (lebih dari 0 sampai 10)",
+         "max_spread": "spread maksimum (lebih dari 0)", "max_concurrent": "posisi bersamaan (1-2)",
+         "max_session_minutes": "durasi sesi (1-1440 menit)",
+         "max_trades_per_day": "entri per hari (1-50)",
+         "max_exposure_lots": "total lot (lebih dari 0 sampai 100)",
+         "max_cash_loss_per_order": "rugi per order (lebih dari 0)",
+         "max_daily_loss": "rugi harian (lebih dari 0)", "timeframes": "timeframe"}
 
 
 def authorize(request: dict) -> dict:
     """The owner's native confirmation becomes this account's policy. Places no order."""
-    import capability
-
+    import workers
     from app.platform.demo_bridge import DemoExecutionPolicy
 
     numbers = ("max_lot", "max_spread", "deviation", "max_cash_loss_per_order", "max_daily_loss",
@@ -237,25 +239,19 @@ def authorize(request: dict) -> dict:
                 max_daily_loss=value["max_daily_loss"],
                 max_exposure_lots=value["max_exposure_lots"],
                 allow_unprotected=request["allow_unprotected"] is True, **whole)
-        except ValueError:
-            raise Refused("ada batas yang tidak valid") from None
-        source, target = capability.expert(EA_NAME), experts() / EA_NAME
+        except ValueError as failure:
+            raise Refused("batas tidak valid: " + ", ".join(sorted(
+                {FIELD.get(str(item["loc"][0]) if item["loc"] else "", "masa atau timeframe")
+                 for item in failure.errors()}))) from None
         ws = workspace_of(user)
         remember(ws, "REPLACED")
-        shutil.copyfile(source, target)
-        os.chmod(target, 0o600)
-        presets = experts().parent / "Presets"
-        presets.mkdir(mode=0o700, exist_ok=True)
-        rs.write_private(presets / PRESET, "\n".join([
-            f"AccountBinding={policy.account_binding}",
-            f"ApprovedAccountLogin={os.environ['VSIGNAL_MT5_DEMO_LOGIN']}",
-            f"BrokerUtcOffsetSeconds={policy.broker_utc_offset_seconds}",
-            f"ApprovedCommissionPerLot={value['commission_per_lot']}", "ReadOnlyOnly=false",
-            "EnableFullBookExport=true", "EnableMobileSend=false", f"ApprovedServer={server}",
-            f"SYMBOL_NAME={symbol}", ""]))
+        # Only facts for the reader: no order-capable EA is in the terminal outside a session.
+        workers.configure(
+            binding=policy.account_binding, login=os.environ["VSIGNAL_MT5_DEMO_LOGIN"],
+            server=server, symbol=symbol, offset=policy.broker_utc_offset_seconds,
+            commission=str(value["commission_per_lot"]))
         rs.replace_private(ws.demo_execution_policy_path(), policy.model_dump_json())
-        append_policy({"event": "AUTHORIZED", "ea_sha256": capability.digest(target),
-                       "commission_per_lot": str(value["commission_per_lot"]),
+        append_policy({"event": "AUTHORIZED", "commission_per_lot": str(value["commission_per_lot"]),
                        **json.loads(policy.model_dump_json())})
     return {"review_id": policy.review_id, "valid_until_utc": policy.valid_until_utc.isoformat()}
 
@@ -276,8 +272,6 @@ def remember(ws, event: str) -> None:
 
 
 def revoke_policy() -> dict:
-    import capability
-
     with session_lock():
         if record_path().exists():
             raise Refused("akhiri sesi Demo yang berjalan dahulu")
@@ -288,17 +282,7 @@ def revoke_policy() -> dict:
             raise Refused("masih ada posisi atau hasil Demo yang belum selesai direkonsiliasi")
         remember(ws, "REVOKED")
         ws.demo_execution_policy_path().unlink(missing_ok=True)
-        target, removed = experts() / EA_NAME, []
-        try:
-            ours = target.exists() and capability.digest(target) == capability.digest(
-                capability.expert(EA_NAME))
-        except Refused:
-            ours = False
-        for path in (*((target,) if ours else ()), experts().parent / "Presets" / PRESET):
-            if path.exists():
-                path.unlink()
-                removed.append(path.name)
-    return {"revoked": True, "removed": removed}
+    return {"revoked": True}
 
 
 def wanted_frames(ws, policy) -> tuple[str, ...]:
@@ -308,14 +292,17 @@ def wanted_frames(ws, policy) -> tuple[str, ...]:
     return frames
 
 
-def ea_problem(book: dict) -> str:
-    """Why the attached EA cannot trade this account now, or nothing."""
-    ea = book.get("ea") or {}
-    if not ea.get("order_code"):
-        return "EA_NOT_TRADER"
-    if ea.get("read_only"):
-        return "EA_READ_ONLY"
-    if ea.get("algo_allowed") is not True:
+def ea_problem(book: dict, trading: bool = False) -> str:
+    """Why the one EA, or with `trading` its trader worker, cannot serve this account now."""
+    import workers
+
+    problem = workers.hub_problem()
+    if problem:
+        return problem
+    seen = workers.report("trader") if trading else workers.report("hub")
+    if trading and not (seen.get("ea") or {}).get("order_code"):
+        return "TRADER_NOT_UP"
+    if (seen.get("ea") or {}).get("algo_allowed") is not True:
         return "ALGO_TRADING_OFF"
     if book["symbol_spec"].get("trade_allowed") is not True:
         return "SYMBOL_NOT_TRADABLE"
@@ -386,6 +373,12 @@ def summary(minutes: int | None = None) -> dict:
            "batas rugi selama Mac, host, dan terminal menyala.\n" if bare else "")
         + f"Berakhir otomatis setelah {minutes} menit; tidak diperpanjang sendiri. Saat berakhir, "
         "posisi terbuka TIDAK ditutup. Hasil tidak dijamin. Tidak ada order uang sungguhan.")
+    ending = {"MONITORING": "Sesi pemantauan baca saja diakhiri (M15/H1 tetap diamati oleh sesi Demo).",
+              "NOTIFICATIONS": "Izin notifikasi yang tidak mencakup Auto Trading diakhiri; ID dan "
+                               "bukti ponsel tetap tersimpan."}
+    first = [ending[item] for item in transition()]
+    if first:
+        text = "Sebelum mulai: " + " ".join(first) + "\n" + text
     return {"confirmation": text, "account": policy.account_masked, "server": policy.server,
             "symbol": policy.symbol, "timeframes": list(frames), "max_lot": str(policy.max_lot),
             "max_concurrent": policy.max_concurrent, "max_spread": str(policy.max_spread),
@@ -432,20 +425,36 @@ def readiness() -> list[dict]:
         add("EA", not problem, problem)
         problem = book_problem(ws, book)
         add("RECONCILED", not problem, problem)
-    add("NO_READ_ONLY_SESSION", not rs.session_path().exists())
     return steps
+
+
+def transition() -> list[str]:
+    """What the owner's start will end first, in the order it happens. Reads only."""
+    found = []
+    if rs.session_path().exists():
+        found.append("MONITORING")
+    try:
+        mobile = json.loads((rs.support() / "mobile-test.json").read_text())
+    except (OSError, ValueError):
+        mobile = {}
+    if mobile and not mobile.get("beside_demo"):
+        found.append("NOTIFICATIONS")
+    return found
 
 
 def start(minutes: int | None = None) -> dict:
     """Preflight and STARTING record under the lock; the cutoff is confirmed with the
     lock released (its own first pass takes it); grants are written under the lock
     again, only if this session is still the STARTING one."""
+    import workers
+
     with session_lock():
         plan = _prepare(minutes)
     record = plan["record"]
     try:
         rs.register_job(LABEL, plist_path(), log_path(),
-                        (Path(__file__).resolve(), Path(rs.__file__).resolve()))
+                        (Path(__file__).resolve(), Path(rs.__file__).resolve(),
+                         Path(workers.__file__).resolve()))
     except Exception as failure:
         with session_lock():
             rs.unregister_job(LABEL, plist_path())
@@ -461,6 +470,7 @@ def start(minutes: int | None = None) -> dict:
                 rs.write_private(path, text, exclusive=True)
             record["phase"] = "ACTIVE"
             rs.write_private(record_path(), json.dumps(record))
+            workers.enable("trader")
         except Exception as failure:
             _end("STARTUP_FAILED")
             raise Refused(f"grants could not be completed ({failure}); rolled back") from failure
@@ -594,7 +604,7 @@ def arm(wait: int = 90) -> dict:
             observed = Mt5DemoBroker(ws.demo_state_path(),
                                      DemoCommands(store.open, who.user_id), approval,
                                      approval.device_id, now)
-            problem = book_problem(ws, observed._data) or ea_problem(book_of(now))
+            problem = book_problem(ws, observed._data) or ea_problem(book_of(now), True)
         except Exception as failure:  # noqa: BLE001 - not established yet
             problem = str(failure)[:200]
         if not problem:
@@ -726,6 +736,8 @@ def end(reason: str) -> dict:
 
 def _end(reason: str) -> dict:
     """Revoke everything this session granted. Positions and claims are left as they are."""
+    import workers
+
     record = json.loads(record_path().read_text()) if record_path().exists() else {}
     user = record.get("user_id") or rs.bound_user()[0]
     ws = workspace_of(user)
@@ -734,6 +746,7 @@ def _end(reason: str) -> dict:
         if path is not None and path.exists():
             path.unlink()
             removed.append(path.name)
+    workers.disable("trader")  # the hub closes its chart; the session file is already gone
     store = ws.store()
     if not store.killed():
         store.set_killed(True)
@@ -906,8 +919,8 @@ def main(argv: list[str] | None = None) -> int:
             watch()
         else:
             print(json.dumps(status()))
-    except Refused as refusal:
-        print(json.dumps({"refused": str(refusal)}, ensure_ascii=False))
+    except Refused as failure:
+        print(rs.refusal(failure))
         return 2
     except json.JSONDecodeError:
         print(json.dumps({"refused": "data sesi tidak dapat dibaca"}))

@@ -25,7 +25,9 @@ Run by the VSignal.app launcher, never by the website:
   default build, and a mobile-capable build starts only under such a grant.
 - The MetaQuotes ID is read from standard input (a hidden native dialog), checked against the
   account's own pairing, handed to the running host in a 0600 file it deletes on read, and
-  never printed, logged or kept. Revoking ends the pairing too.
+  never printed or logged. With the owner's consent it is kept in this Mac's Keychain for that
+  account only (`keep`), so a later authorization does not ask again. Revoking ends the
+  authorization; configuration and evidence stay until the owner deletes the ID.
 """
 
 from __future__ import annotations
@@ -33,13 +35,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
-import hashlib
 import json
 import os
 import re
 import secrets
-import shutil
 import sqlite3
+import subprocess
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -51,8 +52,7 @@ from readonly_session import Refused  # noqa: E402
 
 LABEL = "com.vsignal.mobile-test"
 MAX_MINUTES = 30
-EA_NAME = "VSigNotifier.ex5"  # notifications only: no order code, no account book
-PRESET = "VSigNotifier.set"
+EA_NAME = "VSignalNotifier.ex5"  # notifications only: no order code, no account book
 MAX_AHEAD = timedelta(hours=2)
 REVIEW = re.compile(r"[A-Za-z0-9._-]{8,64}\Z")
 
@@ -185,24 +185,6 @@ def experts() -> Path | None:
     return Path(files).parent / "Experts" if files else None
 
 
-def preset(binding: str, login: str) -> None:
-    """This account's own inputs, from its own terminal's book, beside its own EA."""
-    server, symbol = rs.identity()
-    book = json.loads((Path(os.environ["VSIGNAL_MT5_FILES"]) / "VSignalDemoState.json")
-                      .read_text())
-    folder = experts().parent / "Presets"
-    folder.mkdir(mode=0o700, exist_ok=True)
-    rs.write_private(folder / PRESET, "\n".join([
-        f"AccountBinding={binding}", f"ApprovedAccountLogin={login}",
-        f"BrokerUtcOffsetSeconds={int(book['broker_utc_offset_seconds'])}",
-        "ApprovedCommissionPerLot=-1", "ReadOnlyOnly=true", "EnableFullBookExport=false",
-        "EnableMobileSend=true", f"ApprovedServer={server}", f"SYMBOL_NAME={symbol}", ""]))
-
-
-def digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def authorize(review: str, start: datetime, until: datetime, *, messages: int | None = None,
               kinds: tuple[str, ...] = (), beside_demo: bool = False) -> dict:
     """One test message, or, with `messages`, bounded ongoing alert delivery (its own scope)."""
@@ -219,7 +201,9 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
 
     if not REVIEW.fullmatch(review):
         raise Refused("the review id needs 8-64 letters, digits, dots, dashes or underscores")
-    source = ea_source()
+    import workers
+
+    ea_source()
     with locked():
         now = rs.now_utc().replace(microsecond=0)
         start = max(start.astimezone(UTC).replace(microsecond=0), now)
@@ -259,7 +243,8 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
         rs.write_private(record_path(), json.dumps(entry), exclusive=True)
     try:  # lock released: the cutoff's own first pass takes it
         rs.register_job(LABEL, plist_path(), log_path(),
-                        (Path(__file__).resolve(), Path(rs.__file__).resolve()))
+                        (Path(__file__).resolve(), Path(rs.__file__).resolve(),
+                         Path(workers.__file__).resolve()))
     except Exception as failure:
         with locked():
             rs.unregister_job(LABEL, plist_path())
@@ -271,14 +256,7 @@ def authorize(review: str, start: datetime, until: datetime, *, messages: int | 
         try:
             for path in grant_paths(ws):
                 rs.write_private(path, grant.model_dump_json(), exclusive=True)
-            target = experts() / EA_NAME
-            # Left by an earlier authorization while its terminal was open: the same file.
-            if target.exists() and digest(target) != digest(source):
-                raise Refused(f"another {EA_NAME} exists in the terminal")
-            shutil.copyfile(source, target)
-            os.chmod(target, 0o600)
-            preset(binding, login)
-            entry["ea_sha256"] = digest(target)
+            workers.enable("notifier")  # the terminal's one EA opens and closes it
             entry["phase"] = "GRANTED"
             rs.write_private(record_path(), json.dumps(entry))
         except Exception as failure:
@@ -338,19 +316,14 @@ def step() -> dict:
     beside = getattr(grant, "beside_demo", False)
     if not beside and not rs.session_path().exists():
         return {"step": "SESSION"}
-    try:
-        seen = json.loads((Path(os.environ["VSIGNAL_MT5_FILES"]) / "VSignalNotifierState.json")
-                          .read_text())
-        age = abs(now - datetime.fromisoformat(seen["read_at_utc"]))
-        ea = seen.get("ea") or {}
-        if seen.get("account_binding") != grant.account_binding or age > timedelta(seconds=30):
-            return {"step": "EA"}
-    except (OSError, ValueError, KeyError):
-        return {"step": "EA"}
+    import workers
+
+    problem = workers.hub_problem()
+    if problem:
+        return {"step": "TERMINAL", "text": rs.explain(problem)}
+    ea = workers.report("notifier").get("ea") or {}
     if ea.get("order_code") is not False or not ea.get("notify_code"):
         return {"step": "EA"}
-    if not ea.get("notify_enabled") or not ea.get("read_only"):
-        return {"step": "EA_INPUTS"}
     if not ea.get("terminal_push"):
         return {"step": "TERMINAL_PUSH"}
     with sqlite3.connect(rs.state_dir() / "platform.db") as db:
@@ -363,7 +336,8 @@ def step() -> dict:
         return {"step": "HOST"}
     if report.get("mobile_pairing") != settings.get("mobile:pairing_id"):
         return {"step": "ENTER_ID"}
-    return {"step": "READY", "until": grant.valid_until_utc.astimezone().strftime("%H:%M")}
+    return {"step": "READY", "verified": alerts.handset_verified(settings),
+            "test": grant.scope == "MOBILE_TEST_ONLY", "until": grant.valid_until_utc.astimezone().strftime("%H:%M")}
 
 
 def verify_start() -> dict:
@@ -406,24 +380,75 @@ def enter_id(presented: str, wait: int = 45) -> dict:
         id_path().unlink(missing_ok=True)
 
 
+# --- the owner's ID in this Mac's Keychain (never in an argument, file or log) ---------
+
+KEYCHAIN = "com.vsignal.mobile-id"
+
+
+def keychain(command: str) -> subprocess.CompletedProcess:
+    # `security -i` reads its command from standard input, so no secret is in an argument.
+    return subprocess.run(["/usr/bin/security", "-i"], input=command + "\n", text=True,
+                          capture_output=True, timeout=20)
+
+
+def account_id() -> str:
+    return record().get("user_id") or rs.bound_user()[0]
+
+
+def keep(presented: str) -> bool:
+    if not re.fullmatch(r"[A-Za-z0-9]{6,64}", presented):
+        return False
+    return keychain(f"add-generic-password -U -a {account_id()} -s {KEYCHAIN} "
+                    f"-w {presented}").returncode == 0
+
+
+def kept() -> str:
+    out = subprocess.run(["/usr/bin/security", "find-generic-password", "-a", account_id(), "-s",
+                          KEYCHAIN, "-w"], text=True, capture_output=True, timeout=20)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def forget() -> None:
+    subprocess.run(["/usr/bin/security", "delete-generic-password", "-a", account_id(), "-s",
+                    KEYCHAIN], capture_output=True, timeout=20)
+
+
+def feed() -> dict:
+    """Hand the kept ID to the running host, if it is still the one this account is paired with."""
+    from app.platform.alerts import mobile_id_matches
+
+    presented = kept()
+    if not presented:
+        raise Refused("ID belum tersimpan di Keychain")
+    with sqlite3.connect(rs.state_dir() / "platform.db") as db:
+        row = db.execute("SELECT value FROM user_settings WHERE user_id=? AND "
+                         "key='mobile:id_hash'", (account_id(),)).fetchone()
+    if not row or not mobile_id_matches(row[0], presented):
+        forget()  # the owner deleted or changed it on the page
+        raise Refused("ID yang tersimpan bukan lagi ID akun ini")
+    return enter_id(presented)
+
+
 def revoke(reason: str) -> dict:
     with locked():
         return _end(reason)
 
 
 def _end(reason: str) -> dict:
-    """Remove grant, ID, unclaimed local message and pairing. Idempotent; sends nothing."""
+    """Remove the grant, the host's ID and any unclaimed message. Idempotent; sends nothing.
+
+    The owner's configuration is not an authorization: the ID fingerprint, the terminal pairing,
+    and the handset evidence stay, and none of them can send."""
+    import workers
+
     entry = record()
     user = entry.get("user_id") or rs.bound_user()[0]
     ws = workspace_of(user)
     removed = []
+    workers.disable("notifier")
     files = os.environ.get("VSIGNAL_MT5_FILES", "")
     local = Path(files) / "VSignalDemoMobileAlert.txt" if files else None
-    installed = experts() / EA_NAME if experts() else None
-    ours = installed if (installed and installed.is_file()
-                         and digest(installed) == entry.get("ea_sha256")) else None
-    for path in (*grant_paths(ws), id_path(), *([local] if local else []),
-                 *([ours] if ours else [])):
+    for path in (*grant_paths(ws), id_path(), *([local] if local else [])):
         if path.exists():
             path.unlink()
             removed.append(path.name)
@@ -433,9 +458,9 @@ def _end(reason: str) -> dict:
     store = Store(rs.state_dir() / "platform.db")
     queue = MobileOutbox(store.open)
     test = queue.last_test(user)
-    in_flight = queue.pair(user, None, rs.now_utc())
+    in_flight = queue.release(user)
     result = {"event": "ENDED", **entry, "reason": reason, "ended_utc": rs.now_utc().isoformat(),
-              "removed": removed, "pairing_ended": True,
+              "removed": removed, "pairing_ended": False,
               "in_flight_not_recallable": in_flight,
               "last_test": {name: test[name] for name in ("alert_id", "state", "created_utc")}
               if test else None}
@@ -513,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
     end = sub.add_parser("revoke")
     end.add_argument("--reason", default="OWNER_REVOKED")
     sub.add_parser("preflight").add_argument("--beside-demo", action="store_true")
-    for name in ("build", "restore", "step", "enter-id", "verify-start", "watch",
+    for name in ("build", "restore", "step", "enter-id", "feed", "verify-start", "watch",
                  "status"):
         sub.add_parser(name)
     args = parser.parse_args(argv)
@@ -536,7 +561,11 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command in ("build", "restore", "step"):
             print(json.dumps(globals()[args.command]()))
         elif args.command == "enter-id":
-            print(json.dumps(enter_id(sys.stdin.readline(80).strip())))
+            presented = sys.stdin.readline(80).strip()
+            answer = enter_id(presented)
+            print(json.dumps({**answer, "kept": keep(presented)}))
+        elif args.command == "feed":
+            print(json.dumps(feed()))
         elif args.command == "verify-start":
             print(json.dumps(verify_start()))
         elif args.command == "revoke":
@@ -547,8 +576,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(status()))
     except (Refused, ValueError) as refusal:
         # Validation text can repeat its input; only this module's own words are shown.
-        print(json.dumps({"refused": str(refusal) if isinstance(refusal, Refused)
-                          else "invalid input"}))
+        print(rs.refusal(refusal if isinstance(refusal, Refused) else "invalid input"))
         return 2
     return 0
 

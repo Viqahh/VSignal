@@ -697,8 +697,16 @@ def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         # One host is unambiguous; with several, the user names one.
-        values = {"id_hash": fingerprint, "id_suffix": suffix,
-                  "agent_id": body.agent_id or (hosts[0] if len(hosts) == 1 else "")}
+        agent_id = body.agent_id or (hosts[0] if len(hosts) == 1 else "")
+        before = store.settings(user_id)
+        if (before.get("mobile:opted_in") == "ON" and before.get("mobile:agent_id") == agent_id
+                and before.get("mobile:pairing_id")
+                and alerting.mobile_id_matches(before.get("mobile:id_hash", ""),
+                                               body.metaquotes_id)):
+            # The same handset, terminal and host: nothing new is paired and no proof is lost.
+            return {"enabled": True, "state": "UNCHANGED", "in_flight_not_recallable": 0,
+                    "handset_verified": alerting.handset_verified(before)}
+        values = {"id_hash": fingerprint, "id_suffix": suffix, "agent_id": agent_id}
     in_flight = alerting.MobileOutbox(store.open).pair(user_id, values, _now())
     return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF",
             "in_flight_not_recallable": in_flight}
@@ -1000,6 +1008,13 @@ def kill(request: Request, body: KillRequest) -> dict:
     store, principal = _session(request)
     workspace = _workspace(principal)
     ledger = workspace.store()
+    if not body.engaged and workspace.demo_session_grant() is None and (
+        workspace.read_only_full_book_path().exists()
+        or (workspace.root / mobile_grant.NAME).exists()
+    ):
+        # Read-only observation and phone delivery hold only while execution is off.
+        raise HTTPException(409, "emergency stop stays on during read-only monitoring or "
+                                 "phone delivery; settings can be saved with it on")
     sweep(store, workspace, _now())  # the state this request changes
     ledger.set_killed(body.engaged)
     if body.engaged:

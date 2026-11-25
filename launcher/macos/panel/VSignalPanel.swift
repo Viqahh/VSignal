@@ -71,11 +71,13 @@ let words: [String: String] = [
     "OWNER_CONFIRMED": "dikonfirmasi tampil di ponsel", "REVOKED": "ditarik", "HELD": "menunggu",
     "HOST_ENROLLED": "Mac ini terhubung ke akun", "TERMINAL_FRESH": "Terminal akun Demo tersambung dan segar",
     "CAPABLE": "Spesifikasi broker mendukung", "POLICY": "Izin Demo pemilik berlaku", "SETTINGS": "Pengaturan dalam batas izin",
-    "MONITORING_APPROVAL": "Persetujuan pemantauan berlaku", "EA": "EA trader siap",
+    "MONITORING_APPROVAL": "Persetujuan pemantauan berlaku", "EA": "EA VSignal siap",
     "RECONCILED": "Posisi broker cocok dengan catatan", "NO_READ_ONLY_SESSION": "Tidak ada sesi baca saja",
-    "EA_NOT_TRADER": "pasang VSigDemoTrader dengan VSigDemoTrader.set di grafik yang memuat VSigDemoBridge",
-    "EA_READ_ONLY": "muat VSigDemoTrader.set (ReadOnlyOnly=false)",
-    "ALGO_TRADING_OFF": "nyalakan Algo Trading di toolbar MT5 dan Allow Algo Trading pada EA",
+    "TRADER_NOT_UP": "komponen trading belum menyala", "HUB_MISSING": "EA VSignal belum terpasang; pilih Perbarui ke satu EA di Broker & Akun",
+    "HUB_NOT_READY": "EA VSignal belum terdaftar untuk akun ini", "HUB_WRONG_ACCOUNT": "terminal masuk ke akun lain atau bukan Demo",
+    "HUB_OUTDATED": "versi lama; dapat diperbarui", "TERMINAL_OFFLINE": "terminal tidak tersambung ke broker",
+    "ALGO_TRADING_OFF": "nyalakan tombol Algo Trading di toolbar MT5",
+    "UPGRADE": "Perbarui ke satu EA", "WAIT_DATA": "Menunggu data terminal",
     "SYMBOL_NOT_TRADABLE": "simbol tidak dapat diperdagangkan atau komisi belum diisi",
     "FOREIGN_POSITION": "ada posisi yang bukan milik VSignal; tutup atau pindahkan sendiri",
     "LEDGER_POSITION_MISSING": "menunggu riwayat broker untuk posisi yang sudah tertutup",
@@ -89,8 +91,8 @@ let words: [String: String] = [
     "ENGINE_LOST": "engine terputus", "HOST_LOST": "host terputus", "TERMINAL_LOST": "terminal terputus",
     "RESUME_REFUSED": "belum dapat dilanjutkan", "REJECTED": "ditolak", "UNCERTAIN": "belum pasti", "NOT_PLACED": "tidak terkirim",
     "REFUSED_BY_ADAPTER": "ditolak sebelum dikirim", "ATTEMPTED": "dicoba", "RESERVED": "dipesan",
-    "OPEN_TERMINAL": "Buka terminal", "LOGIN_AND_DISCOVER": "Masuk dan pasang VSigDiscover", "CHOOSE_SYMBOL": "Pilih simbol emas",
-    "ATTACH_EA": "Pasang EA", "APPROVE_MONITORING": "Setujui pemantauan", "FINISH": "Hubungkan akun",
+    "OPEN_TERMINAL": "Buka terminal", "LOGIN_AND_DISCOVER": "Masuk ke akun Demo", "CHOOSE_SYMBOL": "Pilih simbol emas",
+    "ATTACH_EA": "Pasang EA VSignal", "APPROVE_MONITORING": "Setujui pemantauan", "FINISH": "Hubungkan akun",
     "DEMO_POLICY_PRESENT": "izin Demo masih ada", "ACCOUNT_SELECTED": "akun sedang dipilih",
     "ORDER_CAPABILITY_PRESENT": "ada izin order; pilih 'juga saat Auto Trading'",
 ]
@@ -259,7 +261,7 @@ struct Content: View {
     @State private var soak = false
     @State private var deliveryHours = 8
     @State private var messages = 10
-    @State private var beside = false
+    @State private var beside = true
     @State private var minutes = 60
     @State private var adding = false
     @State private var authorizing = false
@@ -423,6 +425,14 @@ struct Content: View {
                 }.buttonStyle(Press()).disabled(!idle || sessionOn)
             }
             Row(name: "Terminal broker", value: doc["profile"].text ?? "—")
+            Row(name: "EA VSignal", value: (doc["hub"]["problem"].text ?? "").isEmpty ? "satu EA aktif" : say(doc["hub"]["problem"].text),
+                color: (doc["hub"]["problem"].text ?? "").isEmpty ? .white : gold)
+            if ["HUB_MISSING", "HUB_OUTDATED"].contains(doc["hub"]["problem"].text ?? ""), account["local"]["fresh"].on {
+                Button("Perbarui ke satu EA…") {
+                    model.confirm("Perbarui terminal ini ke satu EA?", "\(name). EA lama (baca, trader, notifikasi, candle) diganti satu EA VSignal yang mengatur semuanya sendiri. Terminal akun ini dimulai ulang; akun lain tidak tersentuh. File, preset, dan grafik lama dicadangkan. Tidak ada order dan tidak ada sesi yang dimulai. Algo Trading tetap dapat Anda matikan di MetaTrader.",
+                                  "Perbarui") { model.act("Memperbarui terminal", ["broker-upgrade"]) }
+                }.buttonStyle(Press(strong: true)).disabled(!idle || sessionOn)
+            }
             Row(name: "Aplikasi terminal", value: doc["services"]["terminal"].flag.map { $0 ? "terbuka" : "tidak terbuka" } ?? "—")
             ForEach(doc["system"]["guide"].words, id: \.self) { text in
                 Label(text, systemImage: "info.circle").font(.caption).foregroundColor(gold)
@@ -531,7 +541,8 @@ struct Content: View {
         let end = Date().addingTimeInterval(Double(hours) * 3600)
         let out = DateFormatter()
         out.locale = Locale(identifier: "id_ID"); out.dateFormat = "d MMM HH:mm"
-        model.confirm("Izinkan pemantauan \(hours) jam?", """
+        let demoOn = doc["trading"]["demo"]["session"]["active"].on
+        model.confirm("Izinkan pemantauan \(hours) jam?", (demoOn ? "Sesi Demo yang sedang berjalan DIAKHIRI dahulu.\n" : "") + """
             Akun: \(name)
             Diizinkan: membaca dan menganalisis candle \(frames.joined(separator: "/")) yang selesai. Tanpa order, tanpa notifikasi keluar; kill switch tetap ON.
             Berakhir otomatis: \(out.string(from: end)). Perpanjangan hanya oleh Anda, paling lama \(max(most, hours)) jam sejak mulai.
@@ -608,6 +619,11 @@ struct Content: View {
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                     check(say(step["code"].text) + (step["ok"].on ? "" : step["reason"].text.map { $0.isEmpty ? "" : ": " + sayAll($0) } ?? ""), step["ok"].on)
                 }
+                let first = demo["transition"].words
+                if !first.isEmpty {
+                    Text("Mulai sesi Demo akan mengakhiri dahulu: " + first.map { $0 == "MONITORING" ? "pemantauan baca saja" : "izin notifikasi yang tidak mencakup Auto Trading" }.joined(separator: ", ") + ". Anda menyetujuinya di satu pertanyaan.")
+                        .font(.caption).foregroundColor(gold).fixedSize(horizontal: false, vertical: true)
+                }
                 if let refusal = demo["refusal"].text, steps.allSatisfy({ $0["ok"].on }) {
                     Text(refusal).font(.caption).foregroundColor(gold)
                 }
@@ -630,12 +646,12 @@ struct Content: View {
                     Picker("", selection: $minutes) { ForEach([30, 60, 90, 240, 480, 1440], id: \.self) { Text($0 < 120 ? "\($0) menit" : "\($0 / 60) jam") } }.frame(width: 105)
                     // The launcher shows the owner policy's own account, limits and end, and asks.
                     Button("Mulai sesi Demo…") { model.act("Memulai sesi Demo", ["demo-start", "\(minutes)"]) }
-                        .buttonStyle(Press(strong: true)).disabled(!ready || sessionOn || minutes > (policy["max_session_minutes"].int ?? 0))
+                        .buttonStyle(Press(strong: true)).disabled(!ready || minutes > (policy["max_session_minutes"].int ?? 0))
                     Button(policy["current"].on ? "Ubah izin…" : "Beri izin Demo…") { authorizing = true }
                         .buttonStyle(Press()).disabled(!up || !account["local"]["fresh"].on)
                     if policy.exists {
                         Button("Cabut izin") {
-                            model.confirm("Cabut izin Demo?", "\(name). Tidak ada sesi Demo baru sampai Anda memberi izin lagi. EA trader dihapus dari folder terminal; ganti EA di grafik dengan VSigDemoBridge.",
+                            model.confirm("Cabut izin Demo?", "\(name). Tidak ada sesi Demo baru sampai Anda memberi izin lagi. EA VSignal tetap terpasang sebagai pembaca.",
                                           "Cabut") { model.act("Mencabut izin Demo", ["demo-revoke"]) }
                         }.buttonStyle(Press(danger: true))
                     }
@@ -666,8 +682,8 @@ struct Content: View {
         let ready = item["readiness"]
         return Panel(title: "Smart Alerts", badge: native["active"].on ? ("Izin aktif", gold) : ("Pengiriman mati", dim)) {
             Row(name: "Tercatat di aplikasi", value: "\(item["summary"]["total"].int ?? 0) · \(item["summary"]["unread"].int ?? 0) belum dibaca")
-            Row(name: "Ponsel", value: ready["handset_verified_at"].exists ? "terkonfirmasi \(ready["handset_verified_at"].wib)"
-                : item["paired"].on ? "dipasangkan, belum terkonfirmasi" : "belum dipasangkan")
+            Row(name: "MetaQuotes ID", value: item["paired"].on ? "tersimpan ••••\(item["id_suffix"].text ?? "")" : "belum")
+            Row(name: "Bukti di ponsel", value: ready["handset_verified_at"].exists ? "terkonfirmasi \(ready["handset_verified_at"].wib)" : "belum")
             Row(name: "Uji terakhir", value: say(item["last_test"]["state"].text))
             Row(name: "Izin pengiriman", value: native["active"].on
                 ? "\(native["scope"].text == "MOBILE_ALERTS_BOUNDED" ? "maks \(native["max_messages"].int ?? 0) peringatan" : "satu pesan uji") · sampai \(native["deadline_utc"].wib)" : "tidak ada")
@@ -681,8 +697,10 @@ struct Content: View {
             }.font(.callout)
             HStack {
                 Button("Jenis & MetaQuotes ID") { openTab("peringatan") }.buttonStyle(Press()).disabled(!up)
-                Button("Uji satu pesan…") { model.act("Panduan uji notifikasi", ["mobile-guide"]) }
-                    .buttonStyle(Press()).disabled(!up || (!native["active"].on && !native["preflight"].list.isEmpty))
+                if !ready["handset_verified_at"].exists || native["scope"].text == "MOBILE_TEST_ONLY" {
+                    Button("Uji satu pesan…") { model.act("Panduan uji notifikasi", ["mobile-guide"]) }
+                        .buttonStyle(Press()).disabled(!up || doc["trading"]["demo"]["session"]["active"].on || (!native["active"].on && !native["preflight"].list.isEmpty))
+                }
                 if native["active"].on {
                     Button("Cabut") { model.act("Mencabut izin notifikasi", ["mobile-revoke"]) }.buttonStyle(Press(danger: true))
                 }
@@ -692,10 +710,13 @@ struct Content: View {
                     Picker("", selection: $deliveryHours) { ForEach([1, 4, 8, 24], id: \.self) { Text("\($0) jam") } }.frame(width: 95)
                     Picker("", selection: $messages) { ForEach([5, 10, 25, 50], id: \.self) { Text("\($0) pesan") } }.frame(width: 110)
                     Button("Izinkan pengiriman…") { deliver(item["opted_in"].words) }.buttonStyle(Press())
-                        .disabled(!idle || !up || item["opted_in"].list.isEmpty || doc["trading"]["demo"]["session"]["active"].on
+                        .disabled(!idle || !up || item["opted_in"].list.isEmpty
                             || !native[beside ? "preflight_beside" : "preflight"].list.isEmpty)
                 }
                 Toggle("Juga saat Auto Trading Demo", isOn: $beside).font(.callout)
+                let why = item["opted_in"].list.isEmpty ? "Pilih jenis peringatan dahulu di Jenis & MetaQuotes ID."
+                    : native[beside ? "preflight_beside" : "preflight"].words.joined(separator: ". ")
+                if !why.isEmpty { Text(why).font(.caption).foregroundColor(gold).fixedSize(horizontal: false, vertical: true) }
             }
         }
     }
@@ -706,7 +727,7 @@ struct Content: View {
             Akun: \(name)
             Dikirim ke MT5 Mobile: \(kinds.count) jenis peringatan yang Anda pilih di website, paling banyak \(messages) pesan (pengulangan dihitung).
             Berakhir otomatis setelah \(deliveryHours) jam. Izin ini tidak mengizinkan order.\(beside ? " Tetap berlaku saat sesi Demo berjalan, lewat EA notifikasi terpisah." : " Berakhir bila sesi Demo dimulai.")
-            Dimulai dengan satu pesan uji yang harus Anda konfirmasi. Setelah host dimulai ulang, ID harus dimasukkan lagi.
+            \(doc["alerts"]["readiness"]["handset_verified_at"].exists ? "Ponsel sudah terbukti; tidak ada uji ulang." : "Dimulai dengan satu pesan uji yang Anda konfirmasi.")\(doc["trading"]["demo"]["session"]["active"].on ? "\nLayanan dimulai ulang sebentar; entri Demo dilanjutkan sendiri setelah rekonsiliasi." : "")
             Cabut: tombol Cabut, Penghentian Darurat, atau Hentikan VSignal.
             """, "Izinkan") {
             model.act("Menyiapkan pengiriman", ["notify-start", "\(deliveryHours)", "\(messages)", beside ? "1" : "0"] + kinds)
@@ -815,12 +836,16 @@ struct AddBroker: View {
                 Text("Buka terminal terpisah akun ini.").font(.callout)
                 open(name)
             case "LOGIN_AND_DISCOVER":
-                Text("1. Di terminal: File > Login to Trade Account, masuk ke akun DEMO Anda.\n2. Navigator > Expert Advisors > Refresh, tarik VSigDiscover ke grafik mana pun. EA ini hanya membaca fakta akun; tanpa order.\n3. Tunggu beberapa detik; hasilnya muncul di sini.")
+                Text("1. Di terminal: File > Login to Trade Account, masuk ke akun DEMO Anda.\n2. EA VSignal menyala sendiri. Bila belum ada wajah biru VSignal di grafik: Navigator > Expert Advisors, tarik VSignal ke satu grafik. Cukup sekali.\n3. Hasilnya muncul di sini dalam beberapa detik.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             case "ATTACH_EA":
-                Text("Di terminal, simbol \(item["symbol"].text ?? ""):\n1. Grafik M15: tarik VSigDemoBridge, Inputs > Load > VSigDemoBridge.readonly.set.\n2. Grafik M15 lain: tarik VSigGoldAutoSnapshot, Inputs > Load > VSigGoldAutoSnapshot.set.\n3. Lepas VSigDiscover. Status berubah sendiri saat data masuk.")
+                Text("Di terminal: Navigator > Expert Advisors, tarik VSignal ke satu grafik. Cukup sekali, tanpa file pengaturan. Status berubah sendiri saat data masuk.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 open(name)
+            case "WAIT_DATA":
+                Text("EA VSignal sudah aktif; menunggu data akun pertama. Pastikan terminal masuk ke akun Demo yang didaftarkan.").font(.callout).fixedSize(horizontal: false, vertical: true)
+            case "UPGRADE":
+                Text("Terminal ini masih memakai EA lama. Pilih akunnya, lalu Perbarui ke satu EA di Broker & Akun.").font(.callout).fixedSize(horizontal: false, vertical: true)
             case "APPROVE_MONITORING", "FINISH":
                 Text("Setujui pemantauan baca saja 7 hari, hubungkan Mac ini, dan pilih akun ini. Tidak memulai sesi dan tidak mengizinkan order.").font(.callout).fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -833,7 +858,7 @@ struct AddBroker: View {
                 Text("\(item["server"].text ?? "") \(item["symbol"].text ?? "") siap dipantau.").font(.callout).foregroundColor(dim)
             }
             if step != "READY" && step != "OPEN_TERMINAL" {
-                Button("Perbarui EA di terminal") { model.act("Memperbarui EA", ["broker-experts", name]) }.buttonStyle(Press()).disabled(!idle)
+                Button("Salin ulang EA VSignal") { model.act("Memperbarui EA", ["broker-experts", name]) }.buttonStyle(Press()).disabled(!idle)
             }
         }
     }
@@ -919,7 +944,7 @@ struct Authorize: View {
         request["timeframes"] = (m15 ? ["M15"] : []) + (h1 ? ["H1"] : [])
         request["allow_unprotected"] = bare
         guard let data = try? JSONSerialization.data(withJSONObject: request), let text = String(data: data, encoding: .utf8) else { return }
-        model.confirm("Beri izin Demo untuk akun ini?", "\(account["local"]["server"].text ?? "") \(account["local"]["login_masked"].text ?? "")\nLot maks \(values["max_lot"] ?? ""), posisi maks \(values["max_concurrent"] ?? ""), rugi per order \(values["max_cash_loss_per_order"] ?? ""), rugi harian \(values["max_daily_loss"] ?? ""), berlaku \(values["valid_days"] ?? "") hari.\nEA trader Demo disalin ke folder terminal akun ini; Anda memasangnya sendiri. Belum ada order.\(bare ? "\nTERMASUK entri TANPA SL/TP." : "")",
+        model.confirm("Beri izin Demo untuk akun ini?", "\(account["local"]["server"].text ?? "") \(account["local"]["login_masked"].text ?? "")\nLot maks \(values["max_lot"] ?? ""), posisi maks \(values["max_concurrent"] ?? ""), rugi per order \(values["max_cash_loss_per_order"] ?? ""), rugi harian \(values["max_daily_loss"] ?? ""), berlaku \(values["valid_days"] ?? "") hari.\nBelum ada order. Komponen trading hanya menyala selama sesi Demo yang Anda mulai.\(bare ? "\nTERMASUK entri TANPA SL/TP." : "")",
                       "Beri izin") { model.act("Memberi izin Demo", ["demo-authorize", text]) }
     }
 }
@@ -979,6 +1004,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.mainMenu = main
     }
 
+    // A link from the page brings this window forward and does nothing else, whatever it says.
+    func application(_ application: NSApplication, open urls: [URL]) { show() }
     @objc func reopen() { show() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { show(); return true }

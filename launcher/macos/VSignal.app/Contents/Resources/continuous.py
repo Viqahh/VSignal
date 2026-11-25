@@ -584,8 +584,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             answer = status()
         print(json.dumps(answer))
-    except Refused as refusal:
-        print(json.dumps({"refused": str(refusal)}))
+    except Refused as failure:
+        print(rs.refusal(failure))
         return 2
     return 0
 

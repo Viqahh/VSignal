@@ -32,8 +32,8 @@ const GATES: Record<string, { title: string; blocked: string }> = {
   HOST_REPORTING: { title: "Host melapor", blocked: "Host yang terikat sedang tidak melapor." },
   HANDSET_VERIFIED: { title: "Penerimaan di ponsel", blocked: "Belum terbukti. Hanya pesan uji yang boleh dikirim lebih dulu." },
   HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Belum dilaporkan atau nonaktif. Disiapkan oleh panduan di VSignal." },
-  HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Masukkan MetaQuotes ID melalui panduan di VSignal. Tombol uji tetap terkunci sampai host melapor." },
-  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "VSigNotifier (tanpa kode order) harus terpasang di terminal akun ini dan push terminal aktif." },
+  HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Diserahkan oleh VSignal.app saat izin pengiriman berlaku. Tombol uji terbuka setelah host melapor." },
+  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "Menyala sendiri lewat EA VSignal saat izin pengiriman berlaku; push di terminal (Tools, Options, Notifications) harus aktif." },
 };
 
 const PAGE = 20;
@@ -113,7 +113,13 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
       <div className="flex min-w-0 flex-col gap-4">
         <Panel title="MT5 Mobile" icon={<Smartphone size={18} />}
           aside={<Badge kind={readiness?.state === "READY" ? "good" : "flat"}>
-            {readiness?.state === "READY" ? "Siap" : paired ? "Disiapkan, pengiriman nonaktif" : "Belum disiapkan"}</Badge>}>
+            {readiness?.state === "READY" ? "Siap" : readiness?.handset_verified_at ? "Ponsel terbukti, pengiriman nonaktif"
+              : paired ? "ID tersimpan, ponsel belum terbukti" : "Belum disiapkan"}</Badge>}>
+          <ol className="mb-3 list-none space-y-1 p-0 text-sm" aria-label="Status MT5 Mobile">
+            <li>1. MetaQuotes ID: {paired ? `tersimpan (••••${alerts.mobile?.id_suffix ?? ""})` : "belum"}</li>
+            <li>2. Bukti di ponsel: {readiness?.handset_verified_at ? `terkonfirmasi ${wib(readiness.handset_verified_at)} WIB` : "belum"}</li>
+            <li>3. Izin pengiriman: {alerts.authorization?.current ? `sampai ${wib(alerts.authorization.valid_until_utc)} WIB` : "tidak ada"}</li>
+          </ol>
           <p className="text-sm text-secondary-foreground">
             Siapkan MetaQuotes ID untuk akun broker ini. ID yang sama boleh dipakai di akun lain, atau gunakan ID ponsel lain; pemasangan dan izin tiap akun tetap terpisah. Pengiriman tetap nonaktif sampai persetujuan dan uji penerimaan pada perangkat.
           </p>
@@ -128,7 +134,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || mobileId.length < 6 || (hosts.length > 1 && !host)}
-              onClick={() => onMobile(true, host || undefined)}>Siapkan ID</button>
+              onClick={() => onMobile(true, host || undefined)}>Simpan ID</button>
             <button type="button" className={secondary} disabled={busy || !paired} onClick={() => setAsk("revoke")}>Hapus ID</button>
           </div>
         </Panel>
@@ -161,7 +167,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           <p id="mobile-test-note" className="mt-2 text-xs text-secondary-foreground">
             {readiness.can_test
               ? "Pesan uji tidak memuat data akun atau order. Diterima terminal belum berarti sampai di ponsel."
-              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini, dan izin satu pesan tidak terpakai. Buka VSignal > Uji notifikasi ponsel (terpandu)."}
+              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini, dan izin satu pesan tidak terpakai. Buka VSignal.app, Smart Alerts."}
           </p>
         </Panel>}
       </div>

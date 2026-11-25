@@ -6,8 +6,8 @@
 
 Each account keeps its own isolated terminal, login, host enrolment, approvals and history;
 nothing is copied from another. The owner logs in inside the terminal, so no password ever
-reaches VSignal. Facts come from the terminal itself (`VSigDiscover`, then `VSigDemoBridge`);
-what is missing is named, and a configuration that cannot be supported is refused.
+reaches VSignal. One EA, `VSignal`, is attached once: it reports the account, and serves it after `bind`. What
+is missing is named, and a configuration that cannot be supported is refused.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import broker_profile as bp  # noqa: E402
 import guide  # noqa: E402
 import readonly_session as rs  # noqa: E402
+import workers  # noqa: E402
 from readonly_session import Refused  # noqa: E402
 
 FRESH = timedelta(seconds=30)
@@ -42,6 +43,21 @@ TEMPLATE = {
     "max_monitor_gap_seconds": 1200, "reference_price_basis": None,
     "reference_basis_proof_id": None, "monitoring_session_id": None,
     "max_session_provider_requests": None,
+}
+
+
+CODES = {
+    "EXECUTION_NOT_OFF": "eksekusi belum mati", "OPEN_POSITION": "ada posisi terbuka",
+    "UNRESOLVED_COMMAND": "ada perintah belum pasti", "MONITORING_ON": "pemantauan masih menyala",
+    "SESSION_OPEN": "sesi masih berjalan", "FIRST_ACCOUNT": "akun pertama tidak dapat dihapus",
+    "ACCOUNT_SELECTED": "akun sedang dipilih; pilih akun lain dahulu",
+    "DEMO_POLICY_PRESENT": "izin Demo masih ada; cabut dahulu",
+    "UNKNOWN_ACCOUNT": "akun tidak dikenal", "NOT_LOGGED_IN": "terminal belum masuk ke akun",
+    "REAL_ACCOUNT": "akun bukan Demo", "CURRENCY_NOT_USD": "mata uang akun harus USD",
+    "NO_GOLD_SYMBOL": "simbol emas tidak ditemukan", "TICK_VALUE_MISMATCH": "nilai tick tidak cocok",
+    "CLOCK_UNKNOWN": "jam server belum pasti; tunggu harga emas bergerak",
+    "FILLING_OR_EXECUTION_MODE": "mode pengisian order tidak didukung",
+    "SYMBOL_NAME": "nama simbol tidak didukung",
 }
 
 
@@ -180,8 +196,19 @@ def stage(name: str, now: datetime) -> dict:
                  and book["is_demo"] is True)
     except (OSError, ValueError, KeyError, TypeError):
         fresh = False
+    hub = files(name) / "VSignalHub.json"
+    try:
+        seen = json.loads(hub.read_text())
+        one = abs(now - datetime.fromisoformat(seen["read_at_utc"])) <= FRESH
+    except (OSError, ValueError, KeyError, TypeError):
+        one = False
+    if not item["running"] and not fresh:
+        return {**item, "step": "OPEN_TERMINAL"}
+    if not one:
+        return {**item, "step": "UPGRADE" if fresh or not workers.read(
+            files(name) / "VSignalConfig.txt") else "ATTACH_EA"}
     if not fresh:
-        return {**item, "step": "ATTACH_EA" if item["running"] else "OPEN_TERMINAL"}
+        return {**item, "step": "WAIT_DATA"}
     try:
         template = json.loads(template_of(name).read_text())
         until = template.get("template_valid_until_utc")
@@ -248,14 +275,12 @@ def add(name: str, label: str) -> dict:
 
 
 def refresh_experts(name: str) -> dict:
-    """This release's own read-only EAs in that terminal. Never the send-enabled one."""
+    """This release's own reader EA in that terminal. Never a worker."""
     import capability
 
     target = root(name) / "terminal/MQL5/Experts"
     for expert in bp.EXPERTS:
-        source = (Path(os.environ["VSIGNAL_RUNTIME"]) / "mt5" / expert
-                  if expert == "VSigGoldAutoSnapshot.ex5" else capability.expert(expert))
-        shutil.copyfile(source, target / expert)
+        shutil.copyfile(capability.expert(expert), target / expert)
         os.chmod(target / expert, 0o600)
     return {"name": name, "experts": list(bp.EXPERTS)}
 
@@ -264,7 +289,7 @@ def bind(name: str, symbol: str) -> dict:
     """The owner's choice among what the terminal reported becomes this profile."""
     data = discovery(name, rs.now_utc())
     if data is None:
-        raise Refused("data terminal belum ada atau sudah lama; pasang VSigDiscover lagi")
+        raise Refused("data terminal belum ada atau sudah lama; pastikan terminal terbuka, masuk, dan EA VSignal terpasang")
     chosen = next((s for s in data["symbols"] if s["symbol"] == symbol), None)
     if chosen is None:
         raise Refused("simbol itu tidak ada di terminal")
@@ -278,11 +303,17 @@ def bind(name: str, symbol: str) -> dict:
             raise Refused(f"akun broker ini sudah terdaftar sebagai terminal {other.stem}")
     if (os.environ.get("VSIGNAL_DEFAULT_LOGIN"), "Monex-Demo") == (data["login"], data["server"]):
         raise Refused("akun broker ini sudah terdaftar sebagai terminal default")
+    offset = clock_offset(data)
     try:
-        return bp.bind(name, data["server"], symbol, data["login"], clock_offset(data),
-                       rs.support())
+        answer = bp.bind(name, data["server"], symbol, data["login"], offset, rs.support())
     except bp.Refused as refusal:
         raise Refused(str(refusal)) from None
+    env = env_of(name)
+    os.environ["VSIGNAL_MT5_FILES"] = env["VSIGNAL_MT5_FILES"]
+    workers.configure(binding=env["VSIGNAL_MT5_DEMO_BINDING"], login=data["login"],
+                      server=data["server"], symbol=symbol, offset=offset)
+    bp.startup(root(name), symbol)
+    return answer
 
 
 def approve(spread: str, days: int) -> dict:
@@ -309,7 +340,14 @@ def approve(spread: str, days: int) -> dict:
         before = json.loads(path.read_text())
     except (OSError, ValueError):
         before = {}
-    offset = book["broker_utc_offset_seconds"]
+    measured = workers.offset()
+    if measured is None:
+        raise Refused("HUB_MISSING")
+    offset = measured
+    if offset != book["broker_utc_offset_seconds"]:  # the broker's clock changed (DST)
+        found = workers.configured()
+        workers.configure(binding=found["account_binding"], login=found["account_login"],
+                          server=server, symbol=symbol, offset=offset)
     day = f"{now:%Y%m%d}"
     template = {**TEMPLATE, **{k: v for k, v in before.items() if v is not None},
                 "server": server, "symbol": symbol,
@@ -342,6 +380,48 @@ def finish() -> dict:
     if ledger.connection().get("kind") != "MT5_LOCAL":
         ledger.set_connection({"kind": "MT5_LOCAL", "connected_utc": rs.now_utc().isoformat()})
     return {"connected": True}
+
+
+def upgrade() -> dict:
+    """Move the selected account's terminal to the one EA. Everything replaced is kept first.
+
+    Identity comes from this account's own profile and its own current book; nothing of another
+    account is read. The launcher restarts the terminal afterwards."""
+    no_session()
+    book = rs.fresh_book(rs.now_utc(), flat=True)
+    server, symbol = rs.identity()
+    home = workers.files().parents[2]
+    kept = rs.support() / "terminal-backup" / f"{home.name}-{rs.now_utc():%Y%m%dT%H%M%S%f}"
+    kept.mkdir(mode=0o700, parents=True)
+    mql = workers.files().parent
+    for source in (*mql.glob("Experts/VSig*.ex5"), *mql.glob("Presets/VSig*.set"),
+                   *home.glob("wine-prefix/drive_c/vsignal-*.ini"),
+                   home / "launch-readonly.command"):
+        if source.is_file():
+            shutil.copy2(source, kept / source.name)
+    if (mql / "Profiles/Charts/Default").is_dir():
+        shutil.copytree(mql / "Profiles/Charts/Default", kept / "charts")
+    reviewed = book["symbol_spec"].get("commission_reviewed") is True
+    fee = str(book["symbol_spec"]["commission_per_lot"]) if reviewed else ""
+    if not fee:  # two earlier EAs may take turns in that file; the owner's own answer is durable
+        path = rs.support() / "demo-policies.jsonl"
+        for line in path.read_text().splitlines() if path.exists() else ():
+            entry = json.loads(line)
+            if entry.get("event") == "AUTHORIZED" and (
+                    entry.get("account_binding") == book["account_binding"]):
+                fee = entry["commission_per_lot"]
+    workers.configure(binding=book["account_binding"], login=os.environ["VSIGNAL_MT5_DEMO_LOGIN"],
+                      server=server, symbol=symbol, offset=book["broker_utc_offset_seconds"],
+                      commission=fee)
+    bp.startup(home, symbol)
+    script = home / "launch-readonly.command"
+    text = script.read_text()
+    line = re.sub(r"terminal64\.exe\" /portable.*", "terminal64.exe\" /portable "
+                  "'/config:C:\\\\vsignal-start.ini'", text)
+    if line.count("vsignal-start.ini") != 1:
+        raise Refused("skrip pembuka terminal ini tidak dikenal")
+    script.write_text(line)
+    return {"upgraded": home.name, "backup": kept.name}
 
 
 def owner_store():
@@ -440,7 +520,7 @@ def main(argv: list[str] | None = None) -> int:
     other.add_argument("account")
     other.add_argument("label")
     sub.add_parser("remove").add_argument("account")
-    for command in ("status", "finish", "disconnect"):
+    for command in ("status", "finish", "disconnect", "upgrade"):
         sub.add_parser(command)
     args = parser.parse_args(argv)
     try:
@@ -448,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
             bp.checked(args.name)
         answer = {
             "status": status, "finish": finish, "disconnect": disconnect,
+            "upgrade": upgrade,
             "add": lambda: add(args.name, args.label),
             "experts": lambda: refresh_experts(args.name),
             "bind": lambda: bind(args.name, args.symbol),
@@ -458,8 +539,10 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(answer, ensure_ascii=False))
     except (Refused, bp.Refused, OSError, ValueError) as refusal:
         text = str(refusal) if isinstance(refusal, Refused | bp.Refused) else (
-            type(refusal).__name__)
-        print(json.dumps({"refused": text}, ensure_ascii=False))
+            f"data tidak dapat dibaca ({type(refusal).__name__})")
+        for code, words in CODES.items():
+            text = text.replace(code, words)
+        print(json.dumps({"refused": rs.explain(text)}, ensure_ascii=False))
         return 2
     return 0
 

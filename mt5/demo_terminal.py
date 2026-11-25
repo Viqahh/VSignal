@@ -382,8 +382,27 @@ class TerminalBridge:
         except (OSError, ValueError, KeyError):
             return None
 
-    def refresh_state(self) -> None:
+    def _await_trader(self, current: bool, seconds: float = 7) -> None:
+        """Inside a Demo session the trader EA's own book is the one to publish. A read-only EA
+        left on another chart may overwrite the file between its writes; `current` also waits
+        for a write young enough to plan an order on. Bounded; then whatever is there is judged."""
+        if read_session_grant(self.session_path) is None:
+            return
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                book = json.loads(_read(self.directory / STATE_FILE, 65536))
+                age = datetime.now(UTC) - datetime.fromisoformat(book["read_at_utc"])
+                if (book.get("ea") or {}).get("order_code") and (
+                        not current or age <= timedelta(seconds=2.5)):
+                    return
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            time.sleep(0.2)
+
+    def refresh_state(self, *, current: bool = False) -> None:
         """Publish the latest broker book before a decision can reach execution."""
+        self._await_trader(current)
         state = self.directory / STATE_FILE
         mtime = state.stat().st_mtime_ns if state.is_file() else 0
         if not mtime:
