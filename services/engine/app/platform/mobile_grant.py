@@ -1,4 +1,4 @@
-"""The owner's native authorization for one MT5 Mobile test message.
+"""The owner's native authorizations for MT5 Mobile: one test message, or bounded alerts.
 
 Written only by the VSignal.app launcher (`mobile_uat.py`), never by a route.
 It is independent of every order authorization and is refused beside any: it
@@ -8,6 +8,7 @@ the default build.
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from datetime import datetime, timedelta
@@ -20,6 +21,8 @@ from app import local_gold_mt5_exec
 from app.platform import demo_bridge
 
 MAX_WINDOW = timedelta(minutes=30)
+MAX_ALERT_WINDOW = timedelta(hours=24)
+MAX_ALERT_MESSAGES = 50
 NAME = "mobile-test-grant.json"
 ORDER_CONSTANTS = ("DEMO_SEND_AUTHORIZED", "DEMO_SMOKE_SEND_REVIEW_ID", "DEMO_UAT_SEND_REVIEW_ID")
 
@@ -49,7 +52,43 @@ class MobileTestGrant(BaseModel):
         return self.valid_from_utc <= now < self.valid_until_utc
 
 
-def load(path: Path) -> MobileTestGrant | None:
+class MobileAlertsGrant(BaseModel):
+    """Ongoing delivery of chosen alert kinds: its own authorization, never the test's.
+
+    It starts with one test on its own pairing; nothing else leaves before the owner
+    confirms that test on the handset (`MobileOutbox.lease`).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    scope: Literal["MOBILE_ALERTS_BOUNDED"]
+    grant_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
+    user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    device_id: str = Field(min_length=12, max_length=128)
+    account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
+    account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
+    valid_from_utc: datetime
+    valid_until_utc: datetime
+    max_messages: int = Field(ge=1, le=MAX_ALERT_MESSAGES)
+    kinds: tuple[str, ...] = Field(min_length=1, max_length=40)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        from app.platform.alerts import IN_APP_ONLY, OPTABLE
+
+        if (self.valid_from_utc.utcoffset() != timedelta(0)
+            or self.valid_until_utc.utcoffset() != timedelta(0)
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= MAX_ALERT_WINDOW):
+            raise ValueError("an alert delivery window is UTC and at most 24 hours")
+        if any(kind not in OPTABLE or kind in IN_APP_ONLY for kind in self.kinds):
+            raise ValueError("unknown alert kind")
+        return self
+
+    def current(self, now: datetime) -> bool:
+        return self.valid_from_utc <= now < self.valid_until_utc
+
+
+def load(path: Path) -> MobileTestGrant | MobileAlertsGrant | None:
     """An owner-only regular file, or nothing. Never created here."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -58,10 +97,13 @@ def load(path: Path) -> MobileTestGrant | None:
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2048):
                 return None
-            return MobileTestGrant.model_validate_json(os.read(fd, 2049))
+            raw = os.read(fd, 2049)
+            model = (MobileAlertsGrant if json.loads(raw).get("scope") == "MOBILE_ALERTS_BOUNDED"
+                     else MobileTestGrant)
+            return model.model_validate_json(raw)
         finally:
             os.close(fd)
-    except (OSError, ValidationError, ValueError):
+    except (OSError, ValidationError, ValueError, AttributeError):
         return None
 
 
@@ -76,7 +118,7 @@ def orders_possible(workspace) -> bool:
             workspace.demo_session_grant_path()))
 
 
-def permitted(workspace, now: datetime) -> tuple[MobileTestGrant | None, str]:
+def permitted(workspace, now: datetime) -> tuple[MobileTestGrant | MobileAlertsGrant | None, str]:
     """The current grant, or why no test may leave. Reads only, decided every time."""
     grant = load(workspace.root / NAME)
     if grant is None:

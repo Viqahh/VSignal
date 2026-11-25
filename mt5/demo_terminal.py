@@ -294,6 +294,17 @@ class TerminalBridge:
             return None
         return grant
 
+    def observed(self) -> dict:
+        """When this account's terminal last wrote its book and last had a price. Reads only."""
+        try:
+            book = json.loads(_read(self.directory / STATE_FILE, 65536))
+            if book.get("account_binding") != self.binding:
+                return {}
+            return {name: datetime.fromisoformat(book[name]).astimezone(UTC).isoformat()
+                    for name in ("read_at_utc", "tick_at_utc")}
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+
     def refresh_state(self) -> None:
         """Publish the latest broker book before a decision can reach execution."""
         state = self.directory / STATE_FILE
@@ -377,7 +388,7 @@ class TerminalBridge:
                 alert_path.unlink()
 
     def _mobile_grant(self):
-        """The host's own copy of the owner's one-message grant, judged here independently."""
+        """The host's own copy of the owner's mobile grant, judged here independently."""
         grant = None
         if self.mobile_state is not None and HOST_MOBILE_SEND_AUTHORIZED and not (
             HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID or HOST_DEMO_UAT_REVIEW_ID
@@ -401,9 +412,20 @@ class TerminalBridge:
                     handed.unlink(missing_ok=True)
         return grant
 
-    def _mobile_claimed(self, grant_id: str, alert_id: int) -> bool:
-        """One message per grant, on this host too, across restarts."""
-        marker = self.mobile_state / f"mobile-used-{grant_id}"
+    def _mobile_claimed(self, grant, alert_id: int) -> bool:
+        """The grant's own message count, on this host too, across restarts."""
+        marker = self.mobile_state / f"mobile-used-{grant.grant_id}"
+        if grant.scope != "MOBILE_TEST_ONLY":
+            fd = os.open(marker, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            try:
+                used = os.read(fd, 4096).decode("ascii").split()
+                if len(used) >= grant.max_messages:
+                    return False
+                os.write(fd, f"{alert_id}\n".encode())
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            return True
         try:
             fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         except FileExistsError:
@@ -462,7 +484,7 @@ class TerminalBridge:
             try:
                 # Last check before the terminal can see it. A message refused
                 # here certainly never left, and is reported as such.
-                if (not self._mobile_claimed(grant.grant_id, alert_id)
+                if (not self._mobile_claimed(grant, alert_id)
                     or self._mobile_grant() is None
                     or not self.backend.mobile_validate(command).get("valid")):
                     self.backend.mobile_receipt(

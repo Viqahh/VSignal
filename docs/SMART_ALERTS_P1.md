@@ -1,6 +1,6 @@
 # P1 Smart Alerts — checkpoint and controlled MT5 Mobile UAT
 
-State: `OFFLINE_READY`; installed as `3cd11e6` on 25 Nov 2026 (backup `backup-pre-3cd11e6-*`, signed-in page verified). **Not `LIVE_VERIFIED`:** no message has been sent and no handset has received one.
+State: `OFFLINE_READY`; installed as `3cd11e6` on 25 Nov 2026 (backup `backup-pre-3cd11e6-*`, signed-in page verified). **One handset test `LIVE_VERIFIED`** on 25 Nov 2026 (`CONTINUOUS_OPERATION_P4.md`).
 `MOBILE_SEND_AUTHORIZED` (engine), `HOST_MOBILE_SEND_AUTHORIZED` (host) are False; the EA notification code is compiled
 out and `EnableMobileSend` is false. Screenshots: `docs/evidence/smart-alerts/` (synthetic account, invented ID).
 

@@ -76,7 +76,7 @@ live order, UAT/runtime, credential or owner-policy change.
 | 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
 | 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
 | 17 | Strategy Intelligence MVP: next roadmap phase after 14 | Q1 and Q2 completed (`NO_CANDIDATE_PASSED`), Q3 completed (`NO_GO`), Q4 deferred: see the research track | new evidence or data |
-| 18 | Smart Alerts, including MT5 Mobile sending | P1 merged and installed, not LIVE_VERIFIED; sending off: `SMART_ALERTS_P1.md` | owner: handset UAT |
+| 18 | Smart Alerts, including MT5 Mobile sending | installed; one handset test live verified; sending off: `SMART_ALERTS_P1.md` | ongoing delivery needs its own authorization |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
 | 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
 
@@ -95,10 +95,10 @@ Row 17 and the older "authorize Strategy Intelligence" text below are closed by 
 ## Product Development track (25 Nov 2026, independent of quantitative research PR 99/100)
 | Phase | Scope | State |
 |---|---|---|
-| P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; handset UAT closed INCOMPLETE; defects moved to P3 |
+| P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; one handset test live verified (`CONTINUOUS_OPERATION_P4.md`) |
 | P2 | Multi-broker MT5 integration | installed, Monex and Markets4you live read-only verified: `MULTI_BROKER_P2.md` |
-| P3 | Self-service operation (row 19), plus the P1 notification defects | `SELF_SERVICE_P3.md`; handset delivery needs its own authorization |
-| P4 | 24/7 monitoring and recovery (row 12) | not started |
+| P3 | Self-service operation (row 19), plus the P1 notification defects | complete, installed, live verified: `SELF_SERVICE_P3.md` |
+| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | in progress: `CONTINUOUS_OPERATION_P4.md` |
 | P5 | Windows VPS infrastructure (row 13) | not started |
 | P6 | Production readiness and compliance (row 6) | not started |
 

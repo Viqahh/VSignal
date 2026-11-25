@@ -11,6 +11,40 @@ const approved = (item: MonitoringItem) => item.approval?.active === true;
 /** Without a current approval nothing is observed, whatever the switch says. */
 export const monitoringState = (item: MonitoringItem): string => approved(item) ? item.state : "BLOCKED";
 
+const OPERATION: Record<string, [string, string]> = {
+  OBSERVING: ["Mengamati", "Candle yang selesai dianalisis otomatis."],
+  MARKET_CLOSED: ["Pasar tutup", "Jadwal broker sedang tutup. Tidak ada candle yang jatuh tempo."],
+  DATA_STALE: ["Data pasar tidak segar", "Terminal hidup, harga tidak bergerak. Tidak ada keputusan dari data lama."],
+  TERMINAL_DISCONNECTED: ["Terminal terputus", "Terminal tidak menulis data. Buka terminal dan periksa EA."],
+  HOST_UNAVAILABLE: ["Host tidak tersedia", "Host tidak melapor. Selama sesi berkelanjutan aktif, VSignal mencoba memulihkan."],
+  PAUSED: ["Pemantauan dijeda", "Izin masih berlaku, kedua timeframe dimatikan."],
+  AUTHORIZATION_EXPIRED: ["Izin berakhir", "Mulai sesi baru dari VSignal.app. Tidak ada perpanjangan otomatis."],
+  NOT_AUTHORIZED: ["Belum diizinkan", "Mulai pemantauan dari VSignal.app."],
+  CANDLE_MISSED: ["Candle terlewat", "Candle yang terlewat tidak dianalisis mundur. Candle berikutnya tetap diproses."],
+};
+const RECOVERY: Record<string, string> = { NONE: "tidak ada gangguan", RECOVERED: "pulih", RECOVERING: "sedang memulihkan",
+  BACKOFF: "menunggu sebelum mencoba lagi", WAITING: "menunggu data aman" };
+
+/** The same answer the desktop panel shows, from the same engine view. */
+function Operation({ item }: { item: NonNullable<Dashboard["operation"]> }) {
+  const [title, detail] = OPERATION[item.state] ?? [item.state, ""];
+  const good = item.state === "OBSERVING" || item.state === "MARKET_CLOSED";
+  const until = item.session.ended_reason ? null : item.session.deadline_utc;
+  return (
+    <Panel title="Status operasi" icon={<Activity size={18} />} aside={<Badge kind={good ? "ok" : "warn"}>{title}</Badge>}>
+      <p className="text-sm text-secondary-foreground">{detail}</p>
+      <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Figure label="Izin sampai" value={until ? `${wib(until)} WIB` : "tidak ada sesi"}
+          note={item.session.max_until_utc ? `batas perpanjangan ${wib(item.session.max_until_utc)} WIB` : undefined} />
+        <Figure label="Pasar" value={item.market === "OPEN" ? "buka" : item.market === "CLOSED" ? "tutup" : "tidak diketahui"} />
+        <Figure label="Pemulihan" value={RECOVERY[item.recovery.state] ?? item.recovery.state} note={item.recovery.reason} />
+        <Figure label="Pengamatan berikutnya" value={TIMEFRAMES.map((frame) =>
+          `${frame} ${item.timeframes[frame].next_utc ? wib(item.timeframes[frame].next_utc!) : "—"}`).join(" · ")} />
+      </dl>
+    </Panel>
+  );
+}
+
 export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; busy: boolean; act: Act }) {
   const live = dashboard.agents.some((agent) => agent.state === "LIVE");
   return (
@@ -19,6 +53,7 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
         Pemantauan mengamati candle dan mencatat analisis. Ia tidak mengirim order; entri diatur terpisah di Auto Trading.
         {" "}Host: <strong className="text-foreground">{live ? "melapor" : "tidak melapor"}</strong>.
       </p>
+      {dashboard.operation && <Operation item={dashboard.operation} />}
       <div className="grid min-w-0 gap-4 xl:grid-cols-2">
         {TIMEFRAMES.map((frame) => {
           const item = dashboard.monitoring[frame];

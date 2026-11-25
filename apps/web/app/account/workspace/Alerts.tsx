@@ -145,6 +145,9 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
               </li>
             ))}
           </ul>
+          <p className="mt-3 text-sm">Izin pengiriman: {alerts.authorization?.current
+            ? `${alerts.authorization.scope === "MOBILE_ALERTS_BOUNDED" ? `paling banyak ${alerts.authorization.max_messages} peringatan` : "satu pesan uji"}, sampai ${wib(alerts.authorization.valid_until_utc)} WIB`
+            : "tidak ada. Izin hanya diberikan dari VSignal.app"}.</p>
           {test && <p className="mt-3 text-sm">Uji terakhir {wib(test.created_utc)} WIB: {label(test.state)}{test.current_pairing ? "" : " (perangkat sebelumnya)"}.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || !readiness.can_test} aria-describedby="mobile-test-note"

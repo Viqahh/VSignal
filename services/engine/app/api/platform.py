@@ -49,7 +49,7 @@ from app.local_gold_exec import (
 )
 from app.platform import alerts as alerting
 from app.platform.alert_events import sweep
-from app.platform import config, mobile_grant, pipeline
+from app.platform import config, mobile_grant, operation, pipeline
 from app.platform import synthetic as synthetic_env
 from app.platform.identity import (
     AGENT_HEARTBEAT_TTL,
@@ -560,6 +560,16 @@ class AlertOptRequest(BaseModel):
 def _mobile_grant(workspace: Workspace, now: datetime):
     """The owner's native one-message authorization, and why it does not hold."""
     return mobile_grant.permitted(workspace, now)
+
+
+def _mobile_authorization(workspace: Workspace, now: datetime) -> dict | None:
+    """The native authorization as the owner gave it, whether or not it holds right now."""
+    grant = mobile_grant.load(workspace.root / mobile_grant.NAME)
+    return None if grant is None else {
+        "scope": grant.scope, "current": grant.current(now),
+        "valid_until_utc": grant.valid_until_utc.isoformat(),
+        "max_messages": grant.max_messages, "kinds": list(getattr(grant, "kinds", ())),
+    }
 
 
 def _terminal_ea(workspace: Workspace, now: datetime) -> dict | None:
@@ -1297,6 +1307,8 @@ class HostReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")
     terminal_fault: str | None = Field(default=None, max_length=80)
+    read_at_utc: datetime | None = None
+    tick_at_utc: datetime | None = None
     mobile_gate: bool = False
     mobile_pairing: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
@@ -1826,7 +1838,7 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
     workspace = _workspace(principal)
     if body.host is not None:
         store.set_setting(principal.user_id, "host:report", json.dumps(
-            {**body.host.model_dump(), "agent_id": principal.agent_id, "at": _now().isoformat()}))
+            {**body.host.model_dump(mode="json"), "agent_id": principal.agent_id, "at": _now().isoformat()}))
     if body.scheduler is not None:
         try:
             workspace.write_scheduler_state(body.scheduler)
@@ -2215,6 +2227,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         # Demo execution exists only where an owner policy does; elsewhere it is observation.
         "observation_only": session_policy is None,
         "broker_accounts": accounts,
+        "operation": operation.view(workspace, settings, agents, now),
         "switch_blockers": _switch_blockers(
             store, workspace, shown, now),
         "synthetic_deployment": config.synthetic(),
@@ -2297,6 +2310,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "proposed": ([] if alerting.BROKER_SIGNAL_ALERT_APPROVED
                          else ["BROKER_SIGNAL_OBSERVED"]),
             "last_test": alerting.MobileOutbox(store.open).last_test(principal.user_id),
+            "authorization": _mobile_authorization(workspace, now),
             "mobile": {
                 "enabled": settings.get("mobile:opted_in") == "ON",
                 "id_suffix": settings.get("mobile:id_suffix") or None,

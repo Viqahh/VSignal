@@ -975,10 +975,16 @@ def test_the_host_offers_one_message_per_grant_across_restarts(tmp_path, monkeyp
     monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", True)
     bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456",
                                           mobile_state=tmp_path)
-    assert bridge._mobile_claimed("ef" * 16, 7) and bridge._mobile_claimed("ef" * 16, 7)
+    from types import SimpleNamespace
+
+    one = SimpleNamespace(scope="MOBILE_TEST_ONLY", grant_id="ef" * 16, max_messages=1)
+    many = SimpleNamespace(scope="MOBILE_ALERTS_BOUNDED", grant_id="ab" * 16, max_messages=2)
+    assert bridge._mobile_claimed(one, 7) and bridge._mobile_claimed(one, 7)
     again = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456",
                                          mobile_state=tmp_path)
-    assert not again._mobile_claimed("ef" * 16, 8)
+    assert not again._mobile_claimed(one, 8)
+    assert bridge._mobile_claimed(many, 1) and again._mobile_claimed(many, 2)
+    assert not again._mobile_claimed(many, 3)
 
 
 def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):

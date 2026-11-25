@@ -149,7 +149,7 @@ class GuidedFlows(unittest.TestCase):
     def test_the_guide_revokes_on_a_failed_build_and_never_loops_for_ever(self):
         body = function("cmd_mobile_guide")
         build = body[body.index("BUILD)"):body.index("SESSION)")]
-        self.assertIn("( mobile_restart )", build)  # a failed start cannot skip the revocation
+        self.assertIn("( mobile_restart;", build)  # a failed start cannot skip the revocation
         self.assertIn("cmd_mobile_revoke", build)
         self.assertIn("tries++ < 40", body)
         self.assertLess(body.index("mobile_py preflight"), body.index("mobile_py authorize"))

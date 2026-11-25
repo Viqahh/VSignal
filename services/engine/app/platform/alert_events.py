@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from app.local_gold import period
 from app.local_gold_exec import DAY_ENTRIES, UNRESOLVED, ExecStore, day_summary, trading_day
 from app.platform import alerts as alerting
+from app.platform import market_hours
 from app.platform.identity import Store
 from app.platform.workspace import TIMEFRAMES, Workspace, monitoring_enabled
 
@@ -313,10 +314,14 @@ def _observed_cycle(journal, timeframe, bar, cycle, now, outbox, user_id, emit) 
     history = [row for row in journal.cycle_history(120)
                if row["bar_open_utc"] != bar.isoformat()]
     missed = []
+    book = journal.path.parent / "mt5-demo-state.json"
     for row in history:
         if row["verification"] != "MISSED":
             break
-        missed.append(row["bar_open_utc"])
+        # A candle that closed while the broker's published sessions were shut was never due.
+        closes = datetime.fromisoformat(row["bar_open_utc"]) + period(timeframe)
+        if not market_hours.closed(book, closes + timedelta(seconds=3)):
+            missed.append(row["bar_open_utc"])
     if missed:
         emit(kind="CANDLE_MISSED", timeframe=timeframe,
              dedupe_key=f"missed:{timeframe}:{missed[-1]}",

@@ -12,6 +12,9 @@ Run by the VSignal.app launcher, never by the website:
   session or released kill switch. It never changes one.
 - The independent launchd cutoff is confirmed before either grant copy (engine, host) is
   written, and removes them at the deadline or on any safety failure.
+- Ongoing alert delivery (`--hours --messages --kind`) is a separate, explicitly bounded scope
+  (at most 24 h and 50 messages, named kinds). It shares this path and its exclusions, never the
+  test's authorization, and begins with its own confirmed test.
 - The end is the owner's own clock time, never later than 30 minutes after the start.
 - `build` derives the temporary build from the installed default release: a copy with exactly the
   two mobile lines changed, its digest written into the authorization. Only that build may start,
@@ -172,8 +175,19 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def authorize(review: str, start: datetime, until: datetime) -> dict:
-    from app.platform.mobile_grant import MobileTestGrant
+def authorize(review: str, start: datetime, until: datetime, *, messages: int | None = None,
+              kinds: tuple[str, ...] = ()) -> dict:
+    """One test message, or, with `messages`, bounded ongoing alert delivery (its own scope)."""
+    from app.platform.mobile_grant import (
+        MAX_ALERT_MESSAGES,
+        MAX_ALERT_WINDOW,
+        MobileAlertsGrant,
+        MobileTestGrant,
+    )
+
+    longest = int(MAX_ALERT_WINDOW.total_seconds() // 60) if messages else MAX_MINUTES
+    if messages is not None and (not 1 <= messages <= MAX_ALERT_MESSAGES or not kinds):
+        raise Refused(f"choose 1-{MAX_ALERT_MESSAGES} messages and at least one alert kind")
 
     if not REVIEW.fullmatch(review):
         raise Refused("the review id needs 8-64 letters, digits, dots, dashes or underscores")
@@ -183,8 +197,8 @@ def authorize(review: str, start: datetime, until: datetime) -> dict:
         now = rs.now_utc().replace(microsecond=0)
         start = max(start.astimezone(UTC).replace(microsecond=0), now)
         until = until.astimezone(UTC).replace(microsecond=0)
-        if not timedelta(minutes=1) <= until - start <= timedelta(minutes=MAX_MINUTES):
-            raise Refused(f"the window must be 1-{MAX_MINUTES} minutes and end after it starts")
+        if not timedelta(minutes=1) <= until - start <= timedelta(minutes=longest):
+            raise Refused(f"the window must be 1-{longest} minutes and end after it starts")
         if start - now > MAX_AHEAD:
             raise Refused("the window may start at most two hours ahead")
         user, device = rs.bound_user()
@@ -201,15 +215,18 @@ def authorize(review: str, start: datetime, until: datetime) -> dict:
             raise Refused(reason)
         binding = os.environ.get("VSIGNAL_MT5_DEMO_BINDING", "")
         login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
-        grant = MobileTestGrant(
-            scope="MOBILE_TEST_ONLY", grant_id=secrets.token_hex(16), review_id=review,
+        fields = dict(
+            grant_id=secrets.token_hex(16), review_id=review,
             user_id=user, device_id=device, account_binding=binding,
-            account_masked=f"****{login[-3:]}", valid_from_utc=start,
-            valid_until_utc=until, max_messages=1)
+            account_masked=f"****{login[-3:]}", valid_from_utc=start, valid_until_utc=until)
+        grant = (MobileAlertsGrant(scope="MOBILE_ALERTS_BOUNDED", max_messages=messages,
+                                   kinds=kinds, **fields) if messages else
+                 MobileTestGrant(scope="MOBILE_TEST_ONLY", max_messages=1, **fields))
         entry = {"scope": grant.scope, "grant_id": grant.grant_id, "review_id": review,
                  "user_id": user, "account_masked": grant.account_masked, "phase": "STARTING",
                  "requested_utc": now.isoformat(), "valid_from_utc": start.isoformat(),
-                 "deadline_utc": grant.valid_until_utc.isoformat()}
+                 "deadline_utc": grant.valid_until_utc.isoformat(),
+                 "max_messages": grant.max_messages, "kinds": list(kinds)}
         rs.write_private(record_path(), json.dumps(entry), exclusive=True)
     try:  # lock released: the cutoff's own first pass takes it
         rs.register_job(LABEL, plist_path(), log_path(),
@@ -493,8 +510,12 @@ def status() -> dict:
     start, end = (datetime.fromisoformat(entry[key]) for key in ("valid_from_utc", "deadline_utc"))
     now = rs.now_utc()
     opened = start <= now < end
-    return {"active": True, "open": opened, "line": (
-        f"one test, {'open until' if opened else 'opens ' + start.astimezone().strftime('%H:%M') + ', until'}"
+    what = ("one test" if entry.get("max_messages", 1) == 1 and not entry.get("kinds")
+            else f"up to {entry['max_messages']} alerts")
+    return {"active": True, "open": opened, "scope": entry.get("scope"),
+            "account_masked": entry.get("account_masked"), "deadline_utc": entry["deadline_utc"],
+            "max_messages": entry.get("max_messages", 1), "kinds": entry.get("kinds", []), "line": (
+        f"{what}, {'open until' if opened else 'opens ' + start.astimezone().strftime('%H:%M') + ', until'}"
         f" {end.astimezone().strftime('%H:%M')}")}
 
 
@@ -512,7 +533,10 @@ def main(argv: list[str] | None = None) -> int:
     grant = sub.add_parser("authorize")
     grant.add_argument("--review", required=True)
     grant.add_argument("--start", required=True, help="local HH:MM today, or 'now'")
-    grant.add_argument("--until", required=True, help="local HH:MM, at most 30 minutes later")
+    grant.add_argument("--until", help="local HH:MM, at most 30 minutes later")
+    grant.add_argument("--hours", type=int, help="ongoing alert delivery: 1-24 hours")
+    grant.add_argument("--messages", type=int, help="ongoing alert delivery: message cap")
+    grant.add_argument("--kind", action="append", default=[], help="ongoing: an alert kind")
     end = sub.add_parser("revoke")
     end.add_argument("--reason", default="OWNER_REVOKED")
     for name in ("preflight", "build", "restore", "step", "enter-id", "verify-start", "watch",
@@ -522,7 +546,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "authorize":
             start = rs.now_utc() if args.start == "now" else clock(args.start)
-            print(json.dumps(authorize(args.review, start, clock(args.until))))
+            if args.messages is not None:
+                if not args.hours or not 1 <= args.hours <= 24:
+                    raise Refused("ongoing delivery needs 1-24 hours")
+                until = start + timedelta(hours=args.hours)
+            elif not args.until:
+                raise Refused("a test needs its end time")
+            else:
+                until = clock(args.until)
+            print(json.dumps(authorize(args.review, start, until, messages=args.messages,
+                                       kinds=tuple(args.kind))))
         elif args.command in ("preflight", "build", "restore", "step"):
             print(json.dumps(globals()[args.command]()))
         elif args.command == "enter-id":

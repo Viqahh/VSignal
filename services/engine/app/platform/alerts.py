@@ -306,7 +306,8 @@ class MobileOutbox:
 
         `grant` is the owner's native authorization, checked by the caller. A
         test-only grant releases one test, once, ever: the claim is committed
-        with the hand-over and survives a restart.
+        with the hand-over and survives a restart. A bounded alert grant releases
+        only its own kinds, up to its own count, after a confirmed test.
 
         Authorization, pairing and preferences are read in the transaction that
         commits the hand-over, so a host that dies leaves an unknown outcome,
@@ -328,14 +329,23 @@ class MobileOutbox:
                 (user_id, (now - timedelta(minutes=1)).isoformat())).fetchone()[0]
             if recent >= MOBILE_PER_MINUTE:
                 return []
+            kinds = ["MOBILE_TEST"]
+            if grant.scope != "MOBILE_TEST_ONLY":
+                # Every hand-over under this authorization counts, retries included.
+                if db.execute("SELECT COALESCE(SUM(attempts), 0) FROM mobile_prepared WHERE "
+                              "user_id=? AND created_utc>=?",
+                              (user_id, grant.valid_from_utc.isoformat())
+                              ).fetchone()[0] >= grant.max_messages:
+                    return []
+                if handset_verified(settings):
+                    kinds += grant.kinds
             row = db.execute(
-                "SELECT alert_id, message, attempts, expires_utc FROM mobile_prepared "
+                "SELECT alert_id, message, attempts, expires_utc FROM mobile_prepared "  # noqa: S608
                 "WHERE user_id=? AND state='HELD' AND next_utc<=? AND created_utc>=? "
-                "AND (?=0 OR kind='MOBILE_TEST') "
+                f"AND kind IN ({','.join('?' * len(kinds))}) "
                 "ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END,"
                 " alert_id LIMIT 1",
-                (user_id, now.isoformat(), grant.valid_from_utc.isoformat(),
-                 int(grant.scope == "MOBILE_TEST_ONLY" or not handset_verified(settings))),
+                (user_id, now.isoformat(), grant.valid_from_utc.isoformat(), *kinds),
             ).fetchone()
             if row is None:
                 return []
