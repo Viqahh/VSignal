@@ -23,6 +23,8 @@ STATE_FILE = "VSignalDemoState.json"
 RECEIPT_PREFIX = "VSignalDemoReceipt_"
 MOBILE_FILE = "VSignalDemoMobileAlert.txt"
 MOBILE_RECEIPT_PREFIX = "VSignalDemoMobileReceipt_"
+TRADER_FILE = "VSignalTraderState.json"  # the trader worker's own report; it writes no book
+SIGNAL_FILE = "VSignalSignals.txt"  # what the hub draws; never read by anything that decides
 NOTIFIER_FILE = "VSignalNotifierState.json"  # the notification-only EA's own report
 WITHDRAWN_PREFIX = "VSignalDemoWithdrawn_"
 REFUSAL_PREFIX = "VSignalDemoRefusal_"
@@ -252,8 +254,13 @@ class TerminalBridge:
             ordinary = isinstance(request, dict) and request.get("uat_only") != "1"
             if ordinary and not session_permits(grant, command, self.binding, datetime.now(UTC)):
                 return  # no current native session here: nothing is delivered
+            if ordinary and self.trader() is None:
+                return  # no worker that could execute it: it expires here, provably not sent
             write_command(self.directory, command, binding=self.binding, login=self.login,
                           grant=grant)
+
+    def hurry(self) -> None:
+        self._last = float("-inf")
 
     def _drop_unclaimed(self, command_path: Path) -> None:
         """Withdraw a command the EA has not claimed. A claimed one stays tracked."""
@@ -364,17 +371,48 @@ class TerminalBridge:
         except (OSError, ValueError, KeyError, TypeError):
             return {}
 
+    def trader(self) -> dict | None:
+        """The trader worker's own report: fresh, this account's, in this terminal's folder."""
+        found = self._worker(TRADER_FILE, 15)
+        return found if found and found.get("order_code") is True and (
+            found.get("notify_code") is False and found.get("algo_allowed") is True) else None
+
     def notifier(self) -> dict | None:
         """The notification-only EA's own fresh report for this account, or nothing."""
+        return self._worker(NOTIFIER_FILE, 30)
+
+    def _worker(self, name: str, seconds: int) -> dict | None:
         try:
-            document = json.loads(_read(self.directory / NOTIFIER_FILE, 2048))
+            document = json.loads(_read(self.directory / name, 2048))
             age = datetime.now(UTC) - datetime.fromisoformat(document["read_at_utc"])
             if document["account_binding"] != self.binding or not (
-                    timedelta(seconds=-5) <= age <= timedelta(seconds=30)):
+                    timedelta(seconds=-5) <= age <= timedelta(seconds=seconds)):
                 return None
             return document["ea"] if isinstance(document["ea"], dict) else None
         except (OSError, ValueError, KeyError, TypeError):
             return None
+
+    def draw(self, timeframe: str, observed: dict) -> None:
+        """Note a verified signal for the chart, after the decision is done. Decides nothing."""
+        try:
+            cycle, entry = observed["cycle"], Decimal(str(observed["decision"]["entry"]))
+            if (cycle["cycle"] != "RECORDED" or cycle["verification"] != "BROKER_VERIFIED"
+                    or cycle["direction"] not in ("BUY", "SELL") or not entry > 0):
+                return
+            opened = int(datetime.fromisoformat(cycle["bar_open_utc"]).timestamp())
+            row = f"{opened}|{timeframe}|{cycle['direction']}|{entry}"
+            path = self.directory / SIGNAL_FILE
+            head = f"account_binding={self.binding}"
+            try:
+                old = _read(path, 4096).decode("ascii").split("\n")
+            except (OSError, ValueError):
+                old = []
+            rows = [item for item in old[1:] if item and item != row] if old[:1] == [head] else []
+            part = path.with_name(path.name + ".part")
+            part.write_text("\n".join([head, *rows[-39:], row]) + "\n")
+            os.replace(part, path)
+        except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
+            return
 
     def refusal(self) -> str | None:
         """Why the EA last refused a command, in its own closed vocabulary."""
@@ -390,27 +428,13 @@ class TerminalBridge:
         except (OSError, ValueError, KeyError):
             return None
 
-    def _await_trader(self, current: bool, seconds: float = 7) -> None:
-        """Inside a Demo session the trader EA's own book is the one to publish. A read-only EA
-        left on another chart may overwrite the file between its writes; `current` also waits
-        for a write young enough to plan an order on. Bounded; then whatever is there is judged."""
-        if read_session_grant(self.session_path) is None:
-            return
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            try:
-                book = json.loads(_read(self.directory / STATE_FILE, 65536))
-                age = datetime.now(UTC) - datetime.fromisoformat(book["read_at_utc"])
-                if (book.get("ea") or {}).get("order_code") and (
-                        not current or age <= timedelta(seconds=2.5)):
-                    return
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-            time.sleep(0.2)
+    def refresh_state(self) -> None:
+        """Publish the latest broker book before a decision can reach execution.
 
-    def refresh_state(self, *, current: bool = False) -> None:
-        """Publish the latest broker book before a decision can reach execution."""
-        self._await_trader(current)
+        The hub writes the book; the trader worker only says what it is. Inside a Demo session
+        its report travels with the book. Nothing is waited for: the hub writes every two
+        seconds, and a book or report that is too old is refused where it is used.
+        """
         state = self.directory / STATE_FILE
         mtime = state.stat().st_mtime_ns if state.is_file() else 0
         if not mtime:
@@ -425,6 +449,9 @@ class TerminalBridge:
             if observed.tzinfo is None or not timedelta(0) <= now - observed <= timedelta(seconds=30):
                 raise ValueError(f"terminal {field} stale or future dated")
         if mtime > self._state_mtime:
+            grant = read_session_grant(self.session_path)
+            if grant is not None and grant.account_binding == self.binding:
+                raw = json.dumps({**document, "trader": self.trader()}).encode()
             self.backend.demo_state(raw)
             self._state_mtime = mtime
 

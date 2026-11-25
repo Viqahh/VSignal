@@ -104,5 +104,17 @@ terminal-disconnected alert (not opted in), an ongoing (non-test) alert on the h
 Installed a26c117, Markets4you: delivery approved without any session, no ID asked, host held the ID, one test message sent by MT5 22:23:53
 WIB and confirmed on the handset by the owner (OWNER_CONFIRMED, 22:25:07). This replaces the evidence the developer had relinked.
 
+The owner confirmed that the four automatic alerts of the 22:27 WIB Demo session (Auto Trading started, M15 and H1 monitoring started,
+broker data stale) arrived on the handset: live delivery beside Auto Trading.
+
+## Armed session 22:27 WIB: the single-EA execution defect (fixed)
+The 22:30 M15 candle was captured and refused EVIDENCE_NOT_FRESH; no decision, no intent, no order. Causes and fixes:
+1. The host waited 7 s for a book with `order_code`, which the hub can never write. Removed. The trader worker's own report (15 s, same
+   account, same terminal folder) travels with the book; without it the engine makes no intent (`TRADER_NOT_READY`) and the host hands over nothing.
+2. A pass that ended within the 3 s grace after a boundary slept 10 s past the due candle. The scheduler now counts the just-closed candle.
+3. `POLICY_ABSENT` from the first pass after a start stayed as a block after the approval arrived. It clears with the approval.
+The 5 s freshness limit, strategy and risk rules are unchanged. Chart marks (`VSignalMarks.mqh`): green/red arrows with M15/H1 are recorded
+BROKER_VERIFIED signals; gold marks and entry/TP/SL lines are the broker's own deals and positions. Drawn last by the hub, on change only.
+
 ## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
 Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.

@@ -44,10 +44,11 @@ LOGIN = "1004819123"  # masked ****123, as the fixture book reports
 
 
 def state(now, **changes):
-    """The fixture book as a terminal with the trader EA and a complete report writes it."""
+    """The fixture book as the one EA writes it, with a complete report."""
     book = plain_state(now, **changes)
-    book["ea"] = {"order_code": True, "notify_code": False, "notify_enabled": False,
-                  "terminal_push": False, "read_only": False, "algo_allowed": True}
+    # The hub writes the book, so it can never say order_code; the trader worker reports apart.
+    book["ea"] = {"order_code": False, "notify_code": False, "notify_enabled": False,
+                  "terminal_push": False, "read_only": True, "algo_allowed": True}
     book["symbol_spec"] = {**book["symbol_spec"], "margin_per_lot": "2000",
                            "sessions": "MON:0-86400;"}
     book.setdefault("margin_mode", 2)
@@ -699,11 +700,28 @@ def test_scheduler_cycle_to_risk_engine_to_demo_adapter(native, monkeypatch):
     view = journals["M15"].last_view()  # what a broker-first cycle stores with its verdict
     journals["M15"].save_view({**view, "market_data_provenance": "MT5_BROKER"})
 
-    outcome = pipeline._execute(
-        platform=native["store"], workspace=ws, journal=journals["M15"],
-        policy=policies["M15"], outbox=alerting.Outbox(native["store"].open), settings={},
-        user_id=native["user"], now=now, recorded=[],
-    )
+    def execute():
+        return pipeline._execute(
+            platform=native["store"], workspace=ws, journal=journals["M15"],
+            policy=policies["M15"], outbox=alerting.Outbox(native["store"].open), settings={},
+            user_id=native["user"], now=now, recorded=[],
+        )
+
+    # The hub's book alone never executes, and the candle is not spent on it.
+    assert execute()["state"] == "TRADER_NOT_READY"
+    assert ws.store().orders(10) == []
+    posted = []
+    backend = type("B", (), {"demo_state": lambda _s, raw: posted.append(json.loads(raw))})()
+    bridge = demo_terminal.TerminalBridge(backend, native["files"], BINDING, LOGIN,
+                                          session_path=native["ds"].host_grant_path())
+    one_ea(native["files"])
+    (native["files"] / "VSignalDemoState.json").write_text(json.dumps(state(now)))
+    begun = time.monotonic()
+    bridge.refresh_state()
+    assert time.monotonic() - begun < 1  # nothing is waited for
+    assert posted[0]["ea"]["order_code"] is False and posted[0]["trader"]["order_code"] is True
+    ws.write_demo_state(demo_bridge.DemoState.model_validate(posted[0]).model_dump(mode="json"))
+    outcome = execute()
 
     frame = outcome["timeframes"]["M15"]
     assert frame["state"] == "ATTEMPTED", outcome

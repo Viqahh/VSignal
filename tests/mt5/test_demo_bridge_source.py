@@ -95,7 +95,7 @@ def test_order_and_notification_code_are_never_one_build_and_binaries_match_thei
         assert word in head
     lines = [line.split() for line in (root / "ea-manifest.sha256").read_text().splitlines()]
     assert {name for _, name in lines} == {
-        "VSigDemoBridge.mq5", "VSignalHub.mqh", "VSigGoldAutoSnapshot.mq5", "VSignal.ex5",
+        "VSigDemoBridge.mq5", "VSignalHub.mqh", "VSignalMarks.mqh", "VSigGoldAutoSnapshot.mq5", "VSignal.ex5",
         "VSignalTrader.ex5", "VSignalNotifier.ex5", "VSignalCandles.ex5"}
     for wanted, name in lines:  # a source change without a rebuild fails here
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == wanted, name
@@ -110,6 +110,21 @@ def test_the_hub_holds_no_order_notification_or_network_call_and_opens_only_name
     assert body.index("if(!ours ||") < body.index("ChartOpen(")
     timer = HUB[HUB.index("void HubTimer()"):]
     assert timer.index("Identity()") < timer.index("ManageWorkers()")
+
+
+def test_marks_only_draw_and_come_last_so_nothing_waits_for_them():
+    marks = (Path(__file__).resolve().parents[2] / "mt5/VSignalMarks.mqh").read_text()
+    for call in ("OrderSend", "SendNotification", "WebRequest", "FileOpen", "Publish", "Sleep(",
+                 "EventChartCustom", "FileDelete", "FileMove"):
+        assert call not in marks
+    timer = HUB[HUB.index("void HubTimer()"):]
+    assert timer.index("ExportState()") < timer.index("Publish(") < timer.index("DrawMarks()")
+    # Trades are the broker's deals and positions alone; a signal is never one.
+    trades = marks[marks.index("void DrawTrades("):marks.index("void DrawMarks()")]
+    assert "HistoryDealGetTicket" in trades and "rows" not in trades
+    signals = marks[marks.index("void DrawSignals("):marks.index("void DrawTrades(")]
+    assert "bukan order" in signals and "clrGold" not in signals
+    assert 'Field(signals, "account_binding") != AccountBinding' in marks
 
 
 def test_each_worker_does_its_own_thing_only():

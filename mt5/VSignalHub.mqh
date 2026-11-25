@@ -1,6 +1,7 @@
 // The hub's own part: discovery before an account is bound, the workers afterwards.
 // No order, notification or network call. Workers are opened with ChartOpen and a template that
 // VSignal.app wrote; they get no permission this EA does not have.
+#include "VSignalMarks.mqh"
 
 const string WORKER_NAMES[4] = {"VSignalCandles","VSignalCandles","VSignalTrader","VSignalNotifier"};
 const string WORKER_KEYS[4] = {"m15","h1","trader","notifier"};
@@ -157,4 +158,5 @@ void HubTimer()
    Comment(ok ? "VSignal terhubung. Kendalikan dari aplikasi VSignal." : bound
            ? "VSignal: akun ini bukan akun Demo yang terdaftar, atau terminal belum tersambung."
            : "VSignal: lanjutkan pendaftaran di aplikasi VSignal.");
+   if(ok) DrawMarks();   // last, and only when something changed
 }

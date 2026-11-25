@@ -624,6 +624,7 @@ class DemoEa(BaseModel):
 class DemoState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ea: DemoEa | None = None
+    trader: DemoEa | None = None  # the trader worker's own fresh report, inside a Demo session
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     is_demo: bool
@@ -933,6 +934,12 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 or self._data.get("pending_orders_total") != 0
                 or self._data.get("positions_total") != 0):
                 raise ExecutionNotAuthorized("Demo UAT account is not bound and flat")
+
+    def trader_ready(self) -> bool:
+        """The trader worker said, with this very book, that it can execute. The hub never can."""
+        trader = self._data.get("trader") or {}
+        return (trader.get("order_code") is True and trader.get("notify_code") is False
+                and trader.get("algo_allowed") is True)
 
     def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
                    sl: Decimal, tp: Decimal, reference_price: Decimal | None = None,

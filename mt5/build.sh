@@ -17,7 +17,7 @@ build() {  # name source define...
   iconv -f UTF-16 -t UTF-8 "$name.log" | grep -E 'error|warning' | sed "s/^/$name: /"
   [[ -f "$name.ex5" ]] && iconv -f UTF-16 -t UTF-8 "$name.log" | grep -q 'Result: 0 errors, 0 warnings'
 }
-cp "$here/VSignalHub.mqh" .
+cp "$here/VSignalHub.mqh" "$here/VSignalMarks.mqh" .
 build VSignal VSigDemoBridge.mq5 VSIGNAL_HUB
 build VSignalTrader VSigDemoBridge.mq5 VSIGNAL_DEMO_ORDER_SEND
 build VSignalNotifier VSigDemoBridge.mq5 VSIGNAL_DEMO_MOBILE_SEND
@@ -30,4 +30,4 @@ done
 names=(VSignal VSignalTrader VSignalNotifier VSignalCandles)
 for name in $names; do cp "$name.ex5" "$here/$name.ex5"; done
 cd "$here"
-shasum -a 256 VSigDemoBridge.mq5 VSignalHub.mqh VSigGoldAutoSnapshot.mq5 ${names/%/.ex5} >ea-manifest.sha256
+shasum -a 256 VSigDemoBridge.mq5 VSignalHub.mqh VSignalMarks.mqh VSigGoldAutoSnapshot.mq5 ${names/%/.ex5} >ea-manifest.sha256

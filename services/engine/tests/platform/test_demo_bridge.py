@@ -1158,3 +1158,60 @@ def test_a_refused_book_still_lets_the_owners_delivery_grant_be_served(tmp_path)
         with pytest.raises(type(failure)):
             bridge.tick()
         assert len(passes) == served
+
+
+def test_the_trader_worker_speaks_for_itself_and_only_for_this_account(tmp_path):
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456")
+    good = {"order_code": True, "notify_code": False, "notify_enabled": False,
+            "terminal_push": True, "algo_allowed": True, "read_only": False}
+
+    def report(age=0, binding=BINDING, **changes):
+        (tmp_path / demo_terminal.TRADER_FILE).write_text(json.dumps({
+            "ea": {**good, **changes}, "account_binding": binding,
+            "read_at_utc": (NOW() - timedelta(seconds=age)).isoformat()}))
+        return bridge.trader()
+
+    assert bridge.trader() is None
+    assert report() == good
+    assert report(age=20) is None and report(binding="0" * 32) is None
+    assert report(order_code=False) is None and report(algo_allowed=False) is None
+    assert report(notify_code=True) is None
+
+
+def test_no_command_is_handed_over_without_a_trader_worker(tmp_path, monkeypatch):
+    written = []
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    monkeypatch.setattr(demo_terminal, "session_permits", lambda *_a: True)
+    monkeypatch.setattr(demo_terminal, "write_command", lambda *_a, **_k: written.append(1))
+    backend = type("B", (), {"demo_commands": lambda _s: {
+        "state": "READY", "commands": [{"request": {}}]}})()
+    bridge = demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456")
+    bridge.refresh_state = bridge._mobile_pass = lambda: None
+    bridge.sync_session = lambda: object()
+    for trader, count in ((None, 0), ({"order_code": True}, 1)):
+        bridge.hurry()
+        bridge.trader = lambda trader=trader: trader
+        bridge.tick()
+        assert len(written) == count
+
+
+def test_only_a_recorded_broker_verified_signal_is_drawn(tmp_path):
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.SIGNAL_FILE
+
+    def drawn(**changes):
+        bridge.draw("M15", {"cycle": {"cycle": "RECORDED", "verification": "BROKER_VERIFIED",
+                                      "direction": "SELL", "bar_open_utc": NOW().isoformat(),
+                                      **changes}, "decision": {"entry": "3472.01"}})
+        return path.read_text().split("\n")[1:-1] if path.exists() else []
+
+    for refused in ({"verification": "UNAVAILABLE"}, {"cycle": "DUPLICATE"}, {"direction": "NO_TRADE"}):
+        assert drawn(**refused) == []
+    bridge.draw("M15", {"state": "EVIDENCE_NOT_FRESH"})  # a stale capture never became a decision
+    assert not path.exists()
+    assert drawn()[0].endswith("|M15|SELL|3472.01")
+    for n in range(60):
+        drawn(bar_open_utc=(NOW() + timedelta(minutes=15 * n)).isoformat())
+    assert len(drawn()) == 40 and path.stat().st_size < 4096
+    path.write_text("account_binding=" + "0" * 32 + "\n1|M15|BUY|1\n")
+    assert len(drawn()) == 1  # another account's marks are never kept

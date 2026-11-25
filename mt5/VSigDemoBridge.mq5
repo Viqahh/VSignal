@@ -652,6 +652,7 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
 #ifdef VSIGNAL_HUB
+   ClearMarks();
    Comment("");
 #endif
 }

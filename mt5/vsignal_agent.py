@@ -496,12 +496,16 @@ class Pipeline:
             history = self.capture.history(timeframe)
             if self.terminal_bridge is not None:
                 try:
-                    self.terminal_bridge.refresh_state(current=True)
+                    self.terminal_bridge.refresh_state()
                 except CycleUnavailable:
                     raise
                 except (AgentError, OSError, ValueError) as failure:
                     raise CycleUnavailable(CAPTURE_FAILED, "demo.state.refresh") from failure
             observed = self.backend.observe(timeframe, capture, history)
+            if self.terminal_bridge is not None:
+                # A command this decision queued is delivered on this very pass.
+                self.terminal_bridge.hurry()
+                self.terminal_bridge.draw(timeframe, observed)
         else:
             observed = self.backend.observe(timeframe, capture)
         state = str(observed.get("state") or "")
