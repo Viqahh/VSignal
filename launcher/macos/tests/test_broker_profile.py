@@ -97,6 +97,8 @@ class Profiles(unittest.TestCase):
         self.assertIn("$PROFILE_ENV", function("start_agent"))
         for name in ("cmd_demo_start", "cmd_mobile_authorize"):
             self.assertIn("default_profile_only", function(name))
+        body = function("cmd_session_start")
+        self.assertLess(body.index("enroll_agent"), body.index("session_py start"))
         body = function("cmd_profile")
         self.assertLess(body.index("session_active"), body.index("active-profile"))
 
