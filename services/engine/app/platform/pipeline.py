@@ -24,13 +24,14 @@ re-derives a direction, and nothing here sends a real broker order.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from app.api.local_gold import check
 from app.local_gold import ApprovedPolicy, Journal, broker_freshness, completed_bar, period
-from app.local_gold_auto import auto_tick
+from app.local_gold_auto import auto_tick, candidate
 from app.local_gold_broker import (
     BrokerAdapter,
     BrokerUnavailable,
@@ -46,12 +47,13 @@ from app.local_gold_history import HistoryRefused, bootstrap, parse as parse_his
 from app.local_gold_exec import ExecStore
 from app.platform import alerts as alerting
 from app.platform import config
-from app.platform.alert_events import observed_cycle, record, sweep
+from app.platform.alert_events import broker_signal, observed_cycle, record, sweep
 from app.platform.identity import Store
 from app.platform.synthetic import PROVENANCE as SYNTHETIC_PROVENANCE
 from app.platform.synthetic import SyntheticMarketData
 from app.platform.workspace import Workspace, monitoring_enabled
 
+log = logging.getLogger(__name__)
 # What the deployment is allowed to use as a market-data source. Unset means
 # no analysis runs at all: a paid provider request is never made because a
 # request happened to arrive.
@@ -448,6 +450,17 @@ def observe(
 
     observed_cycle(journal, timeframe, bar, cycle, moment, outbox=outbox, user_id=user_id,
                    emit=emit)
+    if (cycle["cycle"] == "RECORDED" and cycle["verification"] == "BROKER_VERIFIED"
+        and source.provenance == "MT5_BROKER"
+        and alerting.opted_in(settings, "BROKER_SIGNAL_OBSERVED")):
+        # The same read-only revalidation an execution candidate meets: current
+        # candle, stored decision, evidence nonce, approval and freshness.
+        try:
+            offered, _, _ = candidate(journal, timeframe, moment, policy, broker_first=True)
+            if offered is not None:
+                broker_signal(offered, policy, timeframe, moment, emit)
+        except Exception as exc:  # noqa: BLE001 - an alert never breaks what it observes
+            log.warning("broker observation alert failed: %s", type(exc).__name__)
 
     # The execution pass judges freshness, the session and every risk gate
     # against the clock as it is *now*, not as it was when the request arrived:

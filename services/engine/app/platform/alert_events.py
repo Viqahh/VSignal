@@ -76,16 +76,20 @@ def record(
         recorded.append({"id": alert_id, "kind": kind, "delivery": delivery})
 
 
-def _finish(outbox, user_id, settings, alert_id, kind, subject, context, now) -> str:
+def _finish(outbox, user_id, settings, alert_id, kind, subject, context, now,
+            created: str | None = None) -> str:
     """Prepare for the handset, then mark recorded: a crash between repeats safely."""
     if (kind not in alerting.IN_APP_ONLY and settings.get("mobile:opted_in") == "ON"
-        and settings.get("mobile:id_hash")):
+        and settings.get("mobile:pairing_id")
+        # Recorded before this pairing existed: not meant for this handset.
+        and (created or now.isoformat()) >= settings.get("mobile:paired_at", "")):
         try:
             times = {name: datetime.fromisoformat(context[f"{name}_utc"])
                      for name in ("occurred", "expires") if context.get(f"{name}_utc")}
             alerting.MobileOutbox(outbox._connect).prepare(
                 user_id, alert_id, kind, subject, now, evidence=context.get("evidence"),
-                timeframe=context.get("timeframe"), **times,
+                timeframe=context.get("timeframe"),
+                pairing_id=settings["mobile:pairing_id"], **times,
             )
         except Exception as exc:  # noqa: BLE001 - push preparation never changes a trading outcome
             log.warning("mobile preparation failed: %s", type(exc).__name__)
@@ -115,8 +119,8 @@ def sweep(platform: Store, workspace: Workspace, now: datetime | None = None,
         def emit(**event) -> None:
             record(outbox, user_id=user_id, settings=settings, now=now, recorded=recorded, **event)
 
-        for alert_id, kind, subject, context in outbox.interrupted(user_id, now):
-            _finish(outbox, user_id, settings, alert_id, kind, subject, context, now)
+        for alert_id, kind, subject, context, created in outbox.interrupted(user_id, now):
+            _finish(outbox, user_id, settings, alert_id, kind, subject, context, now, created)
         ledger = workspace.store()
         _orders(ledger, now, emit)
         _limits(ledger, workspace, now, emit)
@@ -268,7 +272,8 @@ def _switches(platform, workspace, ledger, outbox, settings, now, emit) -> None:
                  detail=f"Automatic {timeframe} monitoring was switched off for this account. "
                         "No candle will be observed and no entry will be considered until it "
                         "is switched on again.")
-            alerting.MobileOutbox(platform.open).withdraw(user_id, "SIGNAL_ELIGIBLE", timeframe)
+            for kind in alerting.SIGNAL_KINDS:
+                alerting.MobileOutbox(platform.open).withdraw(user_id, kind, timeframe, now)
     for name, grant in (("monitoring", workspace.read_only_full_book_approval()),
                         ("Demo execution", workspace.demo_session_grant())):
         current = (grant is not None and grant.valid_from_utc <= now < grant.valid_until_utc)
@@ -302,6 +307,9 @@ def observed_cycle(journal, timeframe: str, bar: datetime, cycle: dict, now: dat
 
 
 def _observed_cycle(journal, timeframe, bar, cycle, now, outbox, user_id, emit) -> None:
+    # A newer candle completed: no earlier observation is current any more.
+    for kind in alerting.SIGNAL_KINDS:
+        alerting.MobileOutbox(outbox._connect).withdraw(user_id, kind, timeframe, now)
     history = [row for row in journal.cycle_history(120)
                if row["bar_open_utc"] != bar.isoformat()]
     missed = []
@@ -320,7 +328,6 @@ def _observed_cycle(journal, timeframe, bar, cycle, now, outbox, user_id, emit) 
     if (previous and previous["verification"] == "VERIFIED"
         and previous["direction"] in ("BUY", "SELL")):
         ended = datetime.fromisoformat(previous["bar_open_utc"]) + 2 * period(timeframe)
-        alerting.MobileOutbox(outbox._connect).withdraw(user_id, "SIGNAL_ELIGIBLE", timeframe)
         if now - ended <= LOOKBACK:
             emit(kind="SIGNAL_EXPIRED", timeframe=timeframe,
                  dedupe_key=f"signal-end:{timeframe}:{previous['bar_open_utc']}",
@@ -347,3 +354,26 @@ def _observed_cycle(journal, timeframe, bar, cycle, now, outbox, user_id, emit) 
              dedupe_key=f"no-trade:{timeframe}:{yesterday}",
              subject=f"{timeframe}: {len(quiet)} NO_TRADE candle(s) on {yesterday}",
              detail="A summary of recorded monitoring decisions. No action is implied.")
+
+
+def broker_signal(signal, policy, timeframe: str, now: datetime, emit) -> None:
+    """A broker-verified BUY/SELL observation. Monitoring only; PROPOSED, off.
+
+    `signal` is what the canonical decision path already offered for this
+    candle; nothing here decides a direction. It is not `SIGNAL_ELIGIBLE`, and
+    no execution gate reads alerts.
+    """
+    bar = signal.bar_open_utc
+    if (signal.verification != "BROKER_VERIFIED" or signal.direction not in ("BUY", "SELL")
+        or signal.timeframe != timeframe or now >= bar + 2 * period(timeframe)):
+        return
+    emit(kind="BROKER_SIGNAL_OBSERVED", timeframe=timeframe, evidence="MONITORING_ONLY",
+         dedupe_key=f"broker-signal:{policy.server}:{policy.symbol}:{timeframe}:{bar.isoformat()}",
+         subject=f"{policy.symbol} {timeframe} {signal.direction} teramati, bukan izin eksekusi",
+         detail=f"Keputusan {signal.direction} untuk candle {timeframe} yang selesai "
+                f"({bar.isoformat()}) terverifikasi dari data broker. Pemantauan saja: "
+                "bukan izin eksekusi dan tidak mengubah kelayakan order.",
+         context={"bar_open_utc": bar.isoformat(), "direction": signal.direction,
+                  "server": policy.server, "symbol": policy.symbol,
+                  "execution_authorized": False},
+         expires=bar + 2 * period(timeframe))

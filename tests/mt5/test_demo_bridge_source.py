@@ -74,8 +74,10 @@ def test_notification_path_is_separate_bounded_and_claimed_before_the_call():
     order = [body.index(text) for text in (
         "#ifndef VSIGNAL_DEMO_MOBILE_SEND", "!EnableMobileSend || !Identity()",
         'Field(body,"account_binding") != AccountBinding', "last_call < 7",
+        'key = id+"_"+attempt+"_"+pairing',
         'Publish("VSignalDemoMobileClaim.part"', "code = 90001", "TERMINAL_MQID",
         "SendNotification(message)", 'Publish("VSignalDemoMobileReceipt.part"')]
     assert order == sorted(order)
+    assert "!Hex(pairing, 32)" in body and 'pairing_id="+pairing' in body
     orders = SOURCE[SOURCE.index("void ProcessCommand()"):SOURCE.index("void ProcessMobile()")]
     assert "MOBILE" not in orders.upper()

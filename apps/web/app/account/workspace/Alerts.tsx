@@ -10,7 +10,7 @@ import { Confirm, Field, input, Note, Panel, secondary, Select } from "./parts";
 
 type Kind = (typeof ALERT_KINDS)[number];
 const GROUPS: { id: string; title: string; kinds: readonly Kind[] }[] = [
-  { id: "signal", title: "Sinyal", kinds: ["SIGNAL_ELIGIBLE", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY"] },
+  { id: "signal", title: "Sinyal", kinds: ["SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY"] },
   { id: "monitoring", title: "Pemantauan", kinds: ["MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED",
     "MONITORING_RECOVERED", "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED"] },
   { id: "execution", title: "Eksekusi", kinds: ["EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",
@@ -87,18 +87,19 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
               <legend className="mb-1 text-xs font-semibold text-secondary-foreground">{item.title}</legend>
               {item.kinds.map((kind) => {
                 const on = alerts.opted_in.includes(kind);
+                const proposed = alerts.proposed?.includes(kind) ?? false;
                 return (
                   <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border text-sm">
-                    <span className="flex-1">{label(kind)}</span>
-                    <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={on} disabled={busy}
+                    <span className="flex-1">{label(kind)}{proposed && <span className="block text-xs text-secondary-foreground">Menunggu persetujuan pemilik atas perubahan kontrak</span>}</span>
+                    <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={on} disabled={busy || proposed}
                       onChange={() => act("alerts-opt", { kind, enabled: !on },
                         `Pencatatan "${label(kind)}" ${on ? "dimatikan" : "diaktifkan"}.`)} />
                   </label>
                 );
               })}
               {item.id === "signal" && <p className="mt-2 text-xs text-secondary-foreground">
-                Peringatan sinyal hanya untuk keputusan berstatus Terverifikasi. Status Terverifikasi broker hanya untuk
-                pemantauan dan tidak membuat peringatan BUY/SELL. Ringkasan NO_TRADE hanya di aplikasi.
+                Sinyal memenuhi syarat hanya untuk keputusan berstatus Terverifikasi. Pengamatan broker bersifat pemantauan
+                saja: bukan izin eksekusi, dan belum aktif. Ringkasan NO_TRADE hanya di aplikasi.
               </p>}
             </fieldset>
           ))}
@@ -141,11 +142,11 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
               </li>
             ))}
           </ul>
-          {test && <p className="mt-3 text-sm">Uji terakhir {wib(test.created_utc)} WIB: {label(test.state)}.</p>}
+          {test && <p className="mt-3 text-sm">Uji terakhir {wib(test.created_utc)} WIB: {label(test.state)}{test.current_pairing ? "" : " (perangkat sebelumnya)"}.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || !readiness.can_test} aria-describedby="mobile-test-note"
               onClick={() => setAsk("test")}>Kirim pesan uji</button>
-            {test?.state === "TERMINAL_ACCEPTED_UNVERIFIED" && <button type="button" className={secondary} disabled={busy}
+            {test?.state === "TERMINAL_ACCEPTED_UNVERIFIED" && test.current_pairing && <button type="button" className={secondary} disabled={busy}
               onClick={() => act("alerts-mobile-confirm", { alert_id: test.alert_id }, "Penerimaan di ponsel dicatat.")}>
               Pesan uji tampil di ponsel saya</button>}
           </div>
@@ -177,8 +178,8 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
                 <span className={`min-w-0 break-words ${alert.read_utc ? "" : "font-semibold"}`}>{label(alert.kind)}</span>
                 {!alert.read_utc && <span className="text-xs text-primary">Baru</span>}
               </div>
-              <p className="mt-1 break-words" lang="en">{alert.subject}</p>
-              <p className="mt-1 break-words text-secondary-foreground" lang="en">{alert.detail}</p>
+              <p className="mt-1 break-words" lang={alert.kind === "BROKER_SIGNAL_OBSERVED" ? "id" : "en"}>{alert.subject}</p>
+              <p className="mt-1 break-words text-secondary-foreground" lang={alert.kind === "BROKER_SIGNAL_OBSERVED" ? "id" : "en"}>{alert.detail}</p>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-secondary-foreground">{wib(alert.context?.occurred_utc ?? alert.created_utc)} WIB · {label(alert.delivery)}
                   {alert.mobile_state ? ` · Ponsel: ${label(alert.mobile_state)}` : ""}{alert.last_error ? ` · ${alert.last_error}` : ""}</p>
@@ -202,7 +203,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
         <p>Satu pesan tanpa data akun atau order akan diserahkan ke terminal yang terikat.</p></Confirm>}
       {ask === "revoke" && <Confirm title="Hapus MetaQuotes ID?" action="Hapus" onCancel={() => setAsk(null)}
         onConfirm={() => { setAsk(null); onMobile(false); }}>
-        <p>Pesan yang ditahan dibatalkan dan bukti penerimaan dihapus. Riwayat peringatan di aplikasi tetap ada.</p></Confirm>}
+        <p>Pesan yang masih ditahan dibatalkan dan bukti penerimaan tidak berlaku lagi. Pesan yang sudah diserahkan ke terminal tidak dapat ditarik; hasilnya tetap dicatat. Riwayat peringatan di aplikasi tetap ada.</p></Confirm>}
     </div>
   );
 }

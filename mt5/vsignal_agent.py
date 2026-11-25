@@ -242,13 +242,17 @@ class Backend:
     def demo_state(self, raw: bytes) -> dict:
         return self._send(f"{AGENT_ROUTE}/demo/state", raw)
 
-    def mobile_pending(self) -> dict:
-        return self._get("mobile/pending")
+    def mobile_status(self) -> dict:
+        return self._get("mobile/status")
 
-    def mobile_receipt(self, alert_id: int, accepted: bool, attempt: int, code: int) -> dict:
-        return self._call(f"{AGENT_ROUTE}/mobile/receipt",
-                          {"alert_id": alert_id, "accepted": accepted,
-                           "attempt": attempt, "code": code})
+    def mobile_lease(self, pairing_id: str) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/lease", {"pairing_id": pairing_id})
+
+    def mobile_validate(self, document: dict) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/validate", document)
+
+    def mobile_receipt(self, document: dict) -> dict:
+        return self._call(f"{AGENT_ROUTE}/mobile/receipt", document)
 
 
 def _refusal(status: int, detail: str) -> CycleUnavailable:

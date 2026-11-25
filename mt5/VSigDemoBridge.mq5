@@ -441,16 +441,17 @@ void ProcessMobile()
    FileClose(file);
    string id = Field(body,"alert_id");
    string attempt = Field(body,"attempt");
+   string pairing = Field(body,"pairing_id");
    string message = Field(body,"message");
    if(StringLen(id) < 1 || StringLen(id) > 12 || (long)StringToInteger(id) <= 0
       || (attempt != "1" && attempt != "2" && attempt != "3")
-      || Field(body,"account_binding") != AccountBinding
+      || !Hex(pairing, 32) || Field(body,"account_binding") != AccountBinding
       || StringLen(message) < 1 || StringLen(message) > 160
       || StringFind(message,"VSignal") != 0) return;
    // SendNotification allows 10 calls a minute: one per two timer passes at most.
    static datetime last_call = 0;
    if(TimeLocal() - last_call < 7) return;
-   string key = id+"_"+attempt;
+   string key = id+"_"+attempt+"_"+pairing;
    string claim = "VSignalDemoMobileClaim_"+key+".txt";
    if(FileIsExist(claim) || FileIsExist("VSignalDemoMobileReceipt_"+key+".txt")) return;
    // Claim before the call. A crash strands one message, never repeats it.
@@ -467,7 +468,7 @@ void ProcessMobile()
       accepted = SendNotification(message);
       if(!accepted) code = GetLastError();
    }
-   string receipt = "alert_id="+id+"\r\nattempt="+attempt+"\r\naccepted="
+   string receipt = "alert_id="+id+"\r\nattempt="+attempt+"\r\npairing_id="+pairing+"\r\naccepted="
                     +(accepted ? "1" : "0")+"\r\ncode="+IntegerToString(code)+"\r\n";
    Publish("VSignalDemoMobileReceipt.part", "VSignalDemoMobileReceipt_"+key+".txt", receipt);
 #endif

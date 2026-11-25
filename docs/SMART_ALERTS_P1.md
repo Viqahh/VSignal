@@ -42,14 +42,24 @@ from what), `api/platform.py` (`/alerts/*`, `/agent/mobile/*`), `mt5/demo_termin
   repeating conditions. Official limit: 255 characters, 2 calls/s, 10 calls/min, may be disabled when exceeded;
   `true` means sent from the terminal ([SendNotification](https://www.mql5.com/en/docs/network/sendnotification),
   [error codes](https://www.mql5.com/en/docs/constants/errorswarnings/errorcodes), read 25 Nov 2026). Message cap: 160.
-- Only the paired, reporting host of the same account receives or answers. Until the owner confirms a test on the
-  handset, only a test may leave. Revoking or re-pairing withdraws held messages and that confirmation.
+- Only the paired, reporting host of the same account receives. Until the owner confirms a test on the handset, only a
+  test may leave.
+- Every pairing is a new random generation. Queued rows, hand-overs, local files, EA claims, receipts and the owner's
+  confirmation carry it; an earlier generation can never lease, be offered, or prove the present one. Re-pairing the same
+  ID is a new generation. Pairings saved before this change have none and must be made again.
+- Authorization, host, generation, category and timeframe are read in the transaction that leases. Turning a choice off
+  withdraws held messages at once; turning it on again revives none.
+- Host: `status` and `validate` lease nothing; `lease` is asked only when no local message exists. Each message is validated
+  right before the terminal can see it and on every pass after. A host that finds it refused before that reports 90002
+  (certainly not sent). After that point **it cannot be recalled**: the file is removed, the outcome stays unknown
+  until a receipt settles it, and the page says so. The EA may still read a file for up to one 15 s host pass.
+- A receipt the account cannot own, or of an older format, is kept as `.refused` evidence and blocks nothing.
 - No notification code path reaches an order path (tested). Failure reasons carry type names, never messages or IDs.
 
 ## Known limits
-- **Broker-first signals raise no BUY/SELL alert.** The accepted contract (`GOLD_BROKER_FIRST.md`) lets `BROKER_VERIFIED`
-  monitor only. The installed runtime is broker-first, so `SIGNAL_ELIGIBLE` will not fire there. Owner decision;
-  nothing was widened.
+- **Broker-first signals raise no BUY/SELL alert today.** The accepted contract lets `BROKER_VERIFIED` monitor only and the
+  installed runtime is broker-first, so `SIGNAL_ELIGIBLE` will not fire there. A separate monitoring-only kind is prepared
+  and closed: `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`, for owner approval.
 - Events are recorded when the host or the owner's page asks. With both silent (cutoff stopped the agent, page closed)
   an event is recorded at the next request, and its handset message has usually expired. Background watching is P4.
 - A missed-candle gap may include market closure: no session calendar exists. Position limits count VSignal's own ledger.
@@ -62,6 +72,9 @@ from what), `api/platform.py` (`/alerts/*`, `/agent/mobile/*`), `mt5/demo_termin
   untouched base `f12d520` (1173 passed): the three older engine tests and two run-order mt5 tests of row 15.
 - Web: typecheck, lint (one existing warning), 866 unit tests, webpack production build, 12 browser journeys against a
   real engine on a throwaway synthetic deployment, axe on the tab, overflow on it at 375/768/1440 px.
+- Review corrections: both defects reproduced on `8ab6f85` first (an old pairing's receipt made the new one READY; an
+  opted-out message was leased). After: 209 targeted engine/host tests pass, 1 known
+  baseline failure (`test_broker_history_multiwindow…`); 61 targeted web tests, 3 browser journeys. Full suites not repeated.
 - Send gates were opened only inside tests, against stand-ins. No terminal, runtime, collector, policy or research file
   was touched. MetaEditor was not run.
 
@@ -87,21 +100,26 @@ Steps
 2. Owner presses **Kirim pesan uji** once. Expected text: `VSignal · MOBILE TEST · TEST · Notification test · dd/mm hh:mm WIB`.
 3. Evidence of the provider's answer: receipt file relayed, state `TERMINAL_ACCEPTED_UNVERIFIED`, terminal Journal line.
    4517/4518 retries at most twice; any other answer ends the test.
-4. Owner checks the handset. Only if the message is visible: press **Pesan uji tampil di ponsel saya**. Record
+4. Before confirming, check the page shows this test without "(perangkat sebelumnya)". Owner checks the handset. Only if the message is visible: press **Pesan uji tampil di ponsel saya**. Record
    `OWNER_CONFIRMED`, time, masked suffix and a redacted photo. This is the only step that proves receipt.
 5. Nothing further is sent: confirm only one row left the queue, then revoke at once.
 
 Stop at once on a second message, an unexpected kind, an order or position change, or a wrong handset.
 
 Revocation and rollback: **Hapus ID**; remove `VSIGNAL_MT5_MOBILE_ID`; detach the EA and restore the previous `.ex5`; end the
-session; restore the previous release; confirm the `VSignalDemoMobile*` files are gone or archived, both flags are False,
+session; restore the previous release; confirm the `VSignalDemoMobile*` files (including `.refused`) are gone or archived, both flags are False,
 kill ON, execution DISABLED, no grants, zero orders and intents. Claim and receipt files are evidence: archive, then delete.
 
 Pass: one accepted answer, one owner-confirmed message, trading state identical before and after, revocation verified.
 
 ## Owner actions left
-1. Review and merge the PR. 2. Decide whether broker-first decisions may raise signal alerts (a contract change).
+1. Review and merge the PR. 2. Approve or decline `BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`.
 3. Authorize a runtime refresh. 4. Authorize the UAT above. 5. Provide the P2 requirements.
+
+## Integration with parallel research (PR 100)
+Trial merge with `16960e9` conflicts only in `CURRENT_PHASE.md` and `ADAPTIVE_MVP_CHECKPOINT.md` (both add entries).
+Whichever merges second must keep **both** sides: PR 100's data-integrity disclosures, research roadmap and row edits in full,
+plus row 18, the P1-P6 table and the Markets4you / USD 1,000 Demo requirement from here. No code conflicts.
 
 ## Product Development roadmap
 See `ADAPTIVE_MVP_CHECKPOINT.md`.

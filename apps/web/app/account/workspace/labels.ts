@@ -31,6 +31,7 @@ const LABELS: Record<string, string> = {
   EXECUTION_FILLED: "Order terisi", EXECUTION_REJECTED: "Order ditolak",
   POSITION_CLOSED_TARGET: "Posisi ditutup di target", POSITION_CLOSED_STOP: "Posisi ditutup di stop",
   RISK_LIMIT_REACHED: "Batas risiko tercapai", KILL_SWITCH_ENGAGED: "Penghentian darurat aktif",
+  BROKER_SIGNAL_OBSERVED: "Pengamatan BUY/SELL broker (pemantauan saja)", MONITORING_ONLY: "Pemantauan saja, bukan izin eksekusi",
   SIGNAL_EXPIRED: "Sinyal berakhir", NO_TRADE_SUMMARY: "Ringkasan NO_TRADE harian",
   MONITORING_STARTED: "Pemantauan dimulai", MONITORING_RECOVERED: "Pemantauan pulih",
   CANDLE_MISSED: "Candle terlewat", BROKER_DATA_STALE: "Data broker tidak segar",

@@ -259,7 +259,8 @@ describe("account console", () => {
       timeframes: { M15: true, H1: false },
       readiness: { state: "DISABLED", can_test: false, handset_verified_at: null, host: "mac", gates: [
         { code: "ENGINE_AUTHORIZED", state: "BLOCK" }, { code: "EA_READY", state: "UNKNOWN" }] },
-      last_test: null,
+      proposed: ["BROKER_SIGNAL_OBSERVED"],
+      last_test: { alert_id: 9, state: "TERMINAL_ACCEPTED_UNVERIFIED", created_utc: "2026-11-25T03:00:00+00:00", current_pairing: false },
     } })));
     render(<AccountConsole />);
     await screen.findByRole("heading", { name: "Gold Monitor" });
@@ -267,8 +268,11 @@ describe("account console", () => {
     expect(screen.getByRole("button", { name: "Kirim pesan uji" })).toHaveProperty("disabled", true);
     expect(screen.getByText(/Tidak ada pesan yang keluar dari host ini/)).toBeTruthy();
     expect(screen.getByText(/memerlukan UAT terkontrol/)).toBeTruthy();
+    // A test of an earlier device cannot be confirmed, and a proposed kind cannot be switched on.
+    expect(screen.queryByRole("button", { name: /tampil di ponsel saya/ })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Pengamatan BUY\/SELL broker/ })).toHaveProperty("disabled", true);
     expect(screen.getAllByText("Simulasi").length).toBeGreaterThan(0);
-    expect(screen.getByText(/belum terbukti sampai di ponsel/)).toBeTruthy();
+    expect(screen.getAllByText(/belum terbukti sampai di ponsel/).length).toBeGreaterThan(0);
     expect(screen.getByRole("checkbox", { name: "Peringatan H1" })).toHaveProperty("checked", false);
     fireEvent.change(screen.getByLabelText("Timeframe peringatan"), { target: { value: "H1" } });
     expect(screen.queryByText("M15 capture is not fresh")).toBeNull();

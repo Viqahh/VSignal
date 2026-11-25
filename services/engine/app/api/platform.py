@@ -454,7 +454,7 @@ def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
     """
     store, principal = _session(request)
     user_id = principal.user_id
-    values = {"id_hash": "", "id_suffix": "", "agent_id": "", "verified_at": ""}
+    values = None
     if body.enabled:
         if body.metaquotes_id is None:
             raise HTTPException(422, "MetaQuotes ID required")
@@ -463,19 +463,15 @@ def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
         if body.agent_id is not None and body.agent_id not in hosts:
             raise HTTPException(422, "unknown host")
         try:
-            values["id_hash"], values["id_suffix"] = alerting.mobile_id_record(body.metaquotes_id)
+            fingerprint, suffix = alerting.mobile_id_record(body.metaquotes_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         # One host is unambiguous; with several, the user names one.
-        values["agent_id"] = body.agent_id or (hosts[0] if len(hosts) == 1 else "")
-    # Off first: a request that stops half way leaves nothing sendable.
-    store.set_setting(user_id, "mobile:opted_in", "OFF")
-    alerting.MobileOutbox(store.open).revoke(user_id)
-    for name, value in values.items():
-        store.set_setting(user_id, f"mobile:{name}", value)
-    if body.enabled:
-        store.set_setting(user_id, "mobile:opted_in", "ON")
-    return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF"}
+        values = {"id_hash": fingerprint, "id_suffix": suffix,
+                  "agent_id": body.agent_id or (hosts[0] if len(hosts) == 1 else "")}
+    in_flight = alerting.MobileOutbox(store.open).pair(user_id, values, _now())
+    return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF",
+            "in_flight_not_recallable": in_flight}
 
 
 @router.post("/alerts/mobile/test")
@@ -505,9 +501,9 @@ def mobile_test(request: Request) -> dict:
 def mobile_confirm(request: Request, body: MobileConfirmRequest) -> dict:
     """The owner's statement that the terminal-accepted test reached the handset."""
     store, principal = _session(request)
-    if not alerting.MobileOutbox(store.open).confirm_test(principal.user_id, body.alert_id):
-        raise HTTPException(409, "no terminal-accepted test to confirm")
-    store.set_setting(principal.user_id, "mobile:verified_at", _now().isoformat())
+    if not alerting.MobileOutbox(store.open).confirm_test(
+        principal.user_id, body.alert_id, _now()):
+        raise HTTPException(409, "no terminal-accepted test of this pairing to confirm")
     return {"state": "OWNER_CONFIRMED", "handset_confirmed": True}
 
 
@@ -517,11 +513,14 @@ def opt_alert(request: Request, body: AlertOptRequest) -> dict:
     store, principal = _session(request)
     if body.kind not in alerting.OPTABLE:
         raise HTTPException(422, "unknown alert kind")
+    if body.kind == "BROKER_SIGNAL_OBSERVED" and not alerting.BROKER_SIGNAL_ALERT_APPROVED:
+        raise HTTPException(409, "this alert awaits the owner's contract approval")
     if body.enabled and not alerting.opted_in(store.settings(principal.user_id), body.kind):
         store.set_setting(principal.user_id, f"alert_since:{body.kind}", _now().isoformat())
     store.set_setting(
         principal.user_id, f"alert:{body.kind}", "ON" if body.enabled else "OFF"
     )
+    alerting.MobileOutbox(store.open).enforce(principal.user_id)
     return {"kind": body.kind, "enabled": body.enabled, "channel": alerting.OUTBOX,
             "delivery_note": (
                 "Alerts are recorded in this account's outbox. No push, email or webhook "
@@ -535,6 +534,7 @@ def opt_timeframe(request: Request, body: AlertTimeframeRequest) -> dict:
     store, principal = _session(request)
     store.set_setting(principal.user_id, f"alert_tf:{body.timeframe}",
                       "ON" if body.enabled else "OFF")
+    alerting.MobileOutbox(store.open).enforce(principal.user_id)
     return {"timeframe": body.timeframe, "enabled": body.enabled}
 
 
@@ -1540,40 +1540,62 @@ async def agent_demo_state(request: Request) -> dict:
             "notes": notes[:20]}
 
 
-@router.get("/agent/mobile/pending")
-def agent_mobile_pending(request: Request) -> dict:
-    """At most one current message, only for the paired host of an authorized account."""
+@router.get("/agent/mobile/status")
+def agent_mobile_status(request: Request) -> dict:
+    """Whether this host serves the present pairing. It leases nothing."""
     store, principal = _agent(request)
-    now = _now()
     settings = store.settings(principal.user_id)
-    ready = alerting.mobile_readiness(settings, store.agents(principal.user_id, now))
+    ready = alerting.mobile_readiness(settings, store.agents(principal.user_id, _now()))
     if not ready["can_test"] or settings.get("mobile:agent_id") != principal.agent_id:
-        return {"state": "DISABLED", "alerts": []}
-    # Until the owner has seen a test on the handset, only a test may leave.
+        return {"state": "DISABLED"}
     return {"state": "READY", "id_hash": settings["mobile:id_hash"],
-            "alerts": alerting.MobileOutbox(store.open).lease(
-                principal.user_id, principal.agent_id, now,
-                test_only=ready["state"] != "READY")}
+            "pairing_id": settings["mobile:pairing_id"]}
 
 
-class MobileReceiptRequest(BaseModel):
+class MobileLeaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    pairing_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/agent/mobile/lease")
+def agent_mobile_lease(request: Request, body: MobileLeaseRequest) -> dict:
+    """At most one current message. Before a confirmed test, only a test may leave."""
+    store, principal = _agent(request)
+    return {"alerts": alerting.MobileOutbox(store.open).lease(
+        principal.user_id, principal.agent_id, body.pairing_id, _now())}
+
+
+class MobileValidateRequest(MobileLeaseRequest):
     alert_id: int = Field(gt=0)
+    attempt: int = Field(ge=1, le=alerting.MOBILE_MAX_ATTEMPTS)
+
+
+@router.post("/agent/mobile/validate")
+def agent_mobile_validate(request: Request, body: MobileValidateRequest) -> dict:
+    """May this exact message still be offered to the terminal? It leases nothing."""
+    store, principal = _agent(request)
+    return {"valid": alerting.MobileOutbox(store.open).valid(
+        principal.user_id, principal.agent_id, body.pairing_id, body.alert_id, body.attempt,
+        _now())}
+
+
+class MobileReceiptRequest(MobileValidateRequest):
     accepted: bool
-    attempt: int = Field(default=1, ge=1, le=alerting.MOBILE_MAX_ATTEMPTS)
     code: int = Field(default=0, ge=0, le=99999)
 
 
 @router.post("/agent/mobile/receipt")
 def agent_mobile_receipt(request: Request, body: MobileReceiptRequest) -> dict:
+    """Record the terminal's answer. One this account cannot own is refused by name,
+    so the host can set it aside instead of repeating it."""
     store, principal = _agent(request)
     try:
         state = alerting.MobileOutbox(store.open).receipt(
             principal.user_id, principal.agent_id, body.alert_id, body.accepted, _now(),
-            attempt=body.attempt, code=body.code,
+            pairing_id=body.pairing_id, attempt=body.attempt, code=body.code,
         )
-    except ValueError as exc:
-        raise HTTPException(422, "invalid mobile receipt") from exc
+    except ValueError:
+        state = "REFUSED"
     return {"state": state, "handset_confirmed": False}
 
 
@@ -2045,6 +2067,8 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             ),
             "timeframes": {frame: alerting.timeframe_on(settings, frame) for frame in TIMEFRAMES},
             "readiness": alerting.mobile_readiness(settings, agents),
+            "proposed": ([] if alerting.BROKER_SIGNAL_ALERT_APPROVED
+                         else ["BROKER_SIGNAL_OBSERVED"]),
             "last_test": alerting.MobileOutbox(store.open).last_test(principal.user_id),
             "mobile": {
                 "enabled": settings.get("mobile:opted_in") == "ON",

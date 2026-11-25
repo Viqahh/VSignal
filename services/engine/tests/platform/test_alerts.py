@@ -210,9 +210,9 @@ def test_mobile_terminal_failure_is_recorded_once_without_order_retry(account, m
     assert account.observe().status_code == 200
     pending = _pending(account)
     assert pending["state"] == "READY" and len(pending["alerts"]) == 1
-    alert_id = pending["alerts"][0]["alert_id"]
+    row = pending["alerts"][0]
     for _ in range(2):  # a repeated answer is the same answer
-        assert _answer(account, alert_id, False, code=4515).json()["state"] == "FAILED_NO_RETRY"
+        assert _answer(account, row, False, code=4515).json()["state"] == "FAILED_NO_RETRY"
     assert _pending(account)["alerts"] == []
     assert len([row for row in account.dashboard()["execution"]["orders"]
                 if row["status"] == "OPEN"]) == 1
@@ -343,19 +343,47 @@ def test_a_silent_host_raises_nothing_while_the_account_is_not_monitoring(accoun
 # --- handset delivery: every external step below is the test's own stand-in ----
 
 
-def _pending(account, **headers) -> dict:
-    return account.client.get("/api/platform/agent/mobile/pending",
-                              headers={**account.agent_headers(), **headers}).json()
-
-
-def _answer(account, alert_id, accepted, **extra):
-    return account.client.post(
-        "/api/platform/agent/mobile/receipt",
-        json={"alert_id": alert_id, "accepted": accepted, **extra},
+def _agent(account, path, body=None):
+    return account.client.request(
+        "GET" if body is None else "POST", f"/api/platform/agent/mobile/{path}", json=body,
         headers=account.agent_headers())
 
 
-def _paired_and_verified(account, monkeypatch) -> int:
+def _pending(account) -> dict:
+    """Status, then a lease: what the host does when it holds no message."""
+    status = _agent(account, "status").json()
+    if status["state"] != "READY":
+        return {**status, "alerts": []}
+    return {**status, **_agent(account, "lease", {"pairing_id": status["pairing_id"]}).json()}
+
+
+def _answer(account, row, accepted, **extra):
+    return _agent(account, "receipt", {
+        **{name: row[name] for name in ("alert_id", "attempt", "pairing_id")},
+        "accepted": accepted, **extra})
+
+
+def _valid(account, row) -> bool:
+    return _agent(account, "validate", {
+        name: row[name] for name in ("alert_id", "attempt", "pairing_id")}).json()["valid"]
+
+
+def _queue(connect, user="u", agent="a"):
+    """A queue whose account is paired, confirmed and opted in, with sending stubbed on."""
+    queue = MobileOutbox(connect)
+    pairing = "ab" * 16
+    with connect() as db:
+        db.execute("INSERT INTO agents (id, user_id, label, device_id, token_hash, created) "
+                   "VALUES (?, ?, 'host', 'device', 'hash', '')", (agent, user))
+    queue.pair(user, {"id_hash": "x", "agent_id": agent}, datetime.now(UTC))
+    with connect() as db:
+        db.executemany("INSERT OR REPLACE INTO user_settings VALUES (?, ?, ?)", [
+            (user, "mobile:pairing_id", pairing), (user, "mobile:verified_pairing", pairing),
+            *[(user, f"alert:{kind}", "ON") for kind in KINDS]])
+    return queue, pairing
+
+
+def _paired_and_verified(account, monkeypatch) -> dict:
     from app.platform import alerts as mobile
 
     monkeypatch.setattr(mobile, "MOBILE_SEND_AUTHORIZED", True)
@@ -367,13 +395,13 @@ def _paired_and_verified(account, monkeypatch) -> int:
     assert test["message"].startswith("VSignal · MOBILE TEST · TEST · Notification test")
     assert account.post("/alerts/mobile/confirm",
                         {"alert_id": test["alert_id"]}).status_code == 409
-    accepted = _answer(account, test["alert_id"], True).json()
+    accepted = _answer(account, test, True).json()
     assert accepted == {"state": "TERMINAL_ACCEPTED_UNVERIFIED", "handset_confirmed": False}
     assert account.dashboard()["alerts"]["readiness"]["handset_verified_at"] is None
     assert account.post("/alerts/mobile/confirm",
                         {"alert_id": test["alert_id"]}).status_code == 200
     assert account.dashboard()["alerts"]["readiness"]["state"] == "READY"
-    return test["alert_id"]
+    return test
 
 
 def test_sending_is_refused_with_reasons_while_unauthorized(account):
@@ -408,14 +436,14 @@ def test_revocation_and_a_new_pairing_withdraw_everything(account, monkeypatch):
     account.monitor("M15")
     account.enroll_agent()
     account.opt_in("SIGNAL_ELIGIBLE")
-    test_id = _paired_and_verified(account, monkeypatch)
+    test = _paired_and_verified(account, monkeypatch)
     account.observe()
     account.post("/alerts/mobile", {"enabled": False})
     assert _pending(account) == {"state": "DISABLED", "alerts": []}
     account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": "WXYZ9876"})
     assert _pending(account)["alerts"] == []
     assert account.dashboard()["alerts"]["readiness"]["handset_verified_at"] is None
-    assert account.post("/alerts/mobile/confirm", {"alert_id": test_id}).status_code == 409
+    assert account.post("/alerts/mobile/confirm", {"alert_id": test["alert_id"]}).status_code == 409
 
 
 def test_another_account_and_another_host_cannot_receive_or_answer(
@@ -423,14 +451,15 @@ def test_another_account_and_another_host_cannot_receive_or_answer(
 ):
     account.enroll_agent()
     second_account.enroll_agent()
-    test_id = _paired_and_verified(account, monkeypatch)
+    test = _paired_and_verified(account, monkeypatch)
     second_account.heartbeat()
     assert _pending(second_account)["state"] == "DISABLED"
-    assert _answer(second_account, test_id, True).status_code == 422
+    assert _answer(second_account, test, True).json()["state"] == "REFUSED"
+    assert not _valid(second_account, test)
     agent = account.dashboard()["agents"][0]["agent_id"]
     assert second_account.post("/alerts/mobile", {
         "enabled": True, "metaquotes_id": "ABCD1234", "agent_id": agent}).status_code == 422
-    assert second_account.post("/alerts/read", {"ids": [test_id], "read": True}).json() == {
+    assert second_account.post("/alerts/read", {"ids": [test["alert_id"]], "read": True}).json() == {
         "changed": 0}
     # A revoked host closes delivery for the account that owned it.
     account.post("/agents/revoke", {"agent_id": agent})
@@ -633,47 +662,50 @@ def test_a_repeated_candle_is_not_reported_as_degraded(account):
     assert account.get("/alerts").json()["alerts"] == []
 
 
-def test_stale_ambiguous_and_retryable_messages(outbox: Outbox):
-    queue = MobileOutbox(outbox._connect)
+def test_stale_ambiguous_and_retryable_messages(outbox: Outbox, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    queue, pairing = _queue(outbox._connect)
     now = datetime.now(UTC)
     # Stale: a signal whose candle has passed, or an event found late, never leaves.
-    assert queue.prepare("u", 1, "SIGNAL_ELIGIBLE", "M15 BUY", now,
+    assert queue.prepare("u", 1, "SIGNAL_ELIGIBLE", "M15 BUY", now, pairing_id=pairing,
                          expires=now - timedelta(seconds=1)) == "EXPIRED"
-    assert queue.prepare("u", 2, "EXECUTION_FILLED", "M15 BUY", now,
+    assert queue.prepare("u", 2, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing,
                          occurred=now - timedelta(hours=1)) == "EXPIRED"
-    assert queue.prepare("u", 3, "SIGNAL_ELIGIBLE", "M15 BUY", now,
+    assert queue.prepare("u", 3, "SIGNAL_ELIGIBLE", "M15 BUY", now, pairing_id=pairing,
                          expires=now + timedelta(minutes=2)) == "HELD"
-    assert queue.lease("u", "a", now + timedelta(minutes=2), test_only=False) == []
+    assert queue.lease("u", "a", pairing, now + timedelta(minutes=2)) == []
     # A row from before expiry existed is never treated as current.
     with outbox._connect() as db:
         db.execute("INSERT INTO mobile_prepared (user_id, alert_id, created_utc, message, state) "
                    "VALUES ('u', 4, ?, 'VSignal · old', 'HELD')", (now.isoformat(),))
-    assert queue.lease("u", "a", now, test_only=False) == []
+    assert queue.lease("u", "a", pairing, now) == []
     # Critical first; one in flight; a lost answer is unknown and is never sent again.
-    queue.prepare("u", 5, "EXECUTION_FILLED", "M15 BUY", now)
-    queue.prepare("u", 6, "KILL_SWITCH_ENGAGED", "Kill switch", now)
-    assert queue.lease("u", "a", now, test_only=False)[0]["alert_id"] == 6
-    assert MobileOutbox(outbox._connect).lease("u", "a", now, test_only=False) == []  # restart
+    queue.prepare("u", 5, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing)
+    queue.prepare("u", 6, "KILL_SWITCH_ENGAGED", "Kill switch", now, pairing_id=pairing)
+    assert queue.lease("u", "a", pairing, now)[0]["alert_id"] == 6
+    assert MobileOutbox(outbox._connect).lease("u", "a", pairing, now) == []  # restart
     later = now + timedelta(minutes=6)
-    assert queue.lease("u", "a", later, test_only=False)[0]["alert_id"] == 5
+    assert queue.lease("u", "a", pairing, later)[0]["alert_id"] == 5
     with pytest.raises(ValueError):
-        queue.receipt("u", "other", 6, True, later)
-    assert queue.receipt("u", "a", 6, False, later, code=4518) == "FAILED_NO_RETRY"
+        queue.receipt("u", "other", 6, True, later, pairing_id=pairing)
+    assert queue.receipt("u", "a", 6, False, later, code=4518, pairing_id=pairing) == "FAILED_NO_RETRY"
     # Definitely not sent: bounded retries, each a new attempt, never early.
     for attempt in (1, 2):
-        assert queue.receipt("u", "a", 5, False, later, attempt=attempt, code=4518) == "HELD"
-        assert queue.lease("u", "a", later, test_only=False) == []
+        assert queue.receipt("u", "a", 5, False, later, attempt=attempt, code=4518, pairing_id=pairing) == "HELD"
+        assert queue.lease("u", "a", pairing, later) == []
         later += timedelta(minutes=attempt, seconds=1)
-        assert queue.lease("u", "a", later, test_only=False)[0]["attempt"] == attempt + 1
-    assert queue.receipt("u", "a", 5, False, later, attempt=3, code=4518) == "FAILED_NO_RETRY"
+        assert queue.lease("u", "a", pairing, later)[0]["attempt"] == attempt + 1
+    assert queue.receipt("u", "a", 5, False, later, attempt=3, code=4518, pairing_id=pairing) == "FAILED_NO_RETRY"
 
 
-def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outbox):
-    queue = MobileOutbox(outbox._connect)
+def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outbox, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    queue, pairing = _queue(outbox._connect)
     now = datetime.now(UTC)
 
     def prepare(i, kind, at=now, timeframe="M15"):
-        return queue.prepare("u", i, kind, "subject", at, timeframe=timeframe)
+        return queue.prepare("u", i, kind, "subject", at, timeframe=timeframe,
+                             pairing_id=pairing)
 
     assert prepare(1, "BROKER_DATA_STALE") == "HELD"
     assert prepare(2, "BROKER_DATA_STALE") == "COOLDOWN"
@@ -684,9 +716,9 @@ def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outb
     # Dispatch stays under the terminal's ten calls a minute.
     sent = 0
     for _ in range(15):
-        for row in queue.lease("u", "a", now, test_only=False):
+        for row in queue.lease("u", "a", pairing, now):
             sent += 1
-            queue.receipt("u", "a", row["alert_id"], True, now)
+            queue.receipt("u", "a", row["alert_id"], True, now, pairing_id=pairing)
     assert sent == 6
 
 
@@ -734,3 +766,198 @@ def test_notification_code_cannot_reach_order_execution():
                  if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
         assert not calls & {"order_send", "set_killed", "save_settings", "reserve_intent", "mark"}
     assert alerts.MOBILE_SEND_AUTHORIZED is False
+
+
+# --- pairing generations, present choices and lease isolation -------------------
+
+
+def _pair(account, metaquotes_id):
+    answer = account.post("/alerts/mobile", {"enabled": True, "metaquotes_id": metaquotes_id})
+    assert answer.status_code == 200
+    return answer.json()
+
+
+def test_an_old_pairings_answer_never_authorizes_the_new_one(account, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    account.enroll_agent()
+    _pair(account, "ABCD1234")
+    account.heartbeat()
+    account.post("/alerts/mobile/test")
+    old = _pending(account)["alerts"][0]
+    # It is already with the terminal: that is said, not hidden.
+    assert _pair(account, "WXYZ9876")["in_flight_not_recallable"] == 1
+    assert not _valid(account, old)
+    status = _agent(account, "status").json()
+    assert status["pairing_id"] != old["pairing_id"]
+    # The late answer is recorded as what it is, under its own pairing only.
+    forged = {**old, "pairing_id": status["pairing_id"]}
+    assert _answer(account, forged, True).json()["state"] == "REFUSED"
+    assert _answer(account, old, True).json()["state"] == "TERMINAL_ACCEPTED_UNVERIFIED"
+    assert account.post("/alerts/mobile/confirm",
+                        {"alert_id": old["alert_id"]}).status_code == 409
+    alerts = account.dashboard()["alerts"]
+    assert alerts["readiness"]["state"] == "NOT_READY"
+    assert alerts["last_test"]["current_pairing"] is False
+    # The same ID paired again is a new generation too, and confirmation ends with it.
+    account.post("/alerts/mobile", {"enabled": False})
+    _pair(account, "ABCD1234")
+    assert account.post("/alerts/mobile/confirm",
+                        {"alert_id": old["alert_id"]}).status_code == 409
+    assert _agent(account, "lease", {"pairing_id": old["pairing_id"]}).json() == {"alerts": []}
+
+
+def test_a_not_sent_answer_after_revocation_is_not_queued_again(account, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    account.enroll_agent()
+    _pair(account, "ABCD1234")
+    account.heartbeat()
+    account.post("/alerts/mobile/test")
+    old = _pending(account)["alerts"][0]
+    account.post("/alerts/mobile", {"enabled": False})
+    assert _answer(account, old, False, code=4518).json()["state"] == "REVOKED"
+
+
+@pytest.mark.parametrize("change", [
+    ("/alerts/opt", {"kind": "SIGNAL_ELIGIBLE", "enabled": False}),
+    ("/alerts/timeframe", {"timeframe": "M15", "enabled": False}),
+    ("/alerts/mobile", {"enabled": False}),
+])
+@pytest.mark.parametrize("dispatched", [False, True])
+def test_a_changed_choice_wins_over_a_queued_message(account, monkeypatch, change, dispatched):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.opt_in("SIGNAL_ELIGIBLE")
+    _paired_and_verified(account, monkeypatch)
+    account.observe()
+    row = None
+    if dispatched:
+        row = _pending(account)["alerts"][0]
+        assert _valid(account, row)
+    assert account.post(*change).status_code == 200
+    state = account.dashboard()["alerts"]["recent"][0]["mobile_state"]
+    if dispatched:
+        assert not _valid(account, row) and state == "DISPATCHED"  # not claimed as recalled
+        assert _answer(account, row, False, code=90002).json()["state"] == "REVOKED"
+    else:
+        assert state == "REVOKED" and _pending(account)["alerts"] == []
+    if change[1].get("kind"):  # opting in again does not revive it
+        account.opt_in("SIGNAL_ELIGIBLE")
+        assert _pending(account)["alerts"] == []
+
+
+def test_a_choice_changed_outside_the_api_still_stops_the_lease(outbox: Outbox, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    queue, pairing = _queue(outbox._connect)
+    now = datetime.now(UTC)
+    queue.prepare("u", 1, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing)
+    with outbox._connect() as db:
+        db.execute("UPDATE user_settings SET value='OFF' WHERE key='alert:EXECUTION_FILLED'")
+    assert queue.lease("u", "a", pairing, now) == []
+    with outbox._connect() as db:
+        assert db.execute("SELECT state FROM mobile_prepared").fetchone()[0] == "REVOKED"
+        db.execute("UPDATE agents SET revoked=1")
+    queue.prepare("u", 2, "KILL_SWITCH_ENGAGED", "Kill", now, pairing_id=pairing)
+    assert queue.lease("u", "a", pairing, now) == []
+
+
+def test_checking_a_message_leases_nothing_and_ends_with_its_lease(outbox: Outbox, monkeypatch):
+    monkeypatch.setattr("app.platform.alerts.MOBILE_SEND_AUTHORIZED", True)
+    queue, pairing = _queue(outbox._connect)
+    now = datetime.now(UTC)
+    for i in (1, 2):
+        queue.prepare("u", i, "EXECUTION_FILLED", "M15 BUY", now, pairing_id=pairing)
+    queue.lease("u", "a", pairing, now)
+    late = now + timedelta(minutes=6)
+    for moment, expected in ((now, True), (late, False), (late, False)):
+        assert MobileOutbox(outbox._connect).valid("u", "a", pairing, 1, 1, moment) is expected
+    with outbox._connect() as db:
+        states = [row[0] for row in db.execute("SELECT state FROM mobile_prepared ORDER BY 1")]
+    assert states == ["DISPATCHED", "HELD"]  # the check moved neither
+    # After a restart the lease has lapsed: unknown, and only a late answer settles it.
+    assert queue.lease("u", "a", pairing, late)[0]["alert_id"] == 2
+    assert not queue.valid("u", "a", pairing, 1, 1, late)
+    assert queue.receipt("u", "a", 1, True, late,
+                         pairing_id=pairing) == "TERMINAL_ACCEPTED_UNVERIFIED"
+
+
+def test_a_newer_candle_withdraws_only_the_older_signal(account, monkeypatch):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    account.opt_in("SIGNAL_ELIGIBLE")
+    _paired_and_verified(account, monkeypatch)
+    account.observe()
+    assert account.dashboard()["alerts"]["recent"][0]["mobile_state"] == "HELD"
+    queue = MobileOutbox(Store(Path(os.environ["VSIGNAL_PLATFORM_DB"])).open)
+    now = datetime.now(UTC)
+    with queue.connect() as db:
+        user = db.execute("SELECT user_id FROM mobile_prepared").fetchone()[0]
+    queue.withdraw(user, "SIGNAL_ELIGIBLE", "M15", now)
+    assert account.dashboard()["alerts"]["recent"][0]["mobile_state"] == "EXPIRED"
+
+
+# --- proposed broker-first observation: off until the owner approves the contract --
+
+
+def _signal(**values):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(**{
+        "verification": "BROKER_VERIFIED", "direction": "BUY", "timeframe": "M15",
+        "bar_open_utc": datetime(2026, 1, 5, 3, 0, tzinfo=UTC), **values})
+
+
+def test_the_broker_observation_is_closed_until_the_contract_is_approved(account):
+    from app.platform import alerts
+
+    assert alerts.BROKER_SIGNAL_ALERT_APPROVED is False
+    refused = account.post("/alerts/opt", {"kind": "BROKER_SIGNAL_OBSERVED", "enabled": True})
+    assert refused.status_code == 409
+    assert not opted_in({"alert:BROKER_SIGNAL_OBSERVED": "ON"}, "BROKER_SIGNAL_OBSERVED")
+    assert account.dashboard()["alerts"]["proposed"] == ["BROKER_SIGNAL_OBSERVED"]
+    # Approval never turns it on for anyone.
+    assert "BROKER_SIGNAL_OBSERVED" not in alerts.INHERITS
+
+
+def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(
+    tmp_path, monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from app.platform import alert_events
+
+    store, user, _ = _store_account(tmp_path)
+    store.set_setting(user, "alert:BROKER_SIGNAL_OBSERVED", "ON")
+    outbox = Outbox(store.open)
+    now = datetime(2026, 1, 5, 3, 16, tzinfo=UTC)
+    policy = SimpleNamespace(server="Any-Demo", symbol="XAUUSD.x")
+
+    def observe(signal, at=now, policy=policy, frame="M15"):
+        alert_events.broker_signal(signal, policy, frame, at, lambda **event: alert_events.record(
+            outbox, user_id=user, settings=store.settings(user), now=at, **event))
+
+    observe(_signal())
+    assert outbox.list(user) == []  # not approved
+    monkeypatch.setattr("app.platform.alerts.BROKER_SIGNAL_ALERT_APPROVED", True)
+    for signal in (_signal(verification="VERIFIED"), _signal(direction="NO_TRADE"),
+                   _signal(timeframe="H1")):
+        observe(signal)
+    observe(_signal(), now + timedelta(minutes=14))  # its candle is no longer the current one
+    assert outbox.list(user) == []
+    for _ in range(2):
+        observe(_signal())
+    row, = outbox.list(user)
+    assert row["kind"] == "BROKER_SIGNAL_OBSERVED"
+    assert row["context"]["evidence"] == "MONITORING_ONLY"
+    assert row["context"]["execution_authorized"] is False
+    assert row["context"]["expires_utc"] == "2026-01-05T03:30:00+00:00"
+    assert "bukan izin eksekusi" in row["subject"]
+    # Another broker's server or symbol, or another timeframe, is another event.
+    observe(_signal(), policy=SimpleNamespace(server="Other-Demo", symbol="XAUUSD.x"))
+    observe(_signal(), policy=SimpleNamespace(server="Any-Demo", symbol="GOLD"))
+    observe(_signal(timeframe="H1"), frame="H1")
+    assert len(outbox.list(user)) == 4
+    text = mobile_message(row["kind"], row["subject"], evidence="MONITORING_ONLY", occurred=now)
+    assert text == ("VSignal · PEMANTAUAN SAJA · XAUUSD.x M15 BUY teramati, bukan izin eksekusi"
+                    " · 05/01 10:16 WIB")

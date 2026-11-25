@@ -269,12 +269,13 @@ export type Dashboard = {
       handset_verified_at: string | null; host: string | null;
       gates: { code: string; state: "PASS" | "BLOCK" | "UNKNOWN" }[];
     };
-    last_test?: { alert_id: number; state: string; created_utc: string } | null;
+    last_test?: { alert_id: number; state: string; created_utc: string; current_pairing?: boolean } | null;
+    proposed?: string[];
   };
 };
 
 export const ALERT_KINDS = [
-  "SIGNAL_ELIGIBLE", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY",
+  "SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY",
   "MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED", "MONITORING_RECOVERED",
   "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED",
   "EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",

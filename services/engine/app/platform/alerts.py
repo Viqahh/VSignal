@@ -51,8 +51,16 @@ KINDS: dict[str, str] = {
     "MAX_POSITIONS_REACHED": "WARNING",
     "DAILY_TRADES_REACHED": "WARNING",
     "TP_COOLDOWN": "INFO",
+    "BROKER_SIGNAL_OBSERVED": "INFO",
     "MOBILE_TEST": "INFO",
 }
+# PROPOSED contract (docs/BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md). Until the
+# owner approves it and this constant is changed in review, the kind cannot be
+# opted into, recorded or sent.
+BROKER_SIGNAL_ALERT_APPROVED = False
+# What the handset shows in place of the kind.
+HANDSET_TITLE = {"BROKER_SIGNAL_OBSERVED": "PEMANTAUAN SAJA"}
+SIGNAL_KINDS = ("SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED")
 # A test notification is an explicit request, never a preference.
 OPTABLE = tuple(kind for kind in KINDS if kind != "MOBILE_TEST")
 # Kinds split out of an older one follow the choice already saved for it, until
@@ -92,6 +100,7 @@ TEST_COOLDOWN = timedelta(minutes=10)
 # Receipt codes: the terminal's own, plus the EA refusing an expired file.
 CODE_RETRYABLE = (4517, 4518)  # wrong settings, too frequent: definitely not sent
 CODE_EXPIRED = 90001
+CODE_WITHDRAWN = 90002  # the host withdrew it before the terminal could see it
 
 
 class DeliveryFailed(RuntimeError):
@@ -170,8 +179,8 @@ def mobile_message(kind: str, subject: str, *, evidence: str | None = None,
     cleaned = " ".join(subject.split())
     if not cleaned or any(ord(char) < 32 for char in cleaned):
         raise ValueError("invalid mobile alert subject")
-    head = f"VSignal · {kind.replace('_', ' ')}"
-    if evidence:
+    head = f"VSignal · {HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
+    if evidence and kind not in HANDSET_TITLE:
         head += f" · {evidence.replace('_', ' ')}"
     tail = f" · {occurred.astimezone(JAKARTA):%d/%m %H:%M} WIB" if occurred else ""
     return f"{head} · {cleaned}"[:160 - len(tail)] + tail
@@ -189,7 +198,8 @@ class MobileOutbox:
     COLUMNS = {"severity": "TEXT NOT NULL DEFAULT 'INFO'", "kind": "TEXT NOT NULL DEFAULT ''",
                "timeframe": "TEXT NOT NULL DEFAULT ''", "expires_utc": "TEXT NOT NULL DEFAULT ''",
                "attempts": "INTEGER NOT NULL DEFAULT 0", "dispatched_utc": "TEXT",
-               "next_utc": "TEXT NOT NULL DEFAULT ''", "agent_id": "TEXT", "code": "INTEGER"}
+               "next_utc": "TEXT NOT NULL DEFAULT ''", "agent_id": "TEXT", "code": "INTEGER",
+               "pairing_id": "TEXT NOT NULL DEFAULT ''"}
 
     def __init__(self, connect) -> None:
         self.connect = connect
@@ -205,7 +215,8 @@ class MobileOutbox:
 
     def prepare(self, user_id: str, alert_id: int, kind: str, subject: str, now: datetime, *,
                 evidence: str | None = None, timeframe: str | None = None,
-                occurred: datetime | None = None, expires: datetime | None = None) -> str:
+                occurred: datetime | None = None, expires: datetime | None = None,
+                pairing_id: str = "") -> str:
         message = mobile_message(kind, subject, evidence=evidence, occurred=occurred)
         severity = KINDS[kind]
         deadline = min(expires or now + MOBILE_TTL, (occurred or now) + MOBILE_TTL)
@@ -236,9 +247,10 @@ class MobileOutbox:
                 state = "HELD" if count < limit else "RATE_LIMITED"
             db.execute(
                 "INSERT INTO mobile_prepared (user_id, alert_id, created_utc, message, state,"
-                " severity, kind, timeframe, expires_utc) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " severity, kind, timeframe, expires_utc, pairing_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (user_id, alert_id, now.isoformat(), message, state, severity, kind,
-                 timeframe or "", deadline.isoformat()))
+                 timeframe or "", deadline.isoformat(), pairing_id))
         return state
 
     def expire(self, user_id: str, now: datetime) -> None:
@@ -250,15 +262,56 @@ class MobileOutbox:
                        "AND state='DISPATCHED' AND dispatched_utc<=?",
                        (user_id, (now - MOBILE_LEASE).isoformat()))
 
-    def lease(self, user_id: str, agent_id: str, now: datetime, *, test_only: bool) -> list[dict]:
+    @staticmethod
+    def _settings(db, user_id: str) -> dict[str, str]:
+        return dict(db.execute("SELECT key, value FROM user_settings WHERE user_id=?",
+                               (user_id,)).fetchall())
+
+    @staticmethod
+    def _refusal(settings: dict[str, str], kind: str, timeframe: str, pairing_id: str) -> bool:
+        """Is this message no longer wanted, or meant for an earlier pairing?"""
+        return (settings.get("mobile:opted_in") != "ON" or not pairing_id
+                or pairing_id != settings.get("mobile:pairing_id")
+                or (kind != "MOBILE_TEST" and not opted_in(settings, kind))
+                or not timeframe_on(settings, timeframe or None))
+
+    def _withdraw(self, db, user_id: str, settings: dict[str, str]) -> None:
+        for alert_id, kind, timeframe, pairing_id in db.execute(
+            "SELECT alert_id, kind, timeframe, pairing_id FROM mobile_prepared WHERE user_id=? "
+            "AND state='HELD'", (user_id,)).fetchall():
+            if self._refusal(settings, kind, timeframe, pairing_id):
+                db.execute("UPDATE mobile_prepared SET state='REVOKED' WHERE user_id=? AND "
+                           "alert_id=? AND state='HELD'", (user_id, alert_id))
+
+    def enforce(self, user_id: str) -> None:
+        """Withdraw whatever the user's present choices no longer allow."""
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._withdraw(db, user_id, self._settings(db, user_id))
+
+    @staticmethod
+    def _host_allowed(db, settings: dict[str, str], user_id: str, agent_id: str) -> bool:
+        return (MOBILE_SEND_AUTHORIZED and settings.get("mobile:opted_in") == "ON"
+                and bool(settings.get("mobile:id_hash"))
+                and settings.get("mobile:agent_id") == agent_id
+                and db.execute("SELECT 1 FROM agents WHERE id=? AND user_id=? AND revoked=0",
+                               (agent_id, user_id)).fetchone() is not None)
+
+    def lease(self, user_id: str, agent_id: str, pairing_id: str, now: datetime) -> list[dict]:
         """Hand at most one current message to the paired host, most severe first.
 
-        The hand-over is committed before it is returned, so a host that dies
-        leaves an unknown outcome, not a second send.
+        Authorization, pairing and preferences are read in the transaction that
+        commits the hand-over, so a host that dies leaves an unknown outcome,
+        not a second send, and a changed choice wins over a queued message.
         """
         self.expire(user_id, now)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            settings = self._settings(db, user_id)
+            self._withdraw(db, user_id, settings)
+            if (pairing_id != settings.get("mobile:pairing_id")
+                or not self._host_allowed(db, settings, user_id, agent_id)):
+                return []
             if db.execute("SELECT 1 FROM mobile_prepared WHERE user_id=? AND state='DISPATCHED'",
                           (user_id,)).fetchone():
                 return []
@@ -271,7 +324,8 @@ class MobileOutbox:
                 "SELECT alert_id, message, attempts, expires_utc FROM mobile_prepared "
                 "WHERE user_id=? AND state='HELD' AND next_utc<=? AND (?=0 OR kind='MOBILE_TEST') "
                 "ORDER BY CASE severity WHEN 'CRITICAL' THEN 0 WHEN 'WARNING' THEN 1 ELSE 2 END,"
-                " alert_id LIMIT 1", (user_id, now.isoformat(), int(test_only))).fetchone()
+                " alert_id LIMIT 1",
+                (user_id, now.isoformat(), int(not handset_verified(settings)))).fetchone()
             if row is None:
                 return []
             db.execute("UPDATE mobile_prepared SET state='DISPATCHED', attempts=attempts+1, "
@@ -279,31 +333,53 @@ class MobileOutbox:
                        (now.isoformat(), agent_id, user_id, row[0]))
         until = min(datetime.fromisoformat(row[3]), now + MOBILE_LEASE)
         return [{"alert_id": row[0], "message": row[1], "attempt": row[2] + 1,
-                 "expires_epoch": int(until.timestamp())}]
+                 "pairing_id": pairing_id, "expires_epoch": int(until.timestamp())}]
+
+    def valid(self, user_id: str, agent_id: str, pairing_id: str, alert_id: int, attempt: int,
+              now: datetime) -> bool:
+        """May the host still offer this exact message to the terminal? Reads only."""
+        with self.connect() as db:
+            settings = self._settings(db, user_id)
+            row = db.execute(
+                "SELECT kind, timeframe, pairing_id, expires_utc, dispatched_utc "
+                "FROM mobile_prepared WHERE user_id=? AND alert_id=? AND attempts=? AND "
+                "agent_id=? AND state='DISPATCHED'",
+                (user_id, alert_id, attempt, agent_id)).fetchone()
+            return (row is not None and row[2] == pairing_id
+                    and self._host_allowed(db, settings, user_id, agent_id)
+                    and not self._refusal(settings, row[0], row[1], row[2])
+                    and (row[0] == "MOBILE_TEST" or handset_verified(settings))
+                    and now.isoformat() < row[3]
+                    and now < datetime.fromisoformat(row[4]) + MOBILE_LEASE)
 
     def receipt(self, user_id: str, agent_id: str, alert_id: int, accepted: bool, now: datetime,
-                *, attempt: int = 1, code: int = 0) -> str:
+                *, pairing_id: str, attempt: int = 1, code: int = 0) -> str:
         """The terminal's answer. Accepted is not a handset receipt.
 
         Only an answer that proves nothing was sent may be tried again, a
-        bounded number of times and only while the message is current.
+        bounded number of times and only while the message is current. An
+        answer for an earlier pairing settles that message and nothing else.
         """
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
-                "SELECT state, attempts, expires_utc, agent_id, code FROM mobile_prepared "
+                "SELECT state, attempts, expires_utc, agent_id, code, pairing_id, kind, timeframe "
+                "FROM mobile_prepared "
                 "WHERE user_id=? AND alert_id=?", (user_id, alert_id)).fetchone()
-            if row is None or row[3] != agent_id or row[1] < attempt:
+            if (row is None or row[3] != agent_id or row[1] < attempt
+                or not pairing_id or row[5] != pairing_id):
                 raise ValueError("unknown mobile receipt")
-            state, attempts, expires, _, stored = row
+            state, attempts, expires, _, stored, _, kind, timeframe = row
             if attempt < attempts or state == "HELD":
                 return state  # a repeat of an answer already applied
             outcome = ("TERMINAL_ACCEPTED_UNVERIFIED" if accepted else
-                       "EXPIRED" if code == CODE_EXPIRED else "FAILED_NO_RETRY")
+                       "EXPIRED" if code == CODE_EXPIRED else
+                       "REVOKED" if code == CODE_WITHDRAWN else "FAILED_NO_RETRY")
             later = now + timedelta(minutes=attempts)
             if (not accepted and code in CODE_RETRYABLE and attempts < MOBILE_MAX_ATTEMPTS
                 and later.isoformat() < expires):
-                outcome = "HELD"
+                outcome = "REVOKED" if self._refusal(
+                    self._settings(db, user_id), kind, timeframe, pairing_id) else "HELD"
             if state in ("DISPATCHED", "UNKNOWN_NO_RETRY"):
                 # A late answer settles an unknown outcome; it never re-queues it.
                 if state == "UNKNOWN_NO_RETRY" and outcome == "HELD":
@@ -318,33 +394,68 @@ class MobileOutbox:
                 raise ValueError("conflicting mobile receipt")
         return outcome
 
-    def confirm_test(self, user_id: str, alert_id: int) -> bool:
-        """The owner states that this accepted test arrived on the handset."""
+    def confirm_test(self, user_id: str, alert_id: int, now: datetime) -> bool:
+        """The owner states that this accepted test arrived on the paired handset.
+
+        The proof names the pairing it was given for, so it ends with it.
+        """
         with self.connect() as db:
-            return db.execute(
+            db.execute("BEGIN IMMEDIATE")
+            settings = self._settings(db, user_id)
+            pairing_id = settings.get("mobile:pairing_id")
+            if not pairing_id or settings.get("mobile:opted_in") != "ON" or db.execute(
                 "UPDATE mobile_prepared SET state='OWNER_CONFIRMED' WHERE user_id=? AND "
-                "alert_id=? AND kind='MOBILE_TEST' AND state='TERMINAL_ACCEPTED_UNVERIFIED'",
-                (user_id, alert_id)).rowcount == 1
+                "alert_id=? AND pairing_id=? AND kind='MOBILE_TEST' AND "
+                "state='TERMINAL_ACCEPTED_UNVERIFIED'",
+                (user_id, alert_id, pairing_id)).rowcount != 1:
+                return False
+            _put(db, user_id, {"verified_at": now.isoformat(), "verified_pairing": pairing_id})
+        return True
 
-    def revoke(self, user_id: str) -> None:
-        """Nothing still held, and no earlier test, may serve a later pairing."""
+    def pair(self, user_id: str, values: dict[str, str] | None, now: datetime) -> int:
+        """Start a new pairing, or end the present one, in one transaction.
+
+        Returns how many messages were already with the terminal: those cannot
+        be recalled, and their outcome is still recorded when it arrives.
+        """
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            _put(db, user_id, {
+                "id_hash": "", "id_suffix": "", "agent_id": "", "verified_at": "",
+                "verified_pairing": "", **(values or {}),
+                "pairing_id": secrets.token_hex(16) if values else "",
+                "paired_at": now.isoformat() if values else "",
+                "opted_in": "ON" if values else "OFF"})
             db.execute("UPDATE mobile_prepared SET state='REVOKED' WHERE user_id=? AND "
-                       "(state='HELD' OR (kind='MOBILE_TEST' AND "
-                       "state='TERMINAL_ACCEPTED_UNVERIFIED'))", (user_id,))
+                       "state='HELD'", (user_id,))
+            return db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND "
+                              "state='DISPATCHED'", (user_id,)).fetchone()[0]
 
-    def withdraw(self, user_id: str, kind: str, timeframe: str) -> None:
+    def withdraw(self, user_id: str, kind: str, timeframe: str, before: datetime) -> None:
         """A message that is no longer true is never handed over."""
         with self.connect() as db:
             db.execute("UPDATE mobile_prepared SET state='EXPIRED' WHERE user_id=? AND kind=? "
-                       "AND timeframe=? AND state='HELD'", (user_id, kind, timeframe))
+                       "AND timeframe=? AND state='HELD' AND created_utc<?",
+                       (user_id, kind, timeframe, before.isoformat()))
 
     def last_test(self, user_id: str) -> dict | None:
         with self.connect() as db:
-            row = db.execute("SELECT alert_id, state, created_utc FROM mobile_prepared WHERE "
-                             "user_id=? AND kind='MOBILE_TEST' ORDER BY alert_id DESC LIMIT 1",
-                             (user_id,)).fetchone()
-        return {"alert_id": row[0], "state": row[1], "created_utc": row[2]} if row else None
+            row = db.execute("SELECT alert_id, state, created_utc, pairing_id FROM "
+                             "mobile_prepared WHERE user_id=? AND kind='MOBILE_TEST' "
+                             "ORDER BY alert_id DESC LIMIT 1", (user_id,)).fetchone()
+            pairing_id = self._settings(db, user_id).get("mobile:pairing_id")
+        return {"alert_id": row[0], "state": row[1], "created_utc": row[2],
+                "current_pairing": bool(pairing_id) and row[3] == pairing_id} if row else None
+
+
+def _put(db, user_id: str, values: dict[str, str]) -> None:
+    db.executemany("INSERT OR REPLACE INTO user_settings (user_id, key, value) VALUES (?, ?, ?)",
+                   [(user_id, f"mobile:{name}", value) for name, value in values.items()])
+
+
+def handset_verified(settings: dict[str, str]) -> bool:
+    pairing_id = settings.get("mobile:pairing_id")
+    return bool(pairing_id) and settings.get("mobile:verified_pairing") == pairing_id
 
 
 def mobile_readiness(settings: dict[str, str], agents: list[dict]) -> dict:
@@ -353,7 +464,8 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict]) -> dict:
     Whether the host gate and the terminal EA can send is not observable from
     the engine, so both stay UNKNOWN here.
     """
-    paired = settings.get("mobile:opted_in") == "ON" and bool(settings.get("mobile:id_hash"))
+    paired = settings.get("mobile:opted_in") == "ON" and bool(
+        settings.get("mobile:id_hash") and settings.get("mobile:pairing_id"))
     host = next((a for a in agents if a["agent_id"] == settings.get("mobile:agent_id")), None)
     gates = [
         ("ENGINE_AUTHORIZED", MOBILE_SEND_AUTHORIZED),
@@ -362,13 +474,13 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict]) -> dict:
         ("HOST_REPORTING", paired and host is not None and host["state"] == "LIVE"),
     ]
     can_test = all(ok for _, ok in gates)
-    verified = paired and bool(settings.get("mobile:verified_at"))
+    verified = paired and handset_verified(settings)
     return {
         "state": ("READY" if can_test and verified else
                   "DISABLED" if not MOBILE_SEND_AUTHORIZED else
                   "NOT_READY"),
         "can_test": can_test,
-        "handset_verified_at": settings.get("mobile:verified_at") or None if paired else None,
+        "handset_verified_at": settings.get("mobile:verified_at") if verified else None,
         "host": host["label"] if host else None,
         "gates": [{"code": code, "state": "PASS" if ok else "BLOCK"} for code, ok in gates] + [
             {"code": "HANDSET_VERIFIED", "state": "PASS" if verified else "BLOCK"},
@@ -446,14 +558,14 @@ class Outbox:
                 f"UPDATE alert_outbox SET read_utc=? WHERE user_id=? AND id IN ({marks})",  # noqa: S608
                 (value, user_id, *ids)).rowcount
 
-    def interrupted(self, user_id: str, now: datetime) -> list[tuple[int, str, str, dict]]:
+    def interrupted(self, user_id: str, now: datetime) -> list[tuple[int, str, str, dict, str]]:
         """Rows a stopped process recorded and never finished."""
         with self._connect() as db:
             rows = db.execute(
-                "SELECT id, kind, subject, context FROM alert_outbox WHERE user_id=? AND "
+                "SELECT id, kind, subject, context, created FROM alert_outbox WHERE user_id=? AND "
                 "delivery='PENDING' AND created<?",
                 (user_id, (now - timedelta(minutes=1)).isoformat())).fetchall()
-        return [(row[0], row[1], row[2], json.loads(row[3])) for row in rows]
+        return [(row[0], row[1], row[2], json.loads(row[3]), row[4]) for row in rows]
 
     def record(
         self,
@@ -598,6 +710,8 @@ class Outbox:
 
 def opted_in(settings: dict[str, str], kind: str) -> bool:
     """Has the user opted this kind of alert in? Absent means no."""
+    if kind == "BROKER_SIGNAL_OBSERVED" and not BROKER_SIGNAL_ALERT_APPROVED:
+        return False
     value = settings.get(f"alert:{kind}")
     if value is None and kind in INHERITS:
         value = settings.get(f"alert:{INHERITS[kind]}")

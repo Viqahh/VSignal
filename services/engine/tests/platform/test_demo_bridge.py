@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import sqlite3
 import threading
@@ -832,55 +833,93 @@ def test_timed_close_command_targets_only_its_owned_demo_ticket(tmp_path, monkey
 
 def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monkeypatch):
     digest, _ = mobile_id_record("ABCD1234")
+    pairing = "ab" * 16
 
     class Backend:
+        valid, expires, leases, receipts, answer = True, 300, 0, [], "FAILED_NO_RETRY"
+
         def demo_state(self, _raw):
             pass
 
-        def mobile_pending(self):
-            return {"state": "READY", "id_hash": digest,
-                    "alerts": [{"alert_id": 7, "attempt": 1,
-                                "expires_epoch": int(time.time()) + expires,
+        def mobile_status(self):
+            return {"state": "READY", "id_hash": digest, "pairing_id": pairing}
+
+        def mobile_lease(self, presented):
+            assert presented == pairing
+            self.leases += 1
+            return {"alerts": [{"alert_id": 7, "attempt": 1, "pairing_id": pairing,
+                                "expires_epoch": int(time.time()) + self.expires,
                                 "message": "VSignal · M15 BUY verified"}]}
 
-        def mobile_receipt(self, *answer):
-            receipts.append(answer)
+        def mobile_validate(self, document):
+            assert document == {"alert_id": 7, "attempt": 1, "pairing_id": pairing}
+            return {"valid": self.valid}
 
-    expires, receipts = 300, []
-    bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
+        def mobile_receipt(self, document):
+            self.receipts.append(document)
+            return {"state": self.answer}
+
+    backend = Backend()
+    alert = tmp_path / demo_terminal.MOBILE_FILE
+    bridge = demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456",
                                           mobile_id="ABCD1234")
     (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
     bridge.tick()
-    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    assert not alert.exists() and backend.leases == 0
     monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", True)
-    bridge._mobile()
-    assert "alert_id=7" in (tmp_path / demo_terminal.MOBILE_FILE).read_text()
-    other = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
+    # A wrong handset ID costs no lease, and its fault never reaches the order path.
+    other = demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456",
                                          mobile_id="WRONG123")
-    (tmp_path / demo_terminal.MOBILE_FILE).unlink()
     with pytest.raises(ValueError, match="differs"):
         other._mobile()
-    other._mobile_pass()  # isolated: a notification fault never reaches the order path
-    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    other._mobile_pass()
+    assert backend.leases == 0
+    bridge._mobile()
+    body = alert.read_text()
+    assert all(part in body for part in (
+        "alert_id=7", f"pairing_id={pairing}", f"account_binding={BINDING}", "expires_epoch="))
+    # Holding a message only checks it; a restarted host does the same.
+    for holder in (bridge, demo_terminal.TerminalBridge(
+            backend, tmp_path, BINDING, "123456", mobile_id="ABCD1234")):
+        holder._mobile()
+    assert alert.exists() and backend.leases == 1
     # The terminal's answer is relayed once and the message is withdrawn.
-    bridge._mobile()
-    body = (tmp_path / demo_terminal.MOBILE_FILE).read_text()
-    assert f"account_binding={BINDING}" in body and "expires_epoch=" in body
-    receipt = tmp_path / f"{demo_terminal.MOBILE_RECEIPT_PREFIX}7_1.txt"
-    receipt.write_bytes(b"alert_id=7\r\nattempt=1\r\naccepted=0\r\ncode=4518\r\n")
+    key = f"7_1_{pairing}"
+    receipt = tmp_path / f"{demo_terminal.MOBILE_RECEIPT_PREFIX}{key}.txt"
+    content = (f"alert_id=7\r\nattempt=1\r\npairing_id={pairing}\r\n"
+               "accepted=0\r\ncode=4518\r\n").encode()
+    receipt.write_bytes(content)
     bridge._mobile_receipts()
-    assert receipts == [(7, False, 1, 4518)]
-    assert not receipt.exists() and not (tmp_path / demo_terminal.MOBILE_FILE).exists()
-    # An expired file, or one whose authorization is gone, is never left behind.
-    expires = -1
+    assert backend.receipts == [{"alert_id": 7, "attempt": 1, "pairing_id": pairing,
+                                 "accepted": False, "code": 4518}]
+    assert not receipt.exists() and not alert.exists()
+    # A refused or unreadable answer is set aside and cannot block or be reused.
+    backend.answer = "REFUSED"
+    receipt.write_bytes(content)
+    (tmp_path / f"{demo_terminal.MOBILE_RECEIPT_PREFIX}8_1.txt").write_bytes(b"old format")
+    bridge._mobile_receipts()
+    bridge._mobile_receipts()
+    assert len(backend.receipts) == 2 and len(list(tmp_path.glob("*.refused"))) == 2
+    # Refused before the terminal could see it: reported as certainly not sent.
+    backend.valid = False
     bridge._mobile()
-    bridge._mobile()
-    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
-    expires = 300
-    bridge._mobile()
-    monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", False)
-    bridge._mobile()
-    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    assert not alert.exists() and backend.receipts[-1]["code"] == 90002
+    assert list(tmp_path.glob("*.part")) == []
+    # Revoked, expired, foreign, earlier-format or unauthorized files do not survive.
+    backend.valid = True
+    for spoil in (lambda: setattr(backend, "valid", False),
+                  lambda: alert.write_text(body.replace(BINDING, "0" * 32)),
+                  lambda: alert.write_text("alert_id=7\r\nmessage=VSignal old\r\n"),
+                  lambda: alert.write_text(re.sub(r"expires_epoch=\d+", "expires_epoch=1", body)),
+                  lambda: monkeypatch.setattr(
+                      demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", False)):
+        backend.valid = True
+        bridge._mobile()
+        assert alert.exists()
+        leases = backend.leases
+        spoil()
+        bridge._mobile()
+        assert not alert.exists() and backend.leases == leases
 
 
 def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):
