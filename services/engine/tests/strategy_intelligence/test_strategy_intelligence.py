@@ -162,3 +162,33 @@ def test_pre_registration_is_bounded_and_matches_the_code():
     made = every_signal(mk, fake_fx(mk))
     for fam in "ABCD":
         assert sorted(k for k in made if k[0] == fam) == sorted(fams[fam]["configurations"])
+
+
+def test_hourly_rows_in_the_minute_file_are_excluded_and_refused_elsewhere(monkeypatch):
+    from research.strategy_intelligence import experiment
+    lo, hi = experiment.DEFECT
+    clean = np.concatenate([bars(2000, start=lo - 3 * 86400), bars(2000, start=hi)])
+    hourly = bars(23, start=lo)
+    hourly["t"] = lo + 3600 * np.arange(23)
+    hourly["spread"] = 0
+    b = np.sort(np.concatenate([clean, hourly]), order="t")
+    # Keep whole days of minutes only, as the real file has.
+    day, n = np.unique(b["t"] // 86400, return_counts=True)
+    b = b[np.isin(b["t"] // 86400, day[(n >= 100) | (day == lo // 86400)])]
+    monkeypatch.setattr(experiment.data, "load", lambda years: b)
+    a, c = experiment.markets()
+    assert a.m1["t"].max() < lo and c.m1["t"].min() >= hi
+    assert (np.concatenate([a.m1["spread"], c.m1["spread"]]) > 0).all()
+    elsewhere = hourly.copy()
+    elsewhere["t"] += hi + 30 * 86400 - lo
+    b = np.concatenate([b, elsewhere])
+    with pytest.raises(SystemExit, match="outside the known defect"):
+        experiment.markets()
+
+
+def test_a_trade_left_open_at_a_segment_end_is_not_counted():
+    from research.strategy_intelligence import experiment
+    mk = sim.Market(flat())
+    s = signals.Signal(int(mk.utc[10]), 1, 50.0, 50.0, 24)
+    assert engine.replay(mk, "M15", [s], SPAN)[0].reason == "EOD"
+    assert experiment.replay([mk], "M15", [[s]], SPAN) == []
