@@ -48,6 +48,7 @@ from app.local_gold_exec import (
     submit,
 )
 from app.platform import alerts as alerting
+from app.platform.alert_events import sweep
 from app.platform import config, pipeline
 from app.platform import synthetic as synthetic_env
 from app.platform.identity import (
@@ -381,6 +382,7 @@ def set_monitoring(request: Request, body: MonitoringRequest) -> dict:
     """
     store, principal = _session(request)
     workspace = _workspace(principal)
+    sweep(store, workspace, _now())  # the state this request changes
     store.set_setting(
         principal.user_id, f"{MONITORING_KEY}:{body.timeframe}", "ON" if body.enabled else "OFF"
     )
@@ -391,21 +393,7 @@ def set_monitoring(request: Request, body: MonitoringRequest) -> dict:
             workspace.journal(body.timeframe).set_running(False)
         except WorkspaceError:
             pass
-        now = _now()
-        pipeline.record(
-            alerting.Outbox(store.open),
-            user_id=principal.user_id,
-            settings=store.settings(principal.user_id),
-            kind="MONITORING_STOPPED",
-            dedupe_key=f"stopped:{body.timeframe}:{now.isoformat()}",
-            subject=f"{body.timeframe} monitoring stopped",
-            detail=(
-                f"Automatic {body.timeframe} monitoring was switched off for this account. "
-                "No candle will be observed and no entry will be considered until it is "
-                "switched on again."
-            ),
-            now=now,
-        )
+    sweep(store, workspace, _now())
     return _dashboard(store, principal, workspace)
 
 
@@ -433,38 +421,104 @@ class AlertOptRequest(BaseModel):
     enabled: bool
 
 
+class AlertTimeframeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    timeframe: Timeframe
+    enabled: bool
+
+
+class AlertReadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[int] | None = Field(default=None, max_length=alerting.MAX_LIST)
+    read: bool
+
+
 class MobileOptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool
     metaquotes_id: str | None = Field(default=None, max_length=64)
+    agent_id: str | None = Field(default=None, max_length=64)
+
+
+class MobileConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alert_id: int = Field(gt=0)
 
 
 @router.post("/alerts/mobile")
 def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
-    """Prepare this user's own MT5 Mobile identity; delivery remains disabled."""
+    """Pair or revoke this user's own MT5 Mobile identity; delivery remains disabled.
+
+    A pairing is bound to one of the caller's own enrolled hosts, and every
+    change withdraws what was held for, or proven by, the earlier one.
+    """
     store, principal = _session(request)
+    user_id = principal.user_id
+    values = {"id_hash": "", "id_suffix": "", "agent_id": "", "verified_at": ""}
     if body.enabled:
         if body.metaquotes_id is None:
             raise HTTPException(422, "MetaQuotes ID required")
+        hosts = [agent["agent_id"] for agent in store.agents(user_id, _now())
+                 if agent["state"] != "REVOKED"]
+        if body.agent_id is not None and body.agent_id not in hosts:
+            raise HTTPException(422, "unknown host")
         try:
-            fingerprint, suffix = alerting.mobile_id_record(body.metaquotes_id)
+            values["id_hash"], values["id_suffix"] = alerting.mobile_id_record(body.metaquotes_id)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        store.set_setting(principal.user_id, "mobile:id_hash", fingerprint)
-        store.set_setting(principal.user_id, "mobile:id_suffix", suffix)
-    else:
-        store.set_setting(principal.user_id, "mobile:id_hash", "")
-        store.set_setting(principal.user_id, "mobile:id_suffix", "")
-    store.set_setting(principal.user_id, "mobile:opted_in", "ON" if body.enabled else "OFF")
+        # One host is unambiguous; with several, the user names one.
+        values["agent_id"] = body.agent_id or (hosts[0] if len(hosts) == 1 else "")
+    # Off first: a request that stops half way leaves nothing sendable.
+    store.set_setting(user_id, "mobile:opted_in", "OFF")
+    alerting.MobileOutbox(store.open).revoke(user_id)
+    for name, value in values.items():
+        store.set_setting(user_id, f"mobile:{name}", value)
+    if body.enabled:
+        store.set_setting(user_id, "mobile:opted_in", "ON")
     return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF"}
+
+
+@router.post("/alerts/mobile/test")
+def mobile_test(request: Request) -> dict:
+    """Queue one non-sensitive test. Refused with the reasons while any gate blocks."""
+    store, principal = _session(request)
+    now = _now()
+    ready = alerting.mobile_readiness(
+        store.settings(principal.user_id), store.agents(principal.user_id, now))
+    if not ready["can_test"]:
+        blocked = ", ".join(gate["code"] for gate in ready["gates"]
+                            if gate["state"] == "BLOCK" and gate["code"] != "HANDSET_VERIFIED")
+        raise HTTPException(409, f"test notification unavailable: {blocked}")
+    if not store.spend(principal.user_id, "mobile-test", 1, alerting.TEST_COOLDOWN, now):
+        raise HTTPException(429, "one test notification per 10 minutes")
+    pipeline.record(
+        alerting.Outbox(store.open), user_id=principal.user_id,
+        settings=store.settings(principal.user_id), kind="MOBILE_TEST",
+        dedupe_key=f"test:{now.isoformat()}", subject="Notification test",
+        detail="A test requested by the account holder. It carries no account or order data.",
+        now=now, evidence="TEST",
+    )
+    return {"state": "QUEUED", "handset_confirmed": False}
+
+
+@router.post("/alerts/mobile/confirm")
+def mobile_confirm(request: Request, body: MobileConfirmRequest) -> dict:
+    """The owner's statement that the terminal-accepted test reached the handset."""
+    store, principal = _session(request)
+    if not alerting.MobileOutbox(store.open).confirm_test(principal.user_id, body.alert_id):
+        raise HTTPException(409, "no terminal-accepted test to confirm")
+    store.set_setting(principal.user_id, "mobile:verified_at", _now().isoformat())
+    return {"state": "OWNER_CONFIRMED", "handset_confirmed": True}
 
 
 @router.post("/alerts/opt")
 def opt_alert(request: Request, body: AlertOptRequest) -> dict:
     """Opt one kind of alert in or out. Absent is out; nothing is on by default."""
     store, principal = _session(request)
-    if body.kind not in alerting.KINDS:
+    if body.kind not in alerting.OPTABLE:
         raise HTTPException(422, "unknown alert kind")
+    if body.enabled and not alerting.opted_in(store.settings(principal.user_id), body.kind):
+        store.set_setting(principal.user_id, f"alert_since:{body.kind}", _now().isoformat())
     store.set_setting(
         principal.user_id, f"alert:{body.kind}", "ON" if body.enabled else "OFF"
     )
@@ -475,17 +529,42 @@ def opt_alert(request: Request, body: AlertOptRequest) -> dict:
             )}
 
 
+@router.post("/alerts/timeframe")
+def opt_timeframe(request: Request, body: AlertTimeframeRequest) -> dict:
+    """Include or leave out alerts about one timeframe. It changes no monitoring."""
+    store, principal = _session(request)
+    store.set_setting(principal.user_id, f"alert_tf:{body.timeframe}",
+                      "ON" if body.enabled else "OFF")
+    return {"timeframe": body.timeframe, "enabled": body.enabled}
+
+
+@router.post("/alerts/read")
+def read_alerts(request: Request, body: AlertReadRequest) -> dict:
+    store, principal = _session(request)
+    return {"changed": alerting.Outbox(store.open).mark_read(
+        principal.user_id, body.ids, body.read, _now())}
+
+
+@router.post("/alerts/refresh")
+def refresh_alerts(request: Request) -> dict:
+    """Record what has happened since, then answer as the dashboard does."""
+    store, principal = _session(request)
+    workspace = _workspace(principal)
+    sweep(store, workspace, _now())
+    return _dashboard(store, principal, workspace)
+
+
 @router.get("/alerts")
 def list_alerts(request: Request, limit: int = 50) -> dict:
     store, principal = _session(request)
     outbox = alerting.Outbox(store.open)
+    settings = store.settings(principal.user_id)
     return {
         "alerts": outbox.list(principal.user_id, limit),
         "summary": outbox.summary(principal.user_id),
-        "kinds": sorted(alerting.KINDS),
+        "kinds": sorted(alerting.OPTABLE),
         "opted_in": sorted(
-            kind for kind in alerting.KINDS
-            if alerting.opted_in(store.settings(principal.user_id), kind)
+            kind for kind in alerting.OPTABLE if alerting.opted_in(settings, kind)
         ),
     }
 
@@ -671,11 +750,13 @@ def kill(request: Request, body: KillRequest) -> dict:
     store, principal = _session(request)
     workspace = _workspace(principal)
     ledger = workspace.store()
+    sweep(store, workspace, _now())  # the state this request changes
     ledger.set_killed(body.engaged)
     if body.engaged:
         ledger.save_settings(
             ledger.settings().model_copy(update={"mode": "DISABLED", "auto_execute": False})
         )
+    sweep(store, workspace, _now())
     return _dashboard(store, principal, workspace)
 
 
@@ -1454,25 +1535,33 @@ async def agent_demo_state(request: Request) -> dict:
         notes += close_expired_positions(
             store=ledger, broker=broker, now=_now(), settings=ledger.settings(),
         )
+    sweep(store, workspace, _now())
     return {"state": "RECONCILED_AFTER_REVOCATION" if reconciling else "RECONCILED",
             "notes": notes[:20]}
 
 
 @router.get("/agent/mobile/pending")
 def agent_mobile_pending(request: Request) -> dict:
+    """At most one current message, only for the paired host of an authorized account."""
     store, principal = _agent(request)
+    now = _now()
     settings = store.settings(principal.user_id)
-    if (not alerting.MOBILE_SEND_AUTHORIZED or settings.get("mobile:opted_in") != "ON"
-        or not settings.get("mobile:id_hash")):
+    ready = alerting.mobile_readiness(settings, store.agents(principal.user_id, now))
+    if not ready["can_test"] or settings.get("mobile:agent_id") != principal.agent_id:
         return {"state": "DISABLED", "alerts": []}
+    # Until the owner has seen a test on the handset, only a test may leave.
     return {"state": "READY", "id_hash": settings["mobile:id_hash"],
-            "alerts": alerting.MobileOutbox(store.open).pending(principal.user_id)}
+            "alerts": alerting.MobileOutbox(store.open).lease(
+                principal.user_id, principal.agent_id, now,
+                test_only=ready["state"] != "READY")}
 
 
 class MobileReceiptRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     alert_id: int = Field(gt=0)
     accepted: bool
+    attempt: int = Field(default=1, ge=1, le=alerting.MOBILE_MAX_ATTEMPTS)
+    code: int = Field(default=0, ge=0, le=99999)
 
 
 @router.post("/agent/mobile/receipt")
@@ -1480,7 +1569,8 @@ def agent_mobile_receipt(request: Request, body: MobileReceiptRequest) -> dict:
     store, principal = _agent(request)
     try:
         state = alerting.MobileOutbox(store.open).receipt(
-            principal.user_id, body.alert_id, body.accepted,
+            principal.user_id, principal.agent_id, body.alert_id, body.accepted, _now(),
+            attempt=body.attempt, code=body.code,
         )
     except ValueError as exc:
         raise HTTPException(422, "invalid mobile receipt") from exc
@@ -1520,6 +1610,7 @@ def heartbeat(request: Request, body: HeartbeatRequest) -> dict:
                 )
         except BrokerUnavailable:
             pass  # Unknown exposure stays unresolved in the ledger.
+    sweep(store, workspace, _now())
     settings = store.settings(principal.user_id)
     return {
         "state": "ACKNOWLEDGED",
@@ -1676,7 +1767,7 @@ def agent_failure(request: Request, body: AgentFailureRequest) -> dict:
             f"The agent reported {body.reason}. No candle can be verified until it reads "
             "its source again."
         ),
-        now=now,
+        now=now, timeframe=body.timeframe,
     )
     return {"state": "RECORDED", "reason": body.reason, "timeframe": body.timeframe}
 
@@ -1947,11 +2038,14 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         },
         "performance": _performance(workspace),
         "alerts": {
-            "recent": outbox.list(principal.user_id, 20),
+            "recent": outbox.list(principal.user_id, alerting.MAX_LIST),
             "summary": outbox.summary(principal.user_id),
             "opted_in": sorted(
-                kind for kind in alerting.KINDS if alerting.opted_in(settings, kind)
+                kind for kind in alerting.OPTABLE if alerting.opted_in(settings, kind)
             ),
+            "timeframes": {frame: alerting.timeframe_on(settings, frame) for frame in TIMEFRAMES},
+            "readiness": alerting.mobile_readiness(settings, agents),
+            "last_test": alerting.MobileOutbox(store.open).last_test(principal.user_id),
             "mobile": {
                 "enabled": settings.get("mobile:opted_in") == "ON",
                 "id_suffix": settings.get("mobile:id_suffix") or None,

@@ -137,10 +137,10 @@ def test_reaching_the_daily_entry_cap_raises_a_risk_alert(account):
     result = account.observe().json()
     assert result["execution"]["timeframes"]["M15"]["outcome"] == "OPEN"
     kinds = {alert["kind"] for alert in result["alerts"]}
-    assert "RISK_LIMIT_REACHED" in kinds
+    assert "DAILY_TRADES_REACHED" in kinds
     alert = next(
         row for row in account.get("/alerts").json()["alerts"]
-        if row["kind"] == "RISK_LIMIT_REACHED"
+        if row["kind"] == "DAILY_TRADES_REACHED"
     )
     assert "1 of 1 entries" in alert["detail"]
     assert account.dashboard()["execution"]["day"]["entries"] == 1

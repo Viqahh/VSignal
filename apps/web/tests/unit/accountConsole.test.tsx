@@ -243,6 +243,39 @@ describe("account console", () => {
     expect(screen.queryByText("ABCD1234")).toBeNull();
   });
 
+  it("explains why a notification cannot be sent, filters history and marks it read", async () => {
+    const row = { severity: "INFO", detail: "d", channel: "OUTBOX", delivery: "RECORDED", attempts: 1, last_error: null,
+      created_utc: "2026-11-25T03:00:00+00:00", read_utc: null };
+    fetchMock.mockImplementation(() => answer(dashboard({ alerts: {
+      ...dashboard().alerts,
+      summary: { unread: 2 },
+      recent: [
+        { ...row, id: 2, kind: "EXECUTION_FILLED", subject: "H1 SELL position opened",
+          context: { timeframe: "H1", evidence: "SIMULATED" }, mobile_state: "TERMINAL_ACCEPTED_UNVERIFIED" },
+        { ...row, id: 1, kind: "BROKER_DATA_STALE", subject: "M15 capture is not fresh", severity: "WARNING",
+          context: { timeframe: "M15" } },
+      ],
+      mobile: { enabled: true, id_suffix: "1234", state: "PREPARED_DISABLED" },
+      timeframes: { M15: true, H1: false },
+      readiness: { state: "DISABLED", can_test: false, handset_verified_at: null, host: "mac", gates: [
+        { code: "ENGINE_AUTHORIZED", state: "BLOCK" }, { code: "EA_READY", state: "UNKNOWN" }] },
+      last_test: null,
+    } })));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Peringatan Pintar");
+    expect(screen.getByRole("button", { name: "Kirim pesan uji" })).toHaveProperty("disabled", true);
+    expect(screen.getByText(/Tidak ada pesan yang keluar dari host ini/)).toBeTruthy();
+    expect(screen.getByText(/memerlukan UAT terkontrol/)).toBeTruthy();
+    expect(screen.getAllByText("Simulasi").length).toBeGreaterThan(0);
+    expect(screen.getByText(/belum terbukti sampai di ponsel/)).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "Peringatan H1" })).toHaveProperty("checked", false);
+    fireEvent.change(screen.getByLabelText("Timeframe peringatan"), { target: { value: "H1" } });
+    expect(screen.queryByText("M15 capture is not fresh")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Tandai dibaca: Order terisi" }));
+    await waitFor(() => expect(bodyOf("/api/platform/alerts-read")).toEqual({ ids: [2], read: true }));
+  });
+
   it("shows broker ticket and Demo mode only for an approved connection", async () => {
     const base = dashboard();
     fetchMock.mockImplementation(() => answer(dashboard({

@@ -440,16 +440,36 @@ void ProcessMobile()
    while(!FileIsEnding(file)) body += FileReadString(file)+"\n";
    FileClose(file);
    string id = Field(body,"alert_id");
+   string attempt = Field(body,"attempt");
    string message = Field(body,"message");
    if(StringLen(id) < 1 || StringLen(id) > 12 || (long)StringToInteger(id) <= 0
+      || (attempt != "1" && attempt != "2" && attempt != "3")
+      || Field(body,"account_binding") != AccountBinding
       || StringLen(message) < 1 || StringLen(message) > 160
       || StringFind(message,"VSignal") != 0) return;
-   string claim = "VSignalDemoMobileClaim_"+id+".txt";
-   if(FileIsExist(claim) || FileIsExist("VSignalDemoMobileReceipt_"+id+".txt")) return;
-   if(!Publish("VSignalDemoMobileClaim.part", claim, id, false)) return;
-   bool accepted = SendNotification(message);
-   string receipt = "alert_id="+id+"\r\naccepted="+(accepted ? "1" : "0")+"\r\n";
-   Publish("VSignalDemoMobileReceipt.part", "VSignalDemoMobileReceipt_"+id+".txt", receipt);
+   // SendNotification allows 10 calls a minute: one per two timer passes at most.
+   static datetime last_call = 0;
+   if(TimeLocal() - last_call < 7) return;
+   string key = id+"_"+attempt;
+   string claim = "VSignalDemoMobileClaim_"+key+".txt";
+   if(FileIsExist(claim) || FileIsExist("VSignalDemoMobileReceipt_"+key+".txt")) return;
+   // Claim before the call. A crash strands one message, never repeats it.
+   if(!Publish("VSignalDemoMobileClaim.part", claim, key, false)) return;
+   bool accepted = false;
+   int code = 0;
+   if(TimeGMT() >= (datetime)StringToInteger(Field(body,"expires_epoch"))) code = 90001;
+   else if(!TerminalInfoInteger(TERMINAL_NOTIFICATIONS_ENABLED)
+           || !TerminalInfoInteger(TERMINAL_MQID)) code = 4517;
+   else
+   {
+      last_call = TimeLocal();
+      ResetLastError();
+      accepted = SendNotification(message);
+      if(!accepted) code = GetLastError();
+   }
+   string receipt = "alert_id="+id+"\r\nattempt="+attempt+"\r\naccepted="
+                    +(accepted ? "1" : "0")+"\r\ncode="+IntegerToString(code)+"\r\n";
+   Publish("VSignalDemoMobileReceipt.part", "VSignalDemoMobileReceipt_"+key+".txt", receipt);
 #endif
 }
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -838,8 +839,14 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
 
         def mobile_pending(self):
             return {"state": "READY", "id_hash": digest,
-                    "alerts": [{"alert_id": 7, "message": "VSignal · M15 BUY verified"}]}
+                    "alerts": [{"alert_id": 7, "attempt": 1,
+                                "expires_epoch": int(time.time()) + expires,
+                                "message": "VSignal · M15 BUY verified"}]}
 
+        def mobile_receipt(self, *answer):
+            receipts.append(answer)
+
+    expires, receipts = 300, []
     bridge = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
                                           mobile_id="ABCD1234")
     (tmp_path / demo_terminal.STATE_FILE).write_text(json.dumps(state(NOW())))
@@ -850,8 +857,30 @@ def test_mobile_file_requires_pairing_and_is_disabled_by_default(tmp_path, monke
     assert "alert_id=7" in (tmp_path / demo_terminal.MOBILE_FILE).read_text()
     other = demo_terminal.TerminalBridge(Backend(), tmp_path, BINDING, "123456",
                                          mobile_id="WRONG123")
+    (tmp_path / demo_terminal.MOBILE_FILE).unlink()
     with pytest.raises(ValueError, match="differs"):
         other._mobile()
+    other._mobile_pass()  # isolated: a notification fault never reaches the order path
+    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    # The terminal's answer is relayed once and the message is withdrawn.
+    bridge._mobile()
+    body = (tmp_path / demo_terminal.MOBILE_FILE).read_text()
+    assert f"account_binding={BINDING}" in body and "expires_epoch=" in body
+    receipt = tmp_path / f"{demo_terminal.MOBILE_RECEIPT_PREFIX}7_1.txt"
+    receipt.write_bytes(b"alert_id=7\r\nattempt=1\r\naccepted=0\r\ncode=4518\r\n")
+    bridge._mobile_receipts()
+    assert receipts == [(7, False, 1, 4518)]
+    assert not receipt.exists() and not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    # An expired file, or one whose authorization is gone, is never left behind.
+    expires = -1
+    bridge._mobile()
+    bridge._mobile()
+    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
+    expires = 300
+    bridge._mobile()
+    monkeypatch.setattr(demo_terminal, "HOST_MOBILE_SEND_AUTHORIZED", False)
+    bridge._mobile()
+    assert not (tmp_path / demo_terminal.MOBILE_FILE).exists()
 
 
 def test_broker_state_refresh_uses_new_ea_book_without_command_poll(tmp_path):

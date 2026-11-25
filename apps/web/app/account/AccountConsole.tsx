@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LogOut, OctagonX, RefreshCw } from "lucide-react";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -77,7 +77,9 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   const [mobileId, setMobileId] = useState("");
   const [smokePreview, setSmokePreview] = useState<SmokePreview | null>(null);
 
+  const actions = useRef(0);
   const run = useCallback(async (work: () => Promise<void>) => {
+    actions.current += 1;
     setBusy(true);
     setError("");
     try {
@@ -99,6 +101,14 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     setDashboard(next);
     setSignedIn(true);
     setSmokePreview(null);
+  }, []);
+
+  // Records what happened since the last pass; a read of the page alone records nothing.
+  const observe = useCallback(() => {
+    const started = actions.current;
+    // An answer overtaken by the owner's own action is older than what that action returned.
+    void call<Dashboard>("alerts-refresh", {})
+      .then((next) => { if (actions.current === started) setDashboard(next); }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -135,11 +145,9 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   useEffect(() => {
     if (!signedIn || !dashboard || (!dashboard.execution.settings.auto_execute
       && !Object.values(dashboard.monitoring).some((item) => item.enabled))) return;
-    const timer = window.setInterval(() => {
-      void call<Dashboard>("dashboard").then(setDashboard).catch(() => {});
-    }, 15_000);
+    const timer = window.setInterval(observe, 15_000);
     return () => window.clearInterval(timer);
-  }, [signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled,
+  }, [observe, signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled,
     dashboard?.execution.settings.auto_execute]);
 
   if (!signedIn) {
@@ -180,6 +188,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     setTab(next);
     window.history.replaceState(null, "", `#${next}`);
     window.scrollTo?.({ top: 0 });
+    if (next === "peringatan") observe();
   };
   const panel = (id: TabId, content: React.ReactNode) => (
     // Every panel stays mounted: leaving a tab must not discard edits in progress.
@@ -246,9 +255,11 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
             })} />}
         </AutoTrading>)}
         {panel("kinerja", <Performance performance={dashboard.performance} />)}
-        {panel("peringatan", <Alerts alerts={dashboard.alerts} busy={busy} act={act} mobileId={mobileId} setMobileId={setMobileId}
-          onMobile={(enabled) => void run(async () => {
-            await call("alerts-mobile", enabled ? { enabled, metaquotes_id: mobileId } : { enabled });
+        {panel("peringatan", <Alerts alerts={dashboard.alerts} agents={dashboard.agents} busy={busy} act={act}
+          mobileId={mobileId} setMobileId={setMobileId}
+          onMobile={(enabled, agentId) => void run(async () => {
+            await call("alerts-mobile", enabled
+              ? { enabled, metaquotes_id: mobileId, ...(agentId ? { agent_id: agentId } : {}) } : { enabled });
             setMobileId("");
             await refresh();
             setNotice(enabled ? "MT5 Mobile disiapkan. Pengiriman tetap nonaktif." : "MT5 Mobile dinonaktifkan dan ID dihapus.");

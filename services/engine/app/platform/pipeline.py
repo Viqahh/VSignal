@@ -27,10 +27,9 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 
 from app.api.local_gold import check
-from app.local_gold import ApprovedPolicy, Journal, broker_freshness, completed_bar
+from app.local_gold import ApprovedPolicy, Journal, broker_freshness, completed_bar, period
 from app.local_gold_auto import auto_tick
 from app.local_gold_broker import (
     BrokerAdapter,
@@ -44,9 +43,10 @@ from app.local_gold_cycle import CandleMismatch, run_cycle
 from app.local_gold_evidence import EvidenceRefused, capture_lower_bound
 from app.local_gold_evidence import accept as accept_evidence
 from app.local_gold_history import HistoryRefused, bootstrap, parse as parse_history
-from app.local_gold_exec import ExecStore, day_summary, trading_day
+from app.local_gold_exec import ExecStore
 from app.platform import alerts as alerting
 from app.platform import config
+from app.platform.alert_events import observed_cycle, record, sweep
 from app.platform.identity import Store
 from app.platform.synthetic import PROVENANCE as SYNTHETIC_PROVENANCE
 from app.platform.synthetic import SyntheticMarketData
@@ -220,87 +220,6 @@ def broker_first_execution_approval(
     return approval
 
 
-def record(
-    outbox: alerting.Outbox,
-    *,
-    user_id: str,
-    settings: dict[str, str],
-    kind: str,
-    dedupe_key: str,
-    subject: str,
-    detail: str,
-    now: datetime,
-    context: dict | None = None,
-    recorded: list[dict] | None = None,
-) -> None:
-    """Record one alert if the user opted this kind in, and deliver it.
-
-    Delivery goes to the record-only channel, which is the whole point: the
-    alert is durable and nothing is sent anywhere. Enabling a sending channel
-    is a separate decision, not a side effect of opting in.
-    """
-    if not alerting.opted_in(settings, kind):
-        return
-    alert_id = outbox.record(
-        user_id=user_id, kind=kind, dedupe_key=dedupe_key, subject=subject,
-        detail=detail, now=now, context=context,
-    )
-    if alert_id is None:
-        return
-    delivery = outbox.deliver(alert_id, alerting.RecordOnlyChannel())
-    if settings.get("mobile:opted_in") == "ON" and settings.get("mobile:id_hash"):
-        try:
-            alerting.MobileOutbox(outbox._connect).prepare(
-                user_id, alert_id, kind, subject, now,
-            )
-        except Exception:  # noqa: BLE001 - push preparation never changes a trading outcome
-            pass
-    if recorded is not None:
-        recorded.append({"id": alert_id, "kind": kind, "delivery": delivery})
-
-
-def _closure_alerts(
-    outbox: alerting.Outbox,
-    store: ExecStore,
-    *,
-    user_id: str,
-    settings: dict[str, str],
-    now: datetime,
-    recorded: list[dict],
-) -> None:
-    """Alerts for positions the broker closed, read from the ledger itself.
-
-    Derived from stored rows rather than from a message, so an alert exists
-    only where a closed order exists. The outbox's own uniqueness is what keeps
-    one closure to one alert across restarts and repeated passes.
-    """
-    for row in store.orders(50):
-        if row["status"] != "CLOSED" or not row["exit_reason"]:
-            continue
-        target = row["exit_reason"] == "TP"
-        kind = "POSITION_CLOSED_TARGET" if target else "POSITION_CLOSED_STOP"
-        record(
-            outbox,
-            user_id=user_id,
-            settings=settings,
-            kind=kind,
-            dedupe_key=f"close:{row['intent_id']}",
-            subject=f"{row['timeframe']} {row['direction']} closed {row['exit_reason']}",
-            detail=(
-                f"{row['direction']} {row['lot']} lot closed at {row['exit_price']} "
-                f"({row['exit_reason']}), net {row['net']}."
-            ),
-            now=now,
-            context={
-                "intent_id": row["intent_id"],
-                "timeframe": row["timeframe"],
-                "net": row["net"],
-                "account_mode": row["account_mode"],
-            },
-            recorded=recorded,
-        )
-
-
 def observe(
     *,
     platform: Store,
@@ -350,7 +269,7 @@ def observe(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"unapproved:{timeframe}:{completed_bar(moment, timeframe).isoformat()}",
             subject=f"{timeframe} monitoring is blocked",
-            detail=result["detail"], now=moment, recorded=recorded,
+            detail=result["detail"], now=moment, recorded=recorded, timeframe=timeframe,
         )
         return result
 
@@ -365,9 +284,10 @@ def observe(
         result["detail"] = refusal.reason
         record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
-            dedupe_key=f"refused:{timeframe}:{moment.isoformat()}",
+            dedupe_key=f"refused:{timeframe}:{completed_bar(moment, timeframe).isoformat()}:"
+                       f"{refusal.reason}",
             subject=f"{timeframe} capture refused",
-            detail=refusal.reason, now=moment, recorded=recorded,
+            detail=refusal.reason, now=moment, recorded=recorded, timeframe=timeframe,
         )
         return result
 
@@ -392,6 +312,12 @@ def observe(
             journal.invalidate_source()
             result["state"] = "HISTORY_REFUSED"
             result["detail"] = str(refusal)[:200]
+            record(
+                outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
+                dedupe_key=f"history:{timeframe}:{completed_bar(moment, timeframe).isoformat()}",
+                subject=f"{timeframe} candle history refused", detail=result["detail"], now=moment,
+                recorded=recorded, timeframe=timeframe,
+            )
             return result
 
     stale = broker_freshness(evidence, policy, moment)
@@ -402,10 +328,10 @@ def observe(
         result["state"] = "EVIDENCE_NOT_FRESH"
         result["detail"] = stale or "Capture observation unbound"
         record(
-            outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
+            outbox, user_id=user_id, settings=settings, kind="BROKER_DATA_STALE",
             dedupe_key=f"stale:{timeframe}:{evidence.closed_open_server.isoformat()}",
             subject=f"{timeframe} capture is not fresh",
-            detail=result["detail"], now=moment, recorded=recorded,
+            detail=result["detail"], now=moment, recorded=recorded, timeframe=timeframe,
         )
         return result
 
@@ -426,12 +352,26 @@ def observe(
             journal.set_running(False)
             result["state"] = "SESSION_NOT_APPROVED"
             result["detail"] = "No shared, bounded owner-approved M15/H1 provider session."
+            record(
+                outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
+                dedupe_key=f"session-unapproved:{timeframe}:"
+                           f"{completed_bar(moment, timeframe).isoformat()}",
+                subject=f"{timeframe} monitoring session is not approved",
+                detail=result["detail"], now=moment, recorded=recorded, timeframe=timeframe,
+            )
             return result
         if not platform.spend(user_id, f"monitor-session:{policy.monitoring_session_id}",
                               policy.max_session_provider_requests, timedelta(hours=8), moment):
             journal.set_running(False)
             result["state"] = "SESSION_BUDGET_EXHAUSTED"
             result["detail"] = "The total approved provider budget is spent; no request was made."
+            record(
+                outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
+                dedupe_key=f"session-budget:{timeframe}:"
+                           f"{completed_bar(moment, timeframe).isoformat()}",
+                subject=f"{timeframe} monitoring budget is spent",
+                detail=result["detail"], now=moment, recorded=recorded, timeframe=timeframe,
+            )
             return result
 
     if source.provenance != "MT5_BROKER" and not platform.spend(
@@ -441,7 +381,13 @@ def observe(
         result["state"] = "BUDGET_EXHAUSTED"
         result["detail"] = (
             "This account has reached its hourly analysis budget. No market-data request "
-            "was made and no decision was produced."
+                "was made and no decision was produced."
+        )
+        record(
+            outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
+            dedupe_key=f"budget:{timeframe}:{completed_bar(moment, timeframe).isoformat()}",
+            subject=f"{timeframe} analysis budget is spent", detail=result["detail"], now=moment,
+            recorded=recorded, timeframe=timeframe,
         )
         return result
 
@@ -466,13 +412,15 @@ def observe(
         return result
     result["cycle"] = cycle
 
-    if cycle["verification"] not in ("VERIFIED", "BROKER_VERIFIED"):
+    if cycle["cycle"] == "DUPLICATE":
+        pass  # a repeat of a candle already recorded: nothing new happened
+    elif cycle["verification"] not in ("VERIFIED", "BROKER_VERIFIED"):
         record(
             outbox, user_id=user_id, settings=settings, kind="MONITORING_DEGRADED",
             dedupe_key=f"cycle:{timeframe}:{bar.isoformat()}:{cycle['verification']}",
             subject=f"{timeframe} cycle is {cycle['verification']}",
             detail=f"{cycle['verification']}: {cycle['reason']}", now=moment,
-            context={"bar_open_utc": bar.isoformat()}, recorded=recorded,
+            context={"bar_open_utc": bar.isoformat()}, recorded=recorded, timeframe=timeframe,
         )
     elif cycle["verification"] == "VERIFIED" and cycle["direction"] in ("BUY", "SELL"):
         record(
@@ -489,8 +437,17 @@ def observe(
                 "direction": cycle["direction"],
                 "provenance": source.provenance,
             },
-            recorded=recorded,
+            recorded=recorded, timeframe=timeframe,
+            evidence="SYNTHETIC" if source.provenance == SYNTHETIC_PROVENANCE else "PLANNED",
+            # Executable only while this stays the current completed candle.
+            expires=bar + 2 * period(timeframe),
         )
+
+    def emit(**event) -> None:
+        record(outbox, user_id=user_id, settings=settings, now=moment, recorded=recorded, **event)
+
+    observed_cycle(journal, timeframe, bar, cycle, moment, outbox=outbox, user_id=user_id,
+                   emit=emit)
 
     # The execution pass judges freshness, the session and every risk gate
     # against the clock as it is *now*, not as it was when the request arrived:
@@ -507,6 +464,7 @@ def observe(
             now=execution_now, recorded=recorded,
         )
     )
+    sweep(platform, workspace, execution_now, recorded)
     result["state"] = "OBSERVED"
     return result
 
@@ -561,78 +519,16 @@ def _execute(
                                if os.environ.get(MARKET_DATA_ENV) == BROKER else None),
     )
     _ = policy
-    if store.killed():
-        record(
-            outbox, user_id=user_id, settings=settings, kind="KILL_SWITCH_ENGAGED",
-            dedupe_key=f"kill:{now.date().isoformat()}",
-            subject="The kill switch is engaged",
-            detail="No new automatic entry will be sent while the kill switch is engaged.",
-            now=now, recorded=recorded,
-        )
     for timeframe, frame in (outcome.get("timeframes") or {}).items():
-        if frame.get("state") != "ATTEMPTED":
-            continue
-        # `OPEN` is the ledger's own word for an entry the broker's book
-        # confirmed. Anything else -- blocked by a gate, rejected, refused by
-        # the adapter, or an outcome that is not yet known -- is a rejection
-        # as far as the account holder is concerned, and is reported as one.
-        opened = frame.get("outcome") == "OPEN"
-        record(
-            outbox, user_id=user_id, settings=settings,
-            kind="EXECUTION_FILLED" if opened else "EXECUTION_REJECTED",
-            dedupe_key=f"exec:{frame.get('intent_id') or timeframe}:{frame.get('outcome')}",
-            subject=f"{timeframe} automatic entry {frame.get('outcome')}",
-            detail=str(frame.get("detail") or frame.get("outcome"))[:500],
-            now=now,
-            context={"timeframe": timeframe, "intent_id": frame.get("intent_id")},
-            recorded=recorded,
-        )
-    _closure_alerts(
-        outbox, store, user_id=user_id, settings=settings, now=now, recorded=recorded
-    )
-    _risk_alerts(
-        outbox, store, user_id=user_id, settings=settings, now=now, recorded=recorded
-    )
-    _ = platform
+        # An attempt with a ledger row is reported from that row by the sweep;
+        # this is the attempt that failed before one existed.
+        if frame.get("state") == "ATTEMPTED" and not frame.get("intent_id"):
+            record(
+                outbox, user_id=user_id, settings=settings, kind="EXECUTION_REJECTED",
+                dedupe_key=f"exec:{timeframe}:{completed_bar(now, timeframe).isoformat()}:"
+                           f"{frame.get('outcome')}",
+                subject=f"{timeframe} automatic entry {frame.get('outcome')}",
+                detail=str(frame.get("detail") or frame.get("outcome")),
+                now=now, timeframe=timeframe, evidence="PLANNED_NOT_SENT", recorded=recorded,
+            )
     return outcome
-
-
-def _risk_alerts(
-    outbox: alerting.Outbox,
-    store: ExecStore,
-    *,
-    user_id: str,
-    settings: dict[str, str],
-    now: datetime,
-    recorded: list[dict],
-) -> None:
-    """One alert per trading day on which a daily risk limit actually bound."""
-    summary = day_summary(store, now)
-    exec_settings = store.settings().effective("M15")
-    realized = Decimal(summary["realized"])
-    day = trading_day(now).isoformat()
-    if summary["entries"] >= exec_settings.max_trades_per_day:
-        record(
-            outbox, user_id=user_id, settings=settings, kind="RISK_LIMIT_REACHED",
-            dedupe_key=f"risk:trades:{day}",
-            subject="The daily entry limit is reached",
-            detail=(
-                f"{summary['entries']} of {exec_settings.max_trades_per_day} entries have been "
-                f"made on {day}. No further automatic entry will be planned today."
-            ),
-            now=now, context={"trade_day": day}, recorded=recorded,
-        )
-    if realized < 0:
-        record(
-            outbox, user_id=user_id, settings=settings, kind="RISK_LIMIT_REACHED",
-            dedupe_key=f"risk:loss:{day}",
-            subject="The account is down on the day",
-            detail=(
-                f"Realized {realized} on {day}. The daily loss limit of "
-                + (f"{exec_settings.daily_loss_limit_usd} USD"
-                   if exec_settings.daily_limit_unit == "USD"
-                   else f"{exec_settings.daily_loss_limit_pct}%")
-                + " is enforced by the entry gates."
-            ),
-            now=now, context={"trade_day": day, "realized": str(realized)}, recorded=recorded,
-        )

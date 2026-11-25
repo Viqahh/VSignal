@@ -245,9 +245,10 @@ class Backend:
     def mobile_pending(self) -> dict:
         return self._get("mobile/pending")
 
-    def mobile_receipt(self, alert_id: int, accepted: bool) -> dict:
+    def mobile_receipt(self, alert_id: int, accepted: bool, attempt: int, code: int) -> dict:
         return self._call(f"{AGENT_ROUTE}/mobile/receipt",
-                          {"alert_id": alert_id, "accepted": accepted})
+                          {"alert_id": alert_id, "accepted": accepted,
+                           "attempt": attempt, "code": code})
 
 
 def _refusal(status: int, detail: str) -> CycleUnavailable:

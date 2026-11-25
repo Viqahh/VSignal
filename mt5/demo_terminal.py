@@ -204,22 +204,8 @@ class TerminalBridge:
                 command_path.unlink()
             self.backend.demo_receipt(receipt)
             path.unlink()
-        for path in self.directory.glob(f"{MOBILE_RECEIPT_PREFIX}*.txt"):
-            raw = _read(path, 128).decode("ascii").strip().splitlines()
-            fields = dict(line.split("=", 1) for line in raw)
-            if set(fields) != {"alert_id", "accepted"} or (
-                path.name != f"{MOBILE_RECEIPT_PREFIX}{fields['alert_id']}.txt"
-            ) or not fields["alert_id"].isdigit() or fields["accepted"] not in ("0", "1"):
-                raise ValueError("invalid mobile receipt")
-            self.backend.mobile_receipt(int(fields["alert_id"]), fields["accepted"] == "1")
-            path.unlink()
-            alert_path = self.directory / MOBILE_FILE
-            if alert_path.exists() and _read(alert_path, 512).startswith(
-                f"alert_id={fields['alert_id']}\r\n".encode()
-            ):
-                alert_path.unlink()
         self.refresh_state()
-        self._mobile()
+        self._mobile_pass()
         grant = self.sync_session()
         if not (HOST_DEMO_COMMAND_AUTHORIZED or HOST_DEMO_SMOKE_REVIEW_ID):
             return
@@ -343,31 +329,74 @@ class TerminalBridge:
                 raise TimeoutError("no fresh Demo quote within 120-second startup bound")
             time.sleep(min(0.25, remaining))
 
+    def _mobile_pass(self) -> None:
+        """Notifications are isolated: no failure here may delay order safety."""
+        try:
+            self._mobile_receipts()
+            self._mobile()
+        except Exception as exc:  # noqa: BLE001 - named, never the message
+            print(json.dumps({"mobile": "UNAVAILABLE", "reason": type(exc).__name__}), flush=True)
+
+    def _mobile_receipts(self) -> None:
+        for path in self.directory.glob(f"{MOBILE_RECEIPT_PREFIX}*.txt"):
+            raw = _read(path, 128).decode("ascii").strip().splitlines()
+            fields = dict(line.split("=", 1) for line in raw)
+            if set(fields) != {"alert_id", "attempt", "accepted", "code"} or not all(
+                value.isdigit() for value in fields.values()
+            ) or fields["accepted"] not in ("0", "1") or path.name != (
+                f"{MOBILE_RECEIPT_PREFIX}{fields['alert_id']}_{fields['attempt']}.txt"
+            ):
+                raise ValueError("invalid mobile receipt")
+            self.backend.mobile_receipt(int(fields["alert_id"]), fields["accepted"] == "1",
+                                        int(fields["attempt"]), int(fields["code"]))
+            path.unlink()
+            alert_path = self.directory / MOBILE_FILE
+            if alert_path.exists() and _read(alert_path, 1024).startswith(
+                f"alert_id={fields['alert_id']}\r\nattempt={fields['attempt']}\r\n".encode()
+            ):
+                alert_path.unlink()
+
     def _mobile(self) -> None:
-        if not HOST_MOBILE_SEND_AUTHORIZED:
+        pending = self.directory / MOBILE_FILE
+        if pending.exists():
+            # One message at a time. An old one is withdrawn, never left for a
+            # terminal that reconnects later; the engine decides its outcome.
+            try:
+                expiry = int(_read(pending, 1024).split(b"expires_epoch=", 1)[1].split(b"\r", 1)[0])
+            except (IndexError, ValueError):
+                expiry = 0
+            if not HOST_MOBILE_SEND_AUTHORIZED or time.time() >= expiry:
+                pending.unlink(missing_ok=True)
+            elif self.backend.mobile_pending().get("state") != "READY":
+                pending.unlink(missing_ok=True)  # revoked since it was written
+            return
+        if not HOST_MOBILE_SEND_AUTHORIZED or not self.mobile_id:
             return
         answer = self.backend.mobile_pending()
-        if answer.get("state") != "READY" or not self.mobile_id:
+        if answer.get("state") != "READY":
             return
         if not mobile_id_matches(str(answer.get("id_hash") or ""), self.mobile_id):
             raise ValueError("MetaQuotes ID differs from this user's opt-in")
-        if (self.directory / MOBILE_FILE).exists():
-            return
         for row in answer.get("alerts", [])[:1]:
-            alert_id, message = row.get("alert_id"), row.get("message")
-            if type(alert_id) is not int or alert_id <= 0 or not isinstance(message, str) or (
-                len(message) > 160 or "\n" in message or "\r" in message
+            numbers = [row.get(name) for name in ("alert_id", "attempt", "expires_epoch")]
+            message = row.get("message")
+            if any(type(value) is not int or value <= 0 for value in numbers) or (
+                not isinstance(message, str) or len(message) > 160
+                or any(ord(char) < 32 for char in message)
             ):
                 raise ValueError("invalid mobile alert")
+            alert_id, attempt, expires = numbers
             fd, name = tempfile.mkstemp(prefix="VSignalDemoMobile_", suffix=".part",
                                         dir=self.directory)
             temporary = Path(name)
             try:
-                os.write(fd, f"alert_id={alert_id}\r\nmessage={message}\r\n".encode())
+                os.write(fd, (f"alert_id={alert_id}\r\nattempt={attempt}\r\n"
+                              f"expires_epoch={expires}\r\naccount_binding={self.binding}\r\n"
+                              f"message={message}\r\n").encode())
                 os.fsync(fd)
             finally:
                 os.close(fd)
             try:
-                os.link(temporary, self.directory / MOBILE_FILE, follow_symlinks=False)
+                os.link(temporary, pending, follow_symlinks=False)
             finally:
                 temporary.unlink(missing_ok=True)
