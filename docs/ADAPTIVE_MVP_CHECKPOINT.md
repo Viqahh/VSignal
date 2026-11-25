@@ -64,9 +64,23 @@ live order, UAT/runtime, credential or owner-policy change.
 | 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
 | 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
 | 17 | Strategy Intelligence MVP: next roadmap phase after 14 | not started | owner authorization |
-| 18 | Smart Alerts, including MT5 Mobile sending | not started; alerts stay record-only | owner |
+| 18 | Smart Alerts, including MT5 Mobile sending | P1 OFFLINE_READY in PR review (25 Nov 2026), not LIVE_VERIFIED; sending off: `SMART_ALERTS_P1.md` | owner: review, then UAT |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
 | 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
 
+## Product Development track (25 Nov 2026, independent of quantitative research PR 99/100)
+| Phase | Scope | State |
+|---|---|---|
+| P1 | Smart Alerts and MT5 Mobile notifications (row 18) | PR review |
+| P2 | Multi-broker MT5 integration | not started; full requirements after P1 review |
+| P3 | Self-service operation (row 19) | not started |
+| P4 | 24/7 monitoring and recovery (row 12) | not started |
+| P5 | Windows VPS infrastructure (row 13) | not started |
+| P6 | Production readiness and compliance (row 6) | not started |
+
+Supervisor requirement for P2, recorded during P1 and not implemented there: add Markets4you (E-Global MT5 Demo) beside
+Monex, including a USD 1,000 Demo account, and allow future compatible MT5 brokers. Keep Monex working, accounts isolated
+and the shadow collector as it is. Add no new Monex-specific hardcoding (P1 added none). The 20 rows above stay.
+
 ## Next exact action
-Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.
+Owner: review the P1 Smart Alerts PR. Earlier entry, still valid where open: Owner: authorize Strategy Intelligence MVP (17) or another row. Separately: read `shadow_collector.py status` after 25 Nov 00:30 WIB and after 26 Nov 12:30 WIB.

@@ -618,8 +618,9 @@ BROKER_ONLY_PASSED = "Approved broker-only candle validation passed"
 #: count that cycle as observed rather than as a gap. This is deliberately not a
 #: synonym for execution eligibility. Every alert, quote, reservation and order
 #: gate keeps comparing against the literal `"VERIFIED"`, so a broker-only
-#: verdict can monitor and can never alert, reserve, trade or become
-#: `trade_eligible`. Widening this tuple at one of those gates would promote
+#: verdict can monitor and can never reserve an alert, trade or become
+#: `trade_eligible`. (The platform may record a separate, opt-in, monitoring-only
+#: `BROKER_SIGNAL_OBSERVED`; it passes none of these gates and opens none.) Widening this tuple at one of those gates would promote
 #: broker-only evidence to execution evidence, which no approval covers.
 MONITORING_VERIFIED = ("VERIFIED", "BROKER_VERIFIED")
 

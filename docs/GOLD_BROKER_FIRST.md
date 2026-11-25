@@ -186,7 +186,7 @@ D4/D4a and D5 are unchanged and all still NOT GRANTED.
    and a counted refusal, which is a valid result.
 
 Nothing above needs G3, G4, G5 or G7, because a broker-only pass compares
-nothing, alerts nothing and executes nothing.
+nothing, reserves no alert and executes nothing.
 
 ## 7. A broker-only verdict runs a monitoring session (post-G6 integration)
 
@@ -206,8 +206,14 @@ could not be *run*:
 reservation and order gate still compares against the literal `"VERIFIED"`:
 `_cycle_alert`, `reserve_alert`, `local_gold_auto.candidate`, the execution
 gate in `local_gold_exec` and the alert branch of `api/local_gold.check` are
-unchanged. A broker-only verdict therefore monitors and can never alert,
-reserve, trade or become `trade_eligible`.
+unchanged. A broker-only verdict therefore monitors and can never reserve an
+alert, trade or become `trade_eligible`.
+
+**Additive amendment, owner-approved 25 Nov 2026**
+(`BROKER_SIGNAL_ALERT_CONTRACT_PROPOSAL.md`): the multi-user platform may record a
+separate monitoring-only `BROKER_SIGNAL_OBSERVED` for a BUY/SELL observation, off
+until the user opts in. It is not `SIGNAL_ELIGIBLE`, reserves nothing, passes and
+opens none of the gates above, and authorizes no execution and no external sending.
 
 The page's new timer is a reader, not a second monitor: it issues no challenge,
 forces no comparison, records no cycle and reserves nothing, and it is
