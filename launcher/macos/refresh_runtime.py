@@ -21,6 +21,8 @@ REPO = Path(__file__).resolve().parents[2]
 SUPPORT = Path.home() / "Library/Application Support/VSignal"
 RUNTIME = SUPPORT / "runtime"
 STATE = SUPPORT / "state"
+# The app shipped inside a release, under a name macOS does not list as an application.
+BUNDLE = "launcher/macos/VSignal-bundle"
 LAUNCHER = Path(__file__).parent / "VSignal.app/Contents/Resources/vsignal-launcher"
 PORTS = {"engine": 8018, "web": 3017}
 
@@ -191,7 +193,7 @@ def install_app(candidate: Path) -> None:
 
     The installed one is kept under a name macOS does not open as an application.
     """
-    source, app = candidate / "launcher/macos/VSignal.app", Path.home() / "Applications/VSignal.app"
+    source, app = candidate / BUNDLE, Path.home() / "Applications/VSignal.app"
     if not source.is_dir():
         return
     if app.exists():
@@ -225,6 +227,7 @@ def main(sha: str) -> None:
                              capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(candidate, filter="data")
+    (candidate / "launcher/macos/VSignal.app").rename(candidate / BUNDLE)
     (candidate / "APPROVED_COMMIT").write_text(sha + "\n")
     print(f"Preparing approved commit {sha[:12]} in {candidate}", flush=True)
     python = shutil.which("python3.13")

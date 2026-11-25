@@ -35,6 +35,15 @@ Refresh installs the app that belongs to the runtime and keeps the old one under
 - Web 866 unit, 13 browser journeys against a real engine, typecheck. EA: both builds 0 errors, 0 warnings
   (`VSigDemoBridge.ex5` `0f3ebc76…` no send code; `VSigDemoBridgeMobile.ex5` `6c9c3adb…` notification only, order macro undefined).
 
+## Live evidence on the installed runtime (25 Nov 2026)
+- Owner journey from VSignal.app: finding shown, "Mulai pemantauan baca saja" chosen, Markets4you terminal picked from the page, session 14:27.
+- Both running EAs replaced by the owner with the no-send build and report it themselves: no order code, no notification code, read only,
+  push off. Previous binaries in `backup-pre-P3-20261125T142226/experts` (owner-local).
+- Signed-in page: every step met on Markets4you and on Monex; after a session ends it names the session as the next step; lot saved 0.02 on
+  Markets4you while Monex kept 0.01; MT5_DEMO mode and Start refused 403; the test request refused 409 with nothing queued.
+- Back on Monex the launcher picked its terminal by itself; the new EA reports the full specification.
+- The refresh installed the app; the shadow collector's scheduled pass and its job are unaffected.
+
 ## Limits
 - A window is opened by the owner at this Mac; the page cannot start or extend one. The terminals' logins, charts and push settings are physical.
 - A terminal fault is the host's own wording; an unknown one shows the generic instruction.

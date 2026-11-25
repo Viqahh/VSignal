@@ -77,7 +77,7 @@ class AppInstall(unittest.TestCase):
             app.mkdir(parents=True)
             (app / "vsignal-launcher").write_text("old")
             (app / "gone.py").write_text("old only")
-            source = home / "candidate/launcher/macos/VSignal.app/Contents/Resources"
+            source = home / "candidate" / refresh.BUNDLE / "Contents/Resources"
             source.mkdir(parents=True)
             (source / "vsignal-launcher").write_text("new")
             (home / "VSignal").mkdir()

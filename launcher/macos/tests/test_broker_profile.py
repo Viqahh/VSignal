@@ -154,6 +154,13 @@ class GuidedFlows(unittest.TestCase):
         self.assertIn("tries++ < 40", body)
         self.assertLess(body.index("mobile_py preflight"), body.index("mobile_py authorize"))
 
+    def test_a_preflight_code_is_said_in_words(self):
+        out = zsh(function("mobile_reason")
+                  + """mobile_reason '["PAGE_SHOWS_ANOTHER_ACCOUNT", "EA_NOT_PREPARED", "X"]'""").stdout
+        self.assertIn("Pilih akun Monex", out)
+        self.assertIn("EA khusus notifikasi", out)
+        self.assertIn("X", out)
+
     def test_the_default_release_returns_when_no_authorization_stands(self):
         start = function("cmd_start")
         self.assertLess(start.index("restore_default_runtime"), start.index("refuse_foreign"))

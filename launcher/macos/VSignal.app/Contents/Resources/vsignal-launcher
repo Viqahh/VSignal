@@ -910,6 +910,23 @@ mobile_alert() {  # $1 refusal text, already free of input
   (( GUI )) && osascript -e "display alert \"MT5 Mobile test\" message \"${1//\"/'}\"" >/dev/null 2>&1
 }
 
+mobile_reason() {  # preflight codes in the owner's words; an unknown one is shown as it is
+  local code text=""
+  for code in ${(s:,:)${1//[\[\]\" ]/}}; do
+    case "$code" in
+      PAGE_SHOWS_ANOTHER_ACCOUNT) text+="Pilih akun Monex di halaman Gold. " ;;
+      NOT_DEFAULT_PROFILE) text+="Pilih terminal broker default. " ;;
+      EA_NOT_PREPARED) text+="EA khusus notifikasi belum disiapkan. " ;;
+      TERMINAL_FOLDER_MISSING) text+="Folder terminal Monex terisolasi tidak ditemukan. " ;;
+      ALREADY_AUTHORIZED) text+="Izin sebelumnya masih ada; cabut dahulu. " ;;
+      KILL_OR_MODE_CHANGED) text+="Aktifkan penghentian darurat dan matikan eksekusi. " ;;
+      *ORDER_CAPABILITY*|DEMO_SESSION_PRESENT|EXECUTION_*) text+="Ada izin order yang aktif; akhiri dahulu. " ;;
+      *) text+="$code " ;;
+    esac
+  done
+  print -r -- "$text"
+}
+
 mobile_restart() {  # engine and website again, on whatever the runtime link names now
   stop_one agent; stop_one web; stop_one engine
   load_config
@@ -929,11 +946,12 @@ restore_default_runtime() {  # puts the default release back when no authorizati
 }
 
 cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first missing step
+  [[ -f "$SUPPORT/mobile-test.json" ]] || use_selected_account || return 1
   default_profile_only "The mobile test"
   local out review until now tries=0 step
   if [[ ! -f "$SUPPORT/mobile-test.json" ]]; then
     out=$(mobile_py preflight 2>&1)
-    [[ "$out" == "[]" ]] || { say "Uji notifikasi belum dapat disiapkan: ${out//[\[\]\"]/}"; return 1 }
+    [[ "$out" == "[]" ]] || { say "Uji notifikasi belum dapat disiapkan. $(mobile_reason "$out")"; return 1 }
     review="${1:-UAT-$(date +%Y%m%d-%H%M)}" until="${2:-}"
     if (( GUI )); then
       now=$(date -v+30M +%H:%M)

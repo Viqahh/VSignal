@@ -130,8 +130,16 @@ def preflight() -> list[str]:
         reason = unsafe(user)
         if reason:
             problems.append(reason)
+        # The session this flow opens follows the page: it must show the account tested here.
+        with sqlite3.connect(rs.state_dir() / "platform.db") as db:
+            row = db.execute("SELECT value FROM user_settings WHERE user_id=? AND "
+                             "key='broker:active'", (owner_of(db, user),)).fetchone()
+            if (row[0] if row and row[0] else owner_of(db, user)) != user:
+                problems.append("PAGE_SHOWS_ANOTHER_ACCOUNT")
     except Refused as refusal:
         problems.append(str(refusal))
+    except sqlite3.Error:
+        problems.append("ACCOUNT_UNREADABLE")
     if os.environ.get("VSIGNAL_AGENT_DIR"):
         problems.append("NOT_DEFAULT_PROFILE")
     if record():
@@ -141,6 +149,14 @@ def preflight() -> list[str]:
     if not experts() or not experts().is_dir():
         problems.append("TERMINAL_FOLDER_MISSING")
     return problems
+
+
+def owner_of(db, account: str) -> str:
+    try:
+        row = db.execute("SELECT owner_id FROM broker_accounts WHERE id=?", (account,)).fetchone()
+    except sqlite3.OperationalError:  # no second account was ever added
+        row = None
+    return row[0] if row else account
 
 
 def ea_source() -> Path:
