@@ -198,8 +198,22 @@ export type Alert = {
   mobile_state?: string | null;
 };
 
+export type BrokerAccount = {
+  id: string; label: string; active: boolean; connection: "LIVE" | "STALE" | "NEVER";
+  terminal: {
+    server: string; login_masked: string; currency: string; cent: boolean; balance: string; equity: string;
+    free_margin: string | null; leverage: number | null; margin_mode: number | null; symbol: string | null;
+    bid: string | null; ask: string | null; positions: number | null; pending: number | null;
+    utc_offset_seconds: number | null; read_at_utc: string | null; tick_at_utc: string | null;
+  } | null;
+  specification: Record<string, string | number>; unavailable: string[]; cash_note: string | null;
+};
+
 export type Dashboard = {
   email: string;
+  account_id?: string;
+  broker_accounts?: BrokerAccount[];
+  switch_blockers?: string[];
   synthetic_deployment: boolean;
   market_data: { state: string; detail: string | null; provenance: string | null };
   monitoring: Record<Timeframe, Monitoring>;

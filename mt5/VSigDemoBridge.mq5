@@ -105,6 +105,52 @@ double EntryFeeShare(const ulong position, const double closed_volume)
    return entry_volume > 0 ? entry_fees*closed_volume/entry_volume : 0;
 }
 
+// A value the broker does not provide is left out, never written as zero.
+string Positive(const string name, const double value, const int digits=8)
+{
+   return value > 0 && MathIsValidNumber(value) ? ",\""+name+"\":\""+Number(value,digits)+"\"" : "";
+}
+
+string Currency(const string name, const string value)
+{
+   if(StringLen(value) != 3) return "";
+   for(int i=0; i<3; i++)
+   {
+      ushort c = StringGetCharacter(value,i);
+      if(c < 'A' || c > 'Z') return "";
+   }
+   return ",\""+name+"\":\""+value+"\"";
+}
+
+// Facts about the symbol, read only. Nothing here can place or change an order.
+string Specification(const double ask)
+{
+   string text = Positive("tick_value", SymbolInfoDouble(SYMBOL_NAME,SYMBOL_TRADE_TICK_VALUE))
+      + Currency("profit_currency", SymbolInfoString(SYMBOL_NAME,SYMBOL_CURRENCY_PROFIT))
+      + Currency("margin_currency", SymbolInfoString(SYMBOL_NAME,SYMBOL_CURRENCY_MARGIN));
+   double margin = 0;
+   if(OrderCalcMargin(ORDER_TYPE_BUY, SYMBOL_NAME, 1.0, ask, margin))
+      text += Positive("margin_per_lot", margin, 2);
+   long freeze = SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_FREEZE_LEVEL);
+   long swap = SymbolInfoInteger(SYMBOL_NAME,SYMBOL_SWAP_MODE);
+   text += ",\"freeze_level_points\":"+IntegerToString(MathMax(0,freeze))
+      +",\"swap_mode\":"+IntegerToString(swap)
+      +",\"swap_long\":\""+Number(SymbolInfoDouble(SYMBOL_NAME,SYMBOL_SWAP_LONG),4)+"\""
+      +",\"swap_short\":\""+Number(SymbolInfoDouble(SYMBOL_NAME,SYMBOL_SWAP_SHORT),4)+"\""
+      +",\"commission_reviewed\":"+(ApprovedCommissionPerLot >= 0 ? "true" : "false");
+   const string days[7] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+   string sessions = "";
+   for(int day=0; day<7; day++)
+      for(uint index=0; index<10; index++)
+      {
+         datetime from = 0, to = 0;
+         if(!SymbolInfoSessionTrade(SYMBOL_NAME,(ENUM_DAY_OF_WEEK)day,index,from,to)) break;
+         sessions += days[day]+":"+IntegerToString((long)from)+"-"+IntegerToString((long)to)+";";
+      }
+   if(sessions != "") text += ",\"sessions\":\""+sessions+"\"";
+   return text;
+}
+
 void ExportState()
 {
    if(!Identity()) return;
@@ -153,7 +199,8 @@ void ExportState()
       +"\"commission_per_lot\":\""+Number(MathMax(0,ApprovedCommissionPerLot),2)+"\","
       +"\"filling_flags\":"+IntegerToString((int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_FILLING_MODE))+","
       +"\"stop_level_points\":"+IntegerToString((int)SymbolInfoInteger(SYMBOL_NAME,SYMBOL_TRADE_STOPS_LEVEL))+","
-      +"\"trade_allowed\":"+(tradable ? "true" : "false")+"},"
+      +"\"trade_allowed\":"+(tradable ? "true" : "false")+Specification(tick.ask)+"},"
+      +"\"margin_mode\":"+IntegerToString((int)AccountInfoInteger(ACCOUNT_MARGIN_MODE))+","
       +"\"pending_orders_total\":"+IntegerToString(pending_orders_total)+","
       +"\"positions_total\":"+IntegerToString(positions_total)+",\"positions\":[";
    for(int i=0; i<positions_total; i++)

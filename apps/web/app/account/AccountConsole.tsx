@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LogOut, OctagonX, RefreshCw } from "lucide-react";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -8,6 +8,7 @@ import { Badge, Card, control } from "../gold/ui";
 import type { Dashboard } from "./types";
 import { Alerts } from "./workspace/Alerts";
 import { AutoTrading, Smoke, type SmokePreview } from "./workspace/AutoTrading";
+import { accountName, BrokerAccounts } from "./workspace/BrokerAccounts";
 import { badge } from "./workspace/labels";
 import { Monitoring } from "./workspace/Monitoring";
 import { Overview, type TabId } from "./workspace/Overview";
@@ -43,13 +44,17 @@ class Refused extends Error {
   }
 }
 
+// The account the page is showing, sent with every write: another tab may have switched.
+let shownAccount: string | undefined;
+
 async function call<T>(action: string, body?: unknown): Promise<T> {
   const answer = await fetch(`/api/platform/${action}`, {
     method: body === undefined ? "GET" : "POST",
     cache: "no-store",
     ...(body === undefined
       ? {}
-      : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      : { headers: { "Content-Type": "application/json", ...(shownAccount ? { "X-VSignal-Account": shownAccount } : {}) },
+        body: JSON.stringify(body) }),
   });
   let payload: Record<string, unknown> = {};
   try {
@@ -108,8 +113,12 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     const started = actions.current;
     // An answer overtaken by the owner's own action is older than what that action returned.
     void call<Dashboard>("alerts-refresh", {})
-      .then((next) => { if (actions.current === started) setDashboard(next); }).catch(() => {});
-  }, []);
+      .then((next) => { if (actions.current === started) setDashboard(next); })
+      .catch((cause) => {
+        // Another tab selected another account: show that one instead of going quietly stale.
+        if (cause instanceof Refused && cause.status === 409) void refresh().catch(() => {});
+      });
+  }, [refresh]);
 
   useEffect(() => {
     if (!smokePreview) return;
@@ -150,6 +159,9 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   }, [observe, signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled,
     dashboard?.execution.settings.auto_execute]);
 
+  // Follows what is on screen, so a write always names the account the owner was looking at.
+  useEffect(() => { shownAccount = dashboard?.account_id; }, [dashboard?.account_id]);
+
   if (!signedIn) {
     return (
       <SignIn
@@ -184,6 +196,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     });
 
   const execution = dashboard.execution;
+  const shown = dashboard.broker_accounts?.find((item) => item.active);
   const go = (next: TabId) => {
     setTab(next);
     window.history.replaceState(null, "", `#${next}`);
@@ -213,7 +226,8 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     <div className="gm flex min-w-0 flex-col gap-4 [&>:first-child]:mb-0 lg:[&>:first-child]:mb-2">
       <PageHeader
         title={accountOnly ? "Akun VSignal" : "Gold Monitor"}
-        lead={accountOnly ? `Masuk sebagai ${dashboard.email}. Kelola akses host di sini.` : "XAU/USD · M15 dan H1"}
+        lead={accountOnly ? `Masuk sebagai ${dashboard.email}. Kelola akses host di sini.`
+          : ["XAU/USD · M15 dan H1", ...(shown ? [accountName(shown)] : [])].join(" · ")}
         action={<div className="flex flex-wrap items-center gap-2">
           {!accountOnly && <>
             <ExecutionBadge execution={execution} />
@@ -230,7 +244,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
       )}
       {accountOnly && messages}
 
-      {!accountOnly && <>
+      {!accountOnly && <Fragment key={dashboard.account_id}>
         {/* Stays on screen on every tab, so the emergency control is never scrolled away. */}
         <div className="sticky top-14 z-20 -mx-4 flex flex-col gap-2 bg-background px-4 py-2 lg:top-0 lg:-mx-2 lg:px-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -244,7 +258,10 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
           </div>
           {messages}
         </div>
-        {panel("overview", <Overview dashboard={dashboard} go={go} />)}
+        {panel("overview", <>
+          <BrokerAccounts dashboard={dashboard} busy={busy} act={act} />
+          <Overview dashboard={dashboard} go={go} />
+        </>)}
         {panel("monitoring", <Monitoring dashboard={dashboard} busy={busy} act={act} />)}
         {panel("auto-trading", <AutoTrading dashboard={dashboard} busy={busy} act={act} post={call}>
           {!dashboard.synthetic_deployment && <Smoke connected={execution.connection.kind === "MT5_LOCAL"} busy={busy}
@@ -264,7 +281,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
             await refresh();
             setNotice(enabled ? "MT5 Mobile disiapkan. Pengiriman tetap nonaktif." : "MT5 Mobile dinonaktifkan dan ID dihapus.");
           })} />)}
-      </>}
+      </Fragment>}
 
       {accountOnly && <Card
         title="Host akun ini"

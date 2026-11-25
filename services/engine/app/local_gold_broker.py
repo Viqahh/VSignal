@@ -510,6 +510,26 @@ class Mt5LocalReadOnlyBroker:
         except (KeyError, ValueError, ArithmeticError) as exc:
             raise BrokerUnavailable(f"MT5 snapshot missing {key}") from exc
 
+    def cash_unverified(self) -> str:
+        """Why lot arithmetic cannot be trusted in this account's currency, or nothing.
+
+        Every risk figure is price distance x lots x contract size. That is cash
+        only where the broker's own tick value agrees, which a cent account's, or
+        a currency other than the symbol's profit currency, does not.
+        """
+        currency, spec = self._data.get("currency"), self._data.get("symbol_spec") or {}
+        profit, value = spec.get("profit_currency"), spec.get("tick_value")
+        if profit is None and value is None:  # an older terminal export reports neither
+            return "" if currency == "USD" else "account currency is not verified for risk"
+        if profit != currency:
+            return "account currency differs from the symbol's profit currency"
+        try:
+            expected = Decimal(str(spec["contract_size"])) * Decimal(str(spec["tick_size"]))
+            agrees = abs(Decimal(str(value)) - expected) <= expected / 100
+        except (KeyError, ValueError, ArithmeticError):
+            agrees = False
+        return "" if agrees else "broker tick value does not match the contract size"
+
     def account(self) -> AccountSnapshot:
         if self._data.get("is_demo") is not True:
             raise BrokerUnavailable(
@@ -545,7 +565,7 @@ class Mt5LocalReadOnlyBroker:
                 contract_size=Decimal(str(raw["contract_size"])),
                 digits=int(raw["digits"]),
                 commission_per_lot=Decimal(str(raw.get("commission_per_lot", "0"))),
-                trade_allowed=bool(raw.get("trade_allowed", False)),
+                trade_allowed=bool(raw.get("trade_allowed", False)) and not self.cash_unverified(),
             )
         except (KeyError, ValueError, ArithmeticError) as exc:
             raise BrokerUnavailable("invalid MT5 symbol specification") from exc

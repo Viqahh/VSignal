@@ -130,6 +130,7 @@ load_config() {
 
   typeset -g RUNTIME="${VSIGNAL_RUNTIME_DIR:A}"
   typeset -g STATE="${VSIGNAL_STATE_DIR:A}"
+  load_profile
   typeset -g RUNDIR="$STATE/run"
   typeset -g LOGDIR="$STATE/logs"
   typeset -g PY="$RUNTIME/services/engine/.venv/bin/python"
@@ -140,6 +141,66 @@ load_config() {
   done
   typeset -g ENGINE_URL="http://127.0.0.1:$VSIGNAL_ENGINE_PORT"
   typeset -g WEB_URL="http://127.0.0.1:$VSIGNAL_WEB_PORT"
+}
+
+# --- broker profiles ---------------------------------------------------------
+# A profile is one more isolated terminal: its own files folder, login, binding,
+# server, symbol, host enrolment and policy template. The original configuration
+# is the default profile. One profile is active at a time, and a profile can only
+# observe: Demo execution and mobile tests stay with the default one.
+
+load_profile() {
+  typeset -g PROFILE="" AGENT_DIR="$STATE"
+  typeset -ga PROFILE_ENV=()
+  [[ -f "$SUPPORT/active-profile" ]] || return 0
+  PROFILE=$(<"$SUPPORT/active-profile")
+  [[ "$PROFILE" =~ '^[a-z0-9][a-z0-9-]{0,31}$' ]] || fail "The active broker profile name is invalid."
+  local file="$SUPPORT/profiles/$PROFILE.env" line key value
+  [[ -f "$file" && ! -L "$file" && "$(stat -f '%u %Lp' "$file")" == "$UID 600" ]] \
+    || fail "Broker profile '$PROFILE' must be an owner-only file (chmod 600):\n$file"
+  VSIGNAL_MT5_FILES="" VSIGNAL_MT5_DEMO_BINDING="" VSIGNAL_MT5_DEMO_LOGIN="" VSIGNAL_MT5_LAUNCHER=""
+  local server="" symbol=""
+  while IFS= read -r line || [[ -n "$line" ]]; do  # parsed, never sourced
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    key="${line%%=*}" value="${line#*=}"
+    case "$key" in
+      VSIGNAL_MT5_FILES) VSIGNAL_MT5_FILES="$value" ;;
+      VSIGNAL_MT5_LAUNCHER) VSIGNAL_MT5_LAUNCHER="$value" ;;
+      VSIGNAL_MT5_DEMO_BINDING) VSIGNAL_MT5_DEMO_BINDING="$value" ;;
+      VSIGNAL_MT5_DEMO_LOGIN) VSIGNAL_MT5_DEMO_LOGIN="$value" ;;
+      VSIGNAL_MT5_DEMO_SERVER) server="$value" ;;
+      VSIGNAL_MT5_DEMO_SYMBOL) symbol="$value" ;;
+      *) fail "Broker profile '$PROFILE' has an unknown setting: $key" ;;
+    esac
+  done <"$file"
+  [[ -n "$VSIGNAL_MT5_FILES" && -n "$server" && -n "$symbol" && "$VSIGNAL_MT5_DEMO_BINDING" =~ '^[0-9a-f]{32}$' \
+     && "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] || fail "Broker profile '$PROFILE' is incomplete."
+  VSIGNAL_EXECUTION_AUTHORIZATION=""
+  AGENT_DIR="$STATE/profiles/$PROFILE"
+  mkdir -p -m 700 "$AGENT_DIR"
+  PROFILE_ENV=(VSIGNAL_AGENT_DIR="$AGENT_DIR" VSIGNAL_POLICY_TEMPLATE="$SUPPORT/profiles/$PROFILE.policy-template.json"
+    VSIGNAL_MT5_DEMO_SERVER="$server" VSIGNAL_MT5_DEMO_SYMBOL="$symbol")
+}
+
+default_profile_only() {
+  [[ -z "$PROFILE" ]] || fail "$1 is available only for the default broker profile. This profile observes only."
+}
+
+profile_names() { print -r -- "default"; print -rl -- "$SUPPORT"/profiles/*.env(N:t:r) }
+
+cmd_profile() {  # $1 a profile name, or nothing to ask
+  local name="${1:-}" names
+  if [[ -z "$name" ]] && (( GUI )); then
+    names=$(profile_names | sed 's/.*/"&"/' | paste -sd, -)
+    name=$(osascript -e "choose from list {$names} with title \"VSignal\" with prompt \"Broker terminal (now: ${PROFILE:-default})\"" 2>/dev/null)
+  fi
+  [[ -n "$name" && "$name" != "false" ]] || return 1
+  profile_names | grep -qx -- "$name" || fail "No such broker profile: $name"
+  { session_active || demo_session_active || demo_unresolved || [[ -f "$SUPPORT/mobile-test.json" ]] || running agent; } \
+    && fail "End the current session first; a broker terminal is never switched under one."
+  if [[ "$name" == "default" ]]; then rm -f "$SUPPORT/active-profile"
+  else print -r -- "$name" >"$SUPPORT/active-profile"; chmod 600 "$SUPPORT/active-profile"; fi
+  note "Broker terminal: $name. Select the same account on the Gold page."
 }
 
 check_temporary_window() {
@@ -493,7 +554,7 @@ start_mt5() {
 }
 
 enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
-  local auth="$STATE/agent-auth.json" code out token device
+  local auth="$AGENT_DIR/agent-auth.json" code out token device
   [[ -s "$auth" ]] && return 0
   (( GUI )) && osascript -e 'display dialog "This Mac is not enrolled yet.\n\nIn the VSignal website that is about to be in front of you, sign in, open Account, and create a host enrollment code. Then paste it here." buttons {"OK"} with title "VSignal"' >/dev/null 2>&1
   code=$(ask "Paste the host enrollment code from the website's Account page:") || { log "enrollment cancelled; the agent is not started"; return 1 }
@@ -519,7 +580,7 @@ start_agent() {
   running agent && { log "agent: already running"; return 0 }
   enroll_agent || return 0
 
-  local auth="$STATE/agent-auth.json" token device
+  local auth="$AGENT_DIR/agent-auth.json" token device
   token=$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["token"])' "$auth" 2>/dev/null)
   device=$("$PY" -c 'import json,sys;print(json.load(open(sys.argv[1]))["device"])' "$auth" 2>/dev/null)
   [[ ${#token} -ge 32 ]] || { log "agent: no enrolled token; skipping"; return 0 }
@@ -565,8 +626,9 @@ start_agent() {
       VSIGNAL_MT5_ACCOUNT_UAT=LOCAL_READ_ONLY \
       ${bridge:+VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING"} \
       ${bridge:+VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN"} \
+      $PROFILE_ENV \
       "$PY" -m mt5.vsignal_agent --backend "$ENGINE_URL" run \
-        --state "$STATE/agent-state.json" $capture $bridge $tf \
+        --state "$AGENT_DIR/agent-state.json" $capture $bridge $tf \
         --tick-seconds "$VSIGNAL_AGENT_TICK_SECONDS" --log "$LOGDIR/agent-cycle.log"
   sleep 3
   running agent || log "agent: exited immediately; see $LOGDIR/agent.log (an unauthorized gate or a missing capture file is the usual reason)"
@@ -627,6 +689,7 @@ cmd_status() {
   print -r -- "bridge  demo book publication  $VSIGNAL_MT5_DEMO_BRIDGE"
   print -r -- "session read-only monitoring   $(session_line)"
   print -r -- "demo    execution session      $(demo_line)"
+  print -r -- "broker  terminal profile       ${PROFILE:-default}"
   print -r -- "mobile  one-message test       $(mobile_line)"
   print -r -- "exec    ${VSIGNAL_EXECUTION_AUTHORIZATION:-OFF (no authorization configured)}"
   print -r -- "logs    $LOGDIR"
@@ -740,6 +803,7 @@ session_py() {  # the session module, with the runtime and platform environment
     VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
     VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
     VSIGNAL_EXECUTION_AUTHORIZATION="$VSIGNAL_EXECUTION_AUTHORIZATION" \
+    $PROFILE_ENV \
     "$PY" "$RES/readonly_session.py" "$@"
 }
 
@@ -787,6 +851,7 @@ mobile_alert() {  # $1 refusal text, already free of input
 }
 
 cmd_mobile_authorize() {  # the owner's own words at this Mac; no route reaches this
+  default_profile_only "The mobile test"
   local review="${1:-}" start="${2:-}" out
   if (( GUI )); then
     review=$(osascript -e 'text returned of (display dialog "Review id for ONE MT5 Mobile test message (8-64 characters). No order sending is authorized." default answer "" with title "VSignal" buttons {"Cancel", "Continue"} default button "Cancel")' 2>/dev/null) || return 1
@@ -827,6 +892,7 @@ demo_line() {
 }
 
 cmd_demo_start() {
+  default_profile_only "Demo execution"
   running engine && running web || fail "Start VSignal first; a Demo session needs the engine and website running."
   local plan text out
   plan=$(demo_py summary 2>&1) || { log "Demo session refused: $plan"
@@ -898,9 +964,10 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
 cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher.log)
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
     local choice prompt="VSignal is running. Read-only monitoring: $(session_line). Demo execution: $(demo_line). Mobile test: $(mobile_line)."
-    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Authorize one mobile test\", \"Enter MetaQuotes ID\", \"Revoke mobile test\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
+    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Choose broker terminal\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Authorize one mobile test\", \"Enter MetaQuotes ID\", \"Revoke mobile test\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
     case "$choice" in
       "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+      "Choose broker terminal") cmd_profile ;;
       "Start read-only monitoring session") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
       "End monitoring session now") cmd_session_end ;;
       "Start Demo execution session") cmd_demo_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
@@ -929,7 +996,7 @@ if [[ "${1:-start}" == "gui" ]]; then
 fi
 load_config
 case "${1:-start}" in
-  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-authorize|mobile-id|mobile-revoke) acquire_lock ;;
+  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-authorize|mobile-id|mobile-revoke|profile) acquire_lock ;;
 esac
 case "${1:-start}" in
   start)  cmd_start ;;
@@ -949,6 +1016,8 @@ case "${1:-start}" in
   mobile-id)        cmd_mobile_id ;;
   mobile-revoke)    cmd_mobile_revoke ;;
   mobile-status)    mobile_line ;;
+  profile) cmd_profile "${2:-}" ;;
+  profiles) profile_names ;;
   config) print -r -- "$CONFIG" ;;
   *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status|mobile-authorize REVIEW [HH:MM|now]|mobile-id|mobile-revoke|mobile-status]"; exit 2 ;;
 esac

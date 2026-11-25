@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from mt5.offline_compare import parse_snapshot
+from mt5.offline_compare import IDENTITY, parse_snapshot
 
 
 def collect(
@@ -30,6 +30,7 @@ def collect(
     before: datetime | None = None,
     after: datetime | None = None,
     clock: Callable[[], datetime] | None = None,
+    identity: tuple[str, str] = IDENTITY,
 ) -> dict:
     """Read one snapshot and stamp the read with host UTC readings.
 
@@ -56,7 +57,7 @@ def collect(
     # The chart series skips non-trading periods, so a capture straddling a broker
     # session gap is valid evidence. The backend decides whether the snapshot's own
     # raw session schedule accounts for the missing candles, and never verifies a gap.
-    parsed = parse_snapshot(raw, require_adjacent=False)
+    parsed = parse_snapshot(raw, require_adjacent=False, identity=identity)
     fields = dict(line.split("=", 1) for line in raw.splitlines()[1:])
     if path.name != f"{SNAPSHOT_PREFIX[timeframe]}{fields['tick_time_msc_raw']}.txt":
         raise ValueError("snapshot filename does not match tick identity")

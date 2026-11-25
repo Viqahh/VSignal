@@ -24,6 +24,7 @@ rolling full-book design is approved.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import plistlib
@@ -69,6 +70,17 @@ def state_dir() -> Path:
     return Path(os.environ.get("VSIGNAL_STATE_DIR") or support() / "state")
 
 
+def agent_dir() -> Path:
+    """This broker profile's own host state: enrolment, scheduler, approval mirror."""
+    return Path(os.environ.get("VSIGNAL_AGENT_DIR") or state_dir())
+
+
+def identity() -> tuple[str, str]:
+    """The terminal this profile is bound to."""
+    return (os.environ.get("VSIGNAL_MT5_DEMO_SERVER") or "Monex-Demo",
+            os.environ.get("VSIGNAL_MT5_DEMO_SYMBOL") or "XAUUSD.m")
+
+
 def session_path() -> Path:
     return support() / "readonly-session.json"
 
@@ -78,7 +90,8 @@ def ledger_path() -> Path:
 
 
 def template_path() -> Path:
-    return support() / "readonly-policy-template.json"
+    return Path(os.environ.get("VSIGNAL_POLICY_TEMPLATE")
+                or support() / "readonly-policy-template.json")
 
 
 def plist_path() -> Path:
@@ -129,13 +142,18 @@ def used_session_ids() -> set[str]:
 
 def bound_user() -> tuple[str, str]:
     """The one account this enrolled device is bound to."""
-    auth = state_dir() / "agent-auth.json"
+    auth = agent_dir() / "agent-auth.json"
     if not auth.is_file():
-        raise Refused("this Mac is not enrolled")
-    device = json.loads(auth.read_text()).get("device", "")
+        raise Refused("this Mac is not enrolled for this broker account")
+    stored = json.loads(auth.read_text())
+    device = stored.get("device", "")
+    token = hashlib.sha256(str(stored.get("token", "")).encode()).hexdigest()
     with sqlite3.connect(state_dir() / "platform.db") as db:
-        rows = db.execute("SELECT user_id FROM agents WHERE device_id=? AND revoked=0",
-                          (device,)).fetchall()
+        rows = db.execute("SELECT user_id, token_hash FROM agents WHERE device_id=? "
+                          "AND revoked=0", (device,)).fetchall()
+    # One Mac may serve several accounts; this profile's own token names its one.
+    if len(rows) > 1 or "VSIGNAL_AGENT_DIR" in os.environ:
+        rows = [row for row in rows if row[1] == token]
     if len(rows) != 1:
         raise Refused("this device is not bound to exactly one account")
     return rows[0][0], device
@@ -179,14 +197,15 @@ def fresh_book(now: datetime) -> dict:
         raise Refused("a pending command or stale challenge exists in the terminal folder")
     book = json.loads((files / "VSignalDemoState.json").read_text())
     login = os.environ.get("VSIGNAL_MT5_DEMO_LOGIN", "")
+    server, symbol = identity()
     age = (now - datetime.fromisoformat(book["tick_at_utc"])).total_seconds()
-    if not (book.get("is_demo") is True and book.get("server") == "Monex-Demo"
+    if not (book.get("is_demo") is True and book.get("server") == server
             and book.get("account_binding") == os.environ.get("VSIGNAL_MT5_DEMO_BINDING")
             and len(login) >= 3 and book.get("login_masked", "").endswith(login[-3:])
-            and book.get("symbol_spec", {}).get("symbol") == "XAUUSD.m"
+            and book.get("symbol_spec", {}).get("symbol") == symbol
             and book.get("positions_total") == 0 and book.get("pending_orders_total") == 0
             and -5 <= age <= 30):  # the tick may lead a whole-second clock
-        raise Refused("the isolated terminal book is not a fresh, flat, bound Monex-Demo XAUUSD.m")
+        raise Refused(f"the isolated terminal book is not a fresh, flat, bound {server} {symbol}")
     return book
 
 
@@ -199,7 +218,8 @@ def max_minutes() -> int:
 
 WATCHER_ENV = ("PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
                "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
-               "VSIGNAL_MT5_FILES")
+               "VSIGNAL_MT5_FILES", "VSIGNAL_AGENT_DIR", "VSIGNAL_POLICY_TEMPLATE",
+               "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL")
 
 
 def register_job(label: str, plist: Path, log_file: Path, modules: tuple[Path, ...]) -> None:
@@ -260,6 +280,8 @@ def owner_template() -> dict:
     template = json.loads(template_path().read_text())
     if any(field in template for field in WINDOW_FIELDS):
         raise Refused("the policy template must not carry a window or identifiers")
+    if (template.get("server"), template.get("symbol")) != identity():
+        raise Refused("the policy template is for another server or symbol")
     return template
 
 
@@ -314,7 +336,7 @@ def start(minutes: int) -> dict:
     full_book = ReadOnlyFullBookApproval(
         scope="READ_ONLY_FULL_BOOK", user_id=user, device_id=device,
         account_binding=book["account_binding"], account_masked=book["login_masked"],
-        server="Monex-Demo", symbol="XAUUSD.m",
+        server=book["server"], symbol=book["symbol_spec"]["symbol"],
         broker_utc_offset_seconds=book["broker_utc_offset_seconds"],
         review_id=f"P4B1C_{session_id}", valid_from_utc=now, valid_until_utc=end,
     )
@@ -362,7 +384,7 @@ def end(reason: str) -> dict:
     user = record.get("user_id") or bound_user()[0]
     removed = []
     for path in [workspace(user) / name for name in GRANTS] + [
-        state_dir() / "approvals" / f"approval-{tf}.json" for tf in TIMEFRAMES
+        agent_dir() / "approvals" / f"approval-{tf}.json" for tf in TIMEFRAMES
     ]:
         if path.exists():
             path.unlink()

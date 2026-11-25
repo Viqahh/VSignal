@@ -55,6 +55,8 @@ const ROUTES: Record<string, Route> = {
   "demo-smoke-preview": { path: "/exec/demo-smoke/preview", method: "POST", body: true },
   "demo-smoke-submit": { path: "/exec/demo-smoke/submit", method: "POST" },
   "approval-synthetic": { path: "/approval/synthetic", method: "POST", body: true },
+  "accounts-add": { path: "/accounts", method: "POST", body: true },
+  "accounts-activate": { path: "/accounts/activate", method: "POST", body: true },
   agents: { path: "/agents", method: "GET" },
   "agents-enroll": { path: "/agents/enroll", method: "POST", body: true },
   "agents-revoke": { path: "/agents/revoke", method: "POST", body: true },
@@ -118,6 +120,10 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
     }
   }
 
+  // The broker account the page is showing; the engine refuses a write for another.
+  const account = request.headers.get("x-vsignal-account");
+  if (account !== null && !/^[0-9a-f]{32}$/.test(account)) return reply({ error: "invalid account" }, 400);
+
   try {
     const timeframe = new URL(request.url).searchParams.get("timeframe");
     if (segments[0] === "check-now" && timeframe !== "M15" && timeframe !== "H1") {
@@ -127,6 +133,7 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
       method,
       headers: {
         ...(session ? { Authorization: `Bearer ${session}` } : {}),
+        ...(account ? { "X-VSignal-Account": account } : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body,
