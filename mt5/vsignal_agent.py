@@ -191,10 +191,10 @@ class Backend:
             authenticated=False,
         )
 
-    def heartbeat(self, status: str, scheduler: dict | None = None) -> dict:
-        return self._call(
-            f"{AGENT_ROUTE}/heartbeat", {"status": status, "scheduler": scheduler}
-        )
+    def heartbeat(self, status: str, scheduler: dict | None = None,
+                  host: dict | None = None) -> dict:
+        return self._call(f"{AGENT_ROUTE}/heartbeat", {
+            "status": status, "scheduler": scheduler, **({"host": host} if host else {})})
 
     def challenge(self, timeframe: str) -> dict:
         return self._call(f"{AGENT_ROUTE}/challenge?timeframe={timeframe}", None)
@@ -532,14 +532,21 @@ class Pipeline:
         import time
 
         if self.terminal_bridge is not None:
+            before = (self.terminal_bridge.fault, self.terminal_bridge.mobile_pairing)
             try:
                 self.terminal_bridge.tick()
+                self.terminal_bridge.fault = None
             except (CycleUnavailable, AgentError, OSError, ValueError) as failure:
+                self.terminal_bridge.fault = str(getattr(
+                    failure, "detail", "") or failure or type(failure).__name__)[:80]
                 print(json.dumps({"at_utc": datetime.now(UTC).isoformat(),
                                   "bridge": "DEGRADED", "reason":
                                   getattr(failure, "reason", type(failure).__name__),
                                   "detail": getattr(failure, "detail", str(failure))[:47]}),
                       file=sys.stderr)
+
+            if (self.terminal_bridge.fault, self.terminal_bridge.mobile_pairing) != before:
+                self._last_report = float("-inf")  # the owner is waiting on exactly this
 
         if time.monotonic() - self._last_report < REPORT_SECONDS:
             return
@@ -555,6 +562,7 @@ class Pipeline:
                     "timeframes": document.get("timeframes"),
                     "timeframes_monitored": document.get("timeframes_monitored"),
                 },
+                self._host_report(),
             )
             if self.approvals is not None:
                 self.approvals.update(answer.get("approvals"))
@@ -563,6 +571,17 @@ class Pipeline:
                 json.dumps({"report": "FAILED", "reason": getattr(failure, "reason", "")}),
                 file=sys.stderr,
             )
+
+
+    def _host_report(self) -> dict | None:
+        if self.terminal_bridge is None:
+            return None
+        from mt5 import demo_terminal
+
+        return {"profile": os.environ.get("VSIGNAL_BROKER_PROFILE") or "default",
+                "terminal_fault": self.terminal_bridge.fault,
+                "mobile_gate": demo_terminal.HOST_MOBILE_SEND_AUTHORIZED,
+                "mobile_pairing": self.terminal_bridge.mobile_pairing}
 
 
 # --- command line -------------------------------------------------------------

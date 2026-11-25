@@ -314,7 +314,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
         </div>
         {enrollment && (
           <div className="mt-3 rounded-md border border-border bg-muted p-3 text-sm">
-            <p className="font-semibold">Jalankan di host Anda:</p>
+            <p className="font-semibold">Biasanya tidak diperlukan: VSignal menghubungkan Mac ini saat sesi pertama dimulai. Untuk host lain:</p>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all text-xs">
 {`python -m mt5.vsignal_agent enroll --code ${enrollment}`}
             </pre>

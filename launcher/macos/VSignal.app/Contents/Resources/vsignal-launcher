@@ -154,6 +154,7 @@ load_config() {
 load_profile() {
   typeset -g PROFILE="" AGENT_DIR="$STATE"
   typeset -ga PROFILE_ENV=()
+  VSIGNAL_BROKER_PROFILE=default
   [[ -f "$SUPPORT/active-profile" ]] || return 0
   PROFILE=$(<"$SUPPORT/active-profile")
   [[ "$PROFILE" =~ '^[a-z0-9][a-z0-9-]{0,31}$' ]] || fail "The active broker profile name is invalid."
@@ -179,6 +180,7 @@ load_profile() {
      && "$VSIGNAL_MT5_DEMO_LOGIN" =~ '^[0-9]{4,16}$' ]] || fail "Broker profile '$PROFILE' is incomplete."
   VSIGNAL_EXECUTION_AUTHORIZATION=""
   AGENT_DIR="$STATE/profiles/$PROFILE"
+  VSIGNAL_BROKER_PROFILE="$PROFILE"
   mkdir -p -m 700 "$AGENT_DIR"
   PROFILE_ENV=(VSIGNAL_AGENT_DIR="$AGENT_DIR" VSIGNAL_POLICY_TEMPLATE="$SUPPORT/profiles/$PROFILE.policy-template.json"
     VSIGNAL_MT5_DEMO_SERVER="$server" VSIGNAL_MT5_DEMO_SYMBOL="$symbol")
@@ -202,7 +204,7 @@ cmd_profile() {  # $1 a profile name, or nothing to ask
     && fail "End the current session first; a broker terminal is never switched under one."
   if [[ "$name" == "default" ]]; then rm -f "$SUPPORT/active-profile"
   else print -r -- "$name" >"$SUPPORT/active-profile"; chmod 600 "$SUPPORT/active-profile"; fi
-  note "Broker terminal: $name. Select the same account on the Gold page."
+  note "Terminal broker: $name."
 }
 
 check_temporary_window() {
@@ -558,8 +560,15 @@ start_mt5() {
 enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
   local auth="$AGENT_DIR/agent-auth.json" code out token device
   [[ -s "$auth" ]] && return 0
+  local account
+  account=$(guide_py profile | json_field account)
+  if [[ -n "$account" ]] && choose_ok "Hubungkan Mac ini ke $account? Aksesnya hanya untuk akun itu dan dapat dicabut di Akun & Host." "Hubungkan"; then
+    code=$(guide_py enrol-code) || code=""
+  fi
+  if [[ -z "$code" ]]; then
   (( GUI )) && osascript -e 'display dialog "This Mac is not enrolled yet.\n\nIn the VSignal website that is about to be in front of you, sign in, open Account, and create a host enrollment code. Then paste it here." buttons {"OK"} with title "VSignal"' >/dev/null 2>&1
   code=$(ask "Paste the host enrollment code from the website's Account page:") || { log "enrollment cancelled; the agent is not started"; return 1 }
+  fi
   code="${code//[[:space:]]/}"
   [[ -n "$code" ]] || { log "no code given; the agent is not started"; return 1 }
   out=$(env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
@@ -628,7 +637,7 @@ start_agent() {
       VSIGNAL_MT5_ACCOUNT_UAT=LOCAL_READ_ONLY \
       ${bridge:+VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING"} \
       ${bridge:+VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN"} \
-      $PROFILE_ENV \
+      VSIGNAL_BROKER_PROFILE="$VSIGNAL_BROKER_PROFILE" $PROFILE_ENV \
       "$PY" -m mt5.vsignal_agent --backend "$ENGINE_URL" run \
         --state "$AGENT_DIR/agent-state.json" $capture $bridge $tf \
         --tick-seconds "$VSIGNAL_AGENT_TICK_SECONDS" --log "$LOGDIR/agent-cycle.log"
@@ -640,6 +649,7 @@ start_agent() {
 
 cmd_start() {
   check_authorization
+  restore_default_runtime
   if running engine && running web; then
     wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5 \
       && { log "reusing healthy launcher-owned engine and website"; cmd_status; [[ "$VSIGNAL_OPEN_BROWSER" == "true" ]] && open "$WEB_URL$VSIGNAL_WEB_PATH"; return 0; }
@@ -836,6 +846,54 @@ mobile_py() {  # the one-message mobile authorization, same environment as sessi
     "$PY" "$RES/mobile_uat.py" "$@"
 }
 
+guide_py() {  # what the owner should do next; reads only, except the owner's own enrolment code
+  env $SCRUB -C "$RUNTIME" \
+    PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
+    VSIGNAL_PLATFORM_ENABLED=true VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
+    VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+    VSIGNAL_STATE_DIR="$STATE" VSIGNAL_SUPPORT="$SUPPORT" VSIGNAL_RUNTIME="$RUNTIME" \
+    VSIGNAL_MT5_FILES="$VSIGNAL_MT5_FILES" VSIGNAL_MT5_DEMO_BINDING="$VSIGNAL_MT5_DEMO_BINDING" \
+    VSIGNAL_MT5_DEMO_LOGIN="$VSIGNAL_MT5_DEMO_LOGIN" \
+    VSIGNAL_BROKER_PROFILE="$VSIGNAL_BROKER_PROFILE" $PROFILE_ENV \
+    "$PY" "$RES/guide.py" "$@" 2>/dev/null
+}
+
+json_field() { "$PY" -c 'import json,sys
+value = json.load(sys.stdin).get(sys.argv[1])
+print("\n".join(value) if isinstance(value, list) else "" if value is None else value)' "$1" 2>/dev/null }
+
+say() {  # a window the owner reads; the log keeps the same words
+  log "$1"
+  (( GUI )) && osascript -e "display alert \"VSignal\" message \"${1//\"/'}\"" >/dev/null 2>&1
+  return 0
+}
+
+choose_ok() {  # "text" "yes button": true only for that button
+  if (( GUI )); then
+    osascript -e "display dialog \"${1//\"/'}\" with title \"VSignal\" buttons {\"Batal\", \"$2\"} default button \"Batal\" cancel button \"Batal\"" >/dev/null 2>&1
+  else
+    local answer; print -nu2 -- "$1 [y/N] "; read -r answer; [[ "$answer" == [yY] ]]
+  fi
+}
+
+use_selected_account() {  # the terminal that serves the account shown on the page
+  local found wanted account
+  found=$(guide_py profile) || return 0
+  wanted=$(print -r -- "$found" | json_field profile)
+  account=$(print -r -- "$found" | json_field account)
+  if [[ -z "$wanted" ]]; then
+    say "Belum ada terminal broker yang terhubung ke ${account:-akun ini}. Pilih terminal broker terlebih dahulu."
+    return 1
+  fi
+  [[ "$wanted" == "$VSIGNAL_BROKER_PROFILE" ]] && return 0
+  # Already enrolled for this very account: no question. A free terminal: the owner confirms.
+  if [[ "$(print -r -- "$found" | json_field enrolled)" != "True" ]]; then
+    choose_ok "Gunakan terminal '$wanted' untuk $account?" "Gunakan" || return 1
+  fi
+  cmd_profile "$wanted" || return 1
+  load_config
+}
+
 mobile_line() {
   [[ -f "$SUPPORT/mobile-test.json" ]] || { print -r -- "none"; return 0 }
   mobile_py status 2>/dev/null | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["line"])' 2>/dev/null \
@@ -852,35 +910,89 @@ mobile_alert() {  # $1 refusal text, already free of input
   (( GUI )) && osascript -e "display alert \"MT5 Mobile test\" message \"${1//\"/'}\"" >/dev/null 2>&1
 }
 
-cmd_mobile_authorize() {  # the owner's own words at this Mac; no route reaches this
+mobile_restart() {  # engine and website again, on whatever the runtime link names now
+  stop_one agent; stop_one web; stop_one engine
+  load_config
+  check_runtime
+  check_runtime_sending_off
+  engage_kill_switch
+  start_engine
+  start_web
+}
+
+restore_default_runtime() {  # puts the default release back when no authorization stands
+  [[ "${RUNTIME:t}" == "mobile-test-build" && ! -f "$SUPPORT/mobile-test.json" ]] || return 0
+  mobile_py restore >/dev/null 2>&1 || fail "The default release could not be restored."
+  log "default release restored"
+  stop_one agent; stop_one web; stop_one engine
+  load_config
+}
+
+cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first missing step
   default_profile_only "The mobile test"
-  local review="${1:-}" start="${2:-}" out
-  if (( GUI )); then
-    review=$(osascript -e 'text returned of (display dialog "Review id for ONE MT5 Mobile test message (8-64 characters). No order sending is authorized." default answer "" with title "VSignal" buttons {"Cancel", "Continue"} default button "Cancel")' 2>/dev/null) || return 1
-    start=$(osascript -e 'text returned of (display dialog "Window start, HH:MM today (or now). It closes by itself 30 minutes later." default answer "now" with title "VSignal" buttons {"Cancel", "Authorize one message"} default button "Cancel")' 2>/dev/null) || return 1
+  local out review until now tries=0 step
+  if [[ ! -f "$SUPPORT/mobile-test.json" ]]; then
+    out=$(mobile_py preflight 2>&1)
+    [[ "$out" == "[]" ]] || { say "Uji notifikasi belum dapat disiapkan: ${out//[\[\]\"]/}"; return 1 }
+    review="${1:-UAT-$(date +%Y%m%d-%H%M)}" until="${2:-}"
+    if (( GUI )); then
+      now=$(date -v+30M +%H:%M)
+      until=$(osascript -e "text returned of (display dialog \"Izinkan SATU pesan uji MT5 Mobile. Tidak ada order.\n\nBerakhir pukul (JJ:MM, paling lama 30 menit):\" default answer \"$now\" with title \"VSignal\" buttons {\"Batal\", \"Izinkan satu pesan\"} default button \"Batal\" cancel button \"Batal\")" 2>/dev/null) || return 1
+    fi
+    out=$(mobile_py authorize --review "$review" --start now --until "$until" 2>&1) || { say "Izin tidak diberikan: ${out//\"/}"; return 1 }
+    log "mobile guide: authorized $review until $until"
   fi
-  out=$(mobile_py authorize --review "$review" --start "$start" 2>&1) || { mobile_alert "not authorized: $out"; return 1 }
-  note "MT5 Mobile: $(mobile_line). Orders stay off."
+  while (( tries++ < 40 )); do
+    step=$(mobile_py step 2>/dev/null); out=$(print -r -- "$step" | json_field step)
+    log "mobile guide: step ${out:-UNKNOWN}"
+    case "$out" in
+      WAIT_WINDOW) say "Izin berlaku mulai $(print -r -- "$step" | json_field at). Buka lagi panduan ini saat itu."; return 0 ;;
+      EXPIRED) cmd_mobile_revoke; say "Waktu izin habis. Tidak ada pesan yang dikirim setelah batas."; return 1 ;;
+      BUILD) note "Menyiapkan versi uji sementara…"
+        out=$(mobile_py build 2>&1) && ( mobile_restart ) && load_config || { cmd_mobile_revoke; say "Versi uji tidak dapat disiapkan; izin dicabut. ${out//\"/}"; return 1 } ;;
+      SESSION) cmd_session_start || { say "Sesi pemantauan diperlukan. Perbaiki lalu buka lagi panduan ini."; return 1 } ;;
+      TERMINAL) choose_ok "Data terminal belum segar. Pastikan terminal Monex terisolasi terbuka, tersambung, dan EA terpasang." "Periksa lagi" || return 1 ;;
+      EA) choose_ok "Di terminal Monex terisolasi: Navigator > Expert Advisors > Refresh. Tarik VSigDemoBridgeMobile ke grafik XAUUSD.m yang memuat VSigDemoBridge; muat preset .set Anda. EA ini tidak memuat kode order." "Periksa lagi" || return 1 ;;
+      EA_INPUTS) choose_ok "Pada Inputs EA itu: EnableMobileSend=true dan ReadOnlyOnly=true." "Periksa lagi" || return 1 ;;
+      TERMINAL_PUSH) choose_ok "Di terminal itu: Tools > Options > Notifications. Aktifkan push dan isi satu MetaQuotes ID dari ponsel Anda." "Periksa lagi" || return 1 ;;
+      PAIR) open "$WEB_URL$VSIGNAL_WEB_PATH#peringatan"
+        choose_ok "Di Peringatan Pintar: isi MetaQuotes ID yang sama lalu tekan Siapkan ID." "Periksa lagi" || return 1 ;;
+      HOST) sleep 5 ;;
+      ENTER_ID) cmd_mobile_id || choose_ok "ID belum diterima host. Coba lagi?" "Coba lagi" || return 1
+        sleep 12 ;;
+      READY) open "$WEB_URL$VSIGNAL_WEB_PATH#peringatan"
+        say "Semua siap sampai $(print -r -- "$step" | json_field until). Di Peringatan Pintar tekan Kirim pesan uji SATU kali. Bila pesan tampil di ponsel, tekan Pesan uji tampil di ponsel saya. Lalu pilih Cabut uji notifikasi."
+        return 0 ;;
+      *) say "Status uji tidak dapat dibaca: ${step//\"/}"; return 1 ;;
+    esac
+  done
+  say "Panduan berhenti setelah terlalu banyak percobaan. Buka lagi untuk melanjutkan."
+  return 1
 }
 
 cmd_mobile_id() {  # hidden input piped straight to the module: no variable, argument or log
   local out
-  running agent || { mobile_alert "start the read-only monitoring session first"; return 1 }
+  running agent || { mobile_alert "mulai sesi pemantauan baca saja dahulu"; return 1 }
   if (( GUI )); then
-    out=$(osascript -e 'text returned of (display dialog "Your MetaQuotes ID (from the MT5 app on your phone). It is not stored." default answer "" with hidden answer with title "VSignal" buttons {"Cancel", "Use once"} default button "Cancel")' 2>/dev/null | mobile_py enter-id 2>&1)
+    out=$(osascript -e 'text returned of (display dialog "MetaQuotes ID Anda (dari aplikasi MT5 di ponsel). Tidak disimpan." default answer "" with hidden answer with title "VSignal" buttons {"Batal", "Pakai sekali"} default button "Batal" cancel button "Batal")' 2>/dev/null | mobile_py enter-id 2>&1)
   else
     print -n -- "MetaQuotes ID (hidden): "
     out=$(stty -echo 2>/dev/null; head -n 1 | mobile_py enter-id 2>&1)
     stty echo 2>/dev/null; print
   fi
   [[ "$out" == *'"accepted": true'* ]] || { mobile_alert "ID not used: $out"; return 1 }
-  note "MetaQuotes ID taken by the host for this window only."
+  note "MetaQuotes ID diterima host, hanya untuk jendela ini."
 }
 
 cmd_mobile_revoke() {
   mobile_py revoke --reason OWNER_REVOKED >/dev/null 2>&1 \
-    && note "Mobile test authorization, ID and pairing removed. A message already sent cannot be recalled." \
-    || mobile_alert "revocation reported a problem; see mobile-test.log"
+    || { mobile_alert "revocation reported a problem; see mobile-test.log"; return 1 }
+  if [[ "${RUNTIME:t}" == "mobile-test-build" ]]; then
+    session_active && cmd_session_end
+    mobile_py restore >/dev/null 2>&1 && ( load_config; mobile_restart ) && load_config \
+      || { mobile_alert "default release not restored; open VSignal again"; return 1 }
+  fi
+  note "Izin, ID, dan pemasangan ponsel dihapus; versi biasa dipulihkan. Pesan yang sudah terkirim tidak dapat ditarik. Pasang kembali VSigDemoBridge di terminal."
 }
 
 demo_unresolved() {  # a session order still needs broker evidence: reconcile after a restart
@@ -927,10 +1039,11 @@ session_line() {
 cmd_session_start() {
   running engine && running web || fail "Start VSignal first; a session needs the engine and website running."
   local out
+  use_selected_account || return 1
   enroll_agent || return 1  # a new broker profile has no host yet; nothing is granted before it
   out=$(session_py start ${1:+--minutes} ${1:+"$1"} 2>&1) || {
     log "session refused: $out"
-    (( GUI )) && osascript -e "display alert \"Monitoring session not started\" message \"${out//\"/'}\"" >/dev/null 2>&1
+    say "Sesi belum dimulai. $(guide_py check | json_field lines) (${out//\"/})"
     return 1
   }
   log "session: $out"
@@ -940,12 +1053,12 @@ cmd_session_start() {
     session_py end --reason AGENT_START_FAILED >/dev/null 2>&1
     fail "The agent did not start, so the session was ended and its permissions removed."
   fi
-  note "Read-only monitoring session active: $(session_line). Press Start for M15/H1 on the Gold page."
+  note "Sesi baca saja aktif: $(session_line). Tekan Mulai pemantauan otomatis M15/H1 di halaman Gold."
 }
 
 cmd_session_end() {
   session_py end --reason OWNER_ENDED >/dev/null 2>&1
-  note "Monitoring session ended: permissions removed, monitoring off, agent stopped."
+  note "Pemantauan diakhiri: izin dihapus, pemantauan mati, agen berhenti."
 }
 
 acquire_lock() {  # one launcher at a time may start, stop or change a session
@@ -964,27 +1077,42 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
   zshexit() { rm -rf "$RUNDIR/launcher.lock" }  # a function-level EXIT trap would fire on return
 }
 
+cmd_demo_menu() {  # the accepted Demo session controls, unchanged
+  local choice
+  choice=$(osascript -e 'choose from list {"Start Demo execution session", "Pause Demo entries", "Resume Demo entries", "End Demo execution session", "Show execution session status"} with title "VSignal" with prompt "Sesi eksekusi Demo (memerlukan kebijakan pemilik)"' 2>/dev/null) || return 1
+  case "$choice" in
+    "Start Demo execution session") cmd_demo_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+    "Pause Demo entries") demo_py pause >/dev/null 2>&1 && note "Demo entries paused; open positions keep their broker SL/TP." ;;
+    "Resume Demo entries") demo_py resume >/dev/null 2>&1 && note "Demo entries resumed for this session." ;;
+    "End Demo execution session") demo_py end --reason OWNER_ENDED >/dev/null 2>&1 && note "Demo session ended: grants removed, kill switch on. Open positions are not closed." ;;
+    "Show execution session status") say "Demo execution: $(demo_line)" ;;
+  esac
+}
+
 cmd_gui() {  # what double-clicking VSignal.app does (output already in launcher.log)
   # macOS may open a worktree or backup copy by name. An old one knows no broker profile.
   [[ "${RES:h:h:A}" == "${HOME:A}/Applications/VSignal.app" ]] \
     || fail "This is not the installed VSignal. Open VSignal from your home Applications folder."
   if running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"' && wait_http "$WEB_URL" 5; then
-    local choice prompt="VSignal is running. Read-only monitoring: $(session_line). Demo execution: $(demo_line). Mobile test: $(mobile_line)."
-    choice=$(osascript -e "choose from list {\"Open Gold page\", \"Choose broker terminal\", \"Start read-only monitoring session\", \"End monitoring session now\", \"Start Demo execution session\", \"Pause Demo entries\", \"Resume Demo entries\", \"End Demo execution session\", \"Show execution session status\", \"Authorize one mobile test\", \"Enter MetaQuotes ID\", \"Revoke mobile test\", \"Stop VSignal\"} with title \"VSignal\" with prompt \"$prompt\" default items {\"Open Gold page\"}" 2>/dev/null) || exit 0
+    local choice report action prompt
+    report=$(guide_py check)
+    action=$(print -r -- "$report" | json_field action)
+    prompt="Terminal: $VSIGNAL_BROKER_PROFILE. Pemantauan: $(session_line). Eksekusi Demo: $(demo_line). Uji ponsel: $(mobile_line).
+
+$(print -r -- "$report" | json_field lines)"
+    log "gui: ${prompt//$'\n'/ | }"
+    choice=$(osascript -e "choose from list {\"Buka halaman Gold\", \"Mulai pemantauan baca saja\", \"Akhiri pemantauan\", \"Periksa kesiapan\", \"Pilih terminal broker\", \"Uji notifikasi ponsel (terpandu)\", \"Cabut uji notifikasi\", \"Sesi eksekusi Demo…\", \"Hentikan VSignal\"} with title \"VSignal\" with prompt \"${prompt//\"/'}\" default items {\"${action:-Buka halaman Gold}\"}" 2>/dev/null) || exit 0
+    log "gui: chose $choice"
     case "$choice" in
-      "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
-      "Choose broker terminal") cmd_profile ;;
-      "Start read-only monitoring session") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
-      "End monitoring session now") cmd_session_end ;;
-      "Start Demo execution session") cmd_demo_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
-      "Pause Demo entries") demo_py pause >/dev/null 2>&1 && note "Demo entries paused; open positions keep their broker SL/TP." ;;
-      "Resume Demo entries") demo_py resume >/dev/null 2>&1 && note "Demo entries resumed for this session." ;;
-      "End Demo execution session") demo_py end --reason OWNER_ENDED >/dev/null 2>&1 && note "Demo session ended: grants removed, kill switch on. Open positions are not closed." ;;
-      "Show execution session status") osascript -e "display dialog \"Demo execution: $(demo_line)\" buttons {\"OK\"} with title \"VSignal\"" >/dev/null 2>&1 ;;
-      "Authorize one mobile test") cmd_mobile_authorize ;;
-      "Enter MetaQuotes ID") cmd_mobile_id ;;
-      "Revoke mobile test") cmd_mobile_revoke ;;
-      "Stop VSignal") cmd_stop ;;
+      "Buka halaman Gold") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+      "Mulai pemantauan baca saja") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH#monitoring" ;;
+      "Akhiri pemantauan") cmd_session_end ;;
+      "Periksa kesiapan") say "$(guide_py check | json_field lines)" ;;
+      "Pilih terminal broker") cmd_profile ;;
+      "Uji notifikasi ponsel (terpandu)") cmd_mobile_guide ;;
+      "Cabut uji notifikasi") cmd_mobile_revoke ;;
+      "Sesi eksekusi Demo…") cmd_demo_menu ;;
+      "Hentikan VSignal") cmd_stop ;;
     esac
     exit 0
   fi
@@ -1002,7 +1130,7 @@ if [[ "${1:-start}" == "gui" ]]; then
 fi
 load_config
 case "${1:-start}" in
-  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-authorize|mobile-id|mobile-revoke|profile) acquire_lock ;;
+  start|stop|gui|session-start|session-end|demo-start|demo-pause|demo-resume|demo-end|mobile-guide|mobile-id|mobile-revoke|profile) acquire_lock ;;
 esac
 case "${1:-start}" in
   start)  cmd_start ;;
@@ -1018,12 +1146,13 @@ case "${1:-start}" in
   demo-resume) demo_py resume ;;
   demo-end)    demo_py end --reason OWNER_ENDED ;;
   demo-status) demo_line ;;
-  mobile-authorize) cmd_mobile_authorize "${2:-}" "${3:-now}" ;;
+  mobile-guide)     cmd_mobile_guide "${2:-}" "${3:-}" ;;
+  guide)            guide_py check | json_field lines ;;
   mobile-id)        cmd_mobile_id ;;
   mobile-revoke)    cmd_mobile_revoke ;;
   mobile-status)    mobile_line ;;
   profile) cmd_profile "${2:-}" ;;
   profiles) profile_names ;;
   config) print -r -- "$CONFIG" ;;
-  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status|mobile-authorize REVIEW [HH:MM|now]|mobile-id|mobile-revoke|mobile-status]"; exit 2 ;;
+  *) print -r -- "usage: vsignal-launcher [start|stop|status|check|config|session-start [minutes]|session-end|session-status|demo-start|demo-pause|demo-resume|demo-end|demo-status|guide|mobile-guide [REVIEW HH:MM]|mobile-id|mobile-revoke|mobile-status]"; exit 2 ;;
 esac

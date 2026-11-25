@@ -455,6 +455,17 @@ class MobileOutbox:
                        "AND timeframe=? AND state='HELD' AND created_utc<?",
                        (user_id, kind, timeframe, before.isoformat()))
 
+    def test_spent(self, user_id: str, since: datetime) -> bool:
+        """Is a test of this authorization waiting, or has one ever been handed over?
+
+        A request withdrawn before any hand-over spent nothing. The grant's own
+        claim, not this, is what keeps it to one message."""
+        with self.connect() as db:
+            return db.execute(
+                "SELECT 1 FROM mobile_prepared WHERE user_id=? AND kind='MOBILE_TEST' AND "
+                "created_utc>=? AND (state='HELD' OR attempts>0) LIMIT 1",
+                (user_id, since.isoformat())).fetchone() is not None
+
     def last_test(self, user_id: str) -> dict | None:
         with self.connect() as db:
             row = db.execute("SELECT alert_id, state, created_utc, pairing_id FROM "
@@ -475,12 +486,27 @@ def handset_verified(settings: dict[str, str]) -> bool:
     return bool(pairing_id) and settings.get("mobile:verified_pairing") == pairing_id
 
 
+REPORT_TTL = timedelta(seconds=150)
+
+
+def host_report(settings: dict[str, str], agent_id: str | None, now: datetime) -> dict:
+    """The bound host's own latest report, or nothing once it is old or another host's."""
+    try:
+        report = json.loads(settings.get("host:report") or "{}")
+        at = datetime.fromisoformat(report["at"])
+    except (ValueError, KeyError, TypeError):
+        return {}
+    return report if report.get("agent_id") == agent_id and now - at <= REPORT_TTL else {}
+
+
 def mobile_readiness(settings: dict[str, str], agents: list[dict],
-                     grant_refusal: str = "NO_GRANT") -> dict:
+                     grant_refusal: str = "NO_GRANT", ea: dict | None = None,
+                     now: datetime | None = None) -> dict:
     """Every condition between an alert and a handset. A label, never a permission.
 
-    Whether the host gate and the terminal EA can send is not observable from
-    the engine, so both stay UNKNOWN here.
+    `host_ready` is what the paired host needs to be served. `can_test` adds what
+    makes a request worth spending: the host holds the ID for this very pairing,
+    and the attached terminal build can notify and holds no order code.
     """
     paired = settings.get("mobile:opted_in") == "ON" and bool(
         settings.get("mobile:id_hash") and settings.get("mobile:pairing_id"))
@@ -492,20 +518,33 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict],
         ("HOST_BOUND", paired and host is not None and host["state"] != "REVOKED"),
         ("HOST_REPORTING", paired and host is not None and host["state"] == "LIVE"),
     ]
-    can_test = all(ok for _, ok in gates)
+    host_ready = all(ok for _, ok in gates)
+    report = host_report(settings, settings.get("mobile:agent_id"), now or now_utc())
+    ea_ready = bool(ea) and all(ea.get(name) for name in (
+        "notify_code", "notify_enabled", "terminal_push", "read_only")) and not ea["order_code"]
+    last = [
+        ("HOST_AUTHORIZED", report.get("mobile_gate") is True),
+        ("HOST_ID_HELD", paired and bool(report.get("mobile_pairing"))
+         and report["mobile_pairing"] == settings.get("mobile:pairing_id")),
+        ("EA_READY", ea_ready),
+    ]
+    can_test = host_ready and all(ok for _, ok in last)
     verified = paired and handset_verified(settings)
     return {
         "state": ("READY" if can_test and verified else
                   "DISABLED" if not MOBILE_SEND_AUTHORIZED else
                   "NOT_READY"),
         "can_test": can_test,
+        "host_ready": host_ready,
         "handset_verified_at": settings.get("mobile:verified_at") if verified else None,
         "host": host["label"] if host else None,
         "grant_refusal": grant_refusal or None,
         "gates": [{"code": code, "state": "PASS" if ok else "BLOCK"} for code, ok in gates] + [
             {"code": "HANDSET_VERIFIED", "state": "PASS" if verified else "BLOCK"},
-            {"code": "HOST_AUTHORIZED", "state": "UNKNOWN"},
-            {"code": "EA_READY", "state": "UNKNOWN"},
+            *({"code": code, "state": "PASS" if ok else
+               # Nothing has been reported: not known to be missing, and not ready either.
+               "UNKNOWN" if not (ea if code == "EA_READY" else report) else "BLOCK"}
+              for code, ok in last),
         ],
     }
 

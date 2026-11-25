@@ -69,6 +69,28 @@ class ActivationTest(unittest.TestCase):
         self.assertEqual(self.runtime.resolve(), previous.resolve())
 
 
+class AppInstall(unittest.TestCase):
+    def test_the_app_follows_the_runtime_and_the_old_one_is_kept_as_no_application(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            app = home / "Applications/VSignal.app/Contents/Resources"
+            app.mkdir(parents=True)
+            (app / "vsignal-launcher").write_text("old")
+            (app / "gone.py").write_text("old only")
+            source = home / "candidate/launcher/macos/VSignal.app/Contents/Resources"
+            source.mkdir(parents=True)
+            (source / "vsignal-launcher").write_text("new")
+            (home / "VSignal").mkdir()
+            with patch.object(refresh, "SUPPORT", home / "VSignal"), \
+                 patch.object(refresh.Path, "home", return_value=home):
+                refresh.install_app(home / "candidate")
+            self.assertEqual((app / "vsignal-launcher").read_text(), "new")
+            self.assertFalse((app / "gone.py").exists())
+            kept = next((home / "VSignal/app-previous").iterdir())
+            self.assertFalse(kept.name.endswith(".app"))
+            self.assertEqual((kept / "Contents/Resources/gone.py").read_text(), "old only")
+
+
 class CapableRefresh(unittest.TestCase):
     """A Demo-capable refresh needs the bridge readonly; nothing else is loosened."""
 

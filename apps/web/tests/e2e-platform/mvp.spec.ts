@@ -153,6 +153,8 @@ test("broker accounts are separate and keep their own choices", async ({ page, c
   await register(page, address("brokers"));
   const panel = page.getByRole("region", { name: "Akun broker" });
   await expect(panel.getByText("Belum pernah terhubung")).toBeVisible();
+  await expect(panel.getByText("Langkah berikutnya: Mac terhubung ke akun ini")).toBeVisible();
+  await expect(panel.getByText(/hanya untuk pengamatan/)).toBeVisible();
   await tab(page, "Peringatan Pintar");
   await page.getByRole("checkbox", { name: "Pemantauan berhenti" }).click();
   await expect(page.getByText(/Pencatatan "Pemantauan berhenti" diaktifkan/)).toBeVisible();
