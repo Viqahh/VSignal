@@ -71,8 +71,10 @@ class ReadOnlyFullBookApproval(BaseModel):
     device_id: str = Field(min_length=12, max_length=128)
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
-    server: Literal["Monex-Demo"]
-    symbol: Literal["XAUUSD.m"]
+    # Observation is broker-neutral: the owner's approval names the server and symbol and
+    # `permits` binds both exactly. Every execution approval below stays broker-specific.
+    server: str = Field(pattern=r"^[A-Za-z0-9._ -]{1,64}$")
+    symbol: str = Field(pattern=r"^[A-Za-z0-9._#-]{1,32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
     valid_from_utc: datetime
@@ -512,7 +514,7 @@ class DemoClosedDeal(BaseModel):
 
 class DemoSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    symbol: str = Field(pattern=r"^[A-Za-z0-9._-]{1,32}$")
+    symbol: str = Field(pattern=r"^[A-Za-z0-9._#-]{1,32}$")
     volume_min: Decimal = Field(gt=0)
     volume_step: Decimal = Field(gt=0)
     volume_max: Decimal = Field(gt=0)
@@ -525,6 +527,18 @@ class DemoSpec(BaseModel):
     trade_allowed: bool
     filling_flags: int | None = Field(default=None, ge=0, le=7)
     stop_level_points: int | None = Field(default=None, ge=0)
+    # Reported by newer terminal builds. Absent means unavailable, never zero.
+    tick_value: Decimal | None = Field(default=None, gt=0)  # account currency, 1 lot, 1 tick
+    profit_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    margin_currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    margin_per_lot: Decimal | None = Field(default=None, gt=0)  # buy, at the exported ask
+    freeze_level_points: int | None = Field(default=None, ge=0)
+    swap_mode: int | None = Field(default=None, ge=0, le=20)
+    swap_long: Decimal | None = None
+    swap_short: Decimal | None = None
+    commission_reviewed: bool | None = None
+    sessions: str | None = Field(default=None, max_length=2000,
+                                 pattern=r"^([A-Z]{3}:[0-9]{1,5}-[0-9]{1,5};)*$")
 
     @model_validator(mode="after")
     def range_is_valid(self):
@@ -570,6 +584,7 @@ class DemoState(BaseModel):
     equity: Decimal
     free_margin: Decimal
     leverage: int = Field(gt=0)
+    margin_mode: int | None = Field(default=None, ge=0, le=2)  # netting, exchange, hedging
     read_at_utc: datetime
     tick_at_utc: datetime
     bid: Decimal = Field(gt=0)
@@ -808,6 +823,8 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             raise BrokerUnavailable("Demo order and deal history is incomplete")
         if self._data.get("symbol_spec", {}).get("trade_allowed") is not True:
             raise BrokerUnavailable("Demo symbol is read-only or commission is unreviewed")
+        if self.cash_unverified():
+            raise BrokerUnavailable(self.cash_unverified())
         for row in self._data.get("positions", []):
             row["intent_id"] = (
                 self.commands.intent_for_comment(row.get("intent_comment", ""))

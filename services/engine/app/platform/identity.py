@@ -42,6 +42,7 @@ ENROLLMENT_TTL = timedelta(minutes=15)
 # last status said. Nothing is inferred from the absence; it is reported.
 AGENT_HEARTBEAT_TTL = timedelta(minutes=5)
 SCRYPT = {"n": 2**14, "r": 8, "p": 1, "dklen": 32}
+MAX_BROKER_ACCOUNTS = 8
 MAX_AGENTS_PER_USER = 4
 MAX_USERS = 64
 # Sign-in attempts are charged per address, successful or not.
@@ -65,6 +66,14 @@ class Principal:
     email: str
     agent_id: str | None = None
     device_id: str | None = None
+    # `user_id` is the broker account everything is stored under: workspace,
+    # settings, ledger, alerts, commands, hosts. The person is the owner; for a
+    # person's first account the two are the same id.
+    owner_id: str = ""
+
+    @property
+    def owner(self) -> str:
+        return self.owner_id or self.user_id
 
     @property
     def is_agent(self) -> bool:
@@ -150,6 +159,9 @@ class Store:
                     user_id TEXT NOT NULL, bucket TEXT NOT NULL,
                     window_start TEXT NOT NULL, used INTEGER NOT NULL,
                     PRIMARY KEY (user_id, bucket));
+                CREATE TABLE IF NOT EXISTS broker_accounts (
+                    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, label TEXT NOT NULL,
+                    created TEXT NOT NULL, UNIQUE (owner_id, label));
                 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
                 CREATE INDEX IF NOT EXISTS agents_user ON agents (user_id);
                 """
@@ -240,7 +252,41 @@ class Store:
             return None
         if expires <= now or not USER_ID.match(row[0]):
             return None
-        return Principal(user_id=row[0], kind="SESSION", email=row[3])
+        return Principal(user_id=self.active_account(row[0]), kind="SESSION", email=row[3],
+                         owner_id=row[0])
+
+    # --- broker accounts ------------------------------------------------------
+
+    def broker_accounts(self, owner_id: str) -> list[dict]:
+        """The person's own accounts. The first is their original workspace."""
+        with self.open() as db:
+            rows = db.execute("SELECT id, label FROM broker_accounts WHERE owner_id=? "
+                              "ORDER BY created, id", (owner_id,)).fetchall()
+        names = dict(rows)
+        return [{"id": owner_id, "label": names.pop(owner_id, "")},
+                *({"id": key, "label": value} for key, value in names.items())]
+
+    def active_account(self, owner_id: str) -> str:
+        chosen = self.setting(owner_id, "broker:active")
+        if chosen and any(item["id"] == chosen for item in self.broker_accounts(owner_id)):
+            return chosen
+        return owner_id
+
+    def add_broker_account(self, owner_id: str, label: str, now: datetime) -> str:
+        """A new, empty account. It shares nothing with the others but its owner."""
+        account_id = secrets.token_hex(16)
+        with self.open() as db:
+            db.execute("BEGIN IMMEDIATE")
+            count = db.execute("SELECT COUNT(*) FROM broker_accounts WHERE owner_id=?",
+                               (owner_id,)).fetchone()[0]
+            if count >= MAX_BROKER_ACCOUNTS:
+                raise Conflict("this user has reached the broker account limit")
+            try:
+                db.execute("INSERT INTO broker_accounts VALUES (?, ?, ?, ?)",
+                           (account_id, owner_id, label, now.isoformat()))
+            except sqlite3.IntegrityError as exc:
+                raise Conflict("an account with this label exists") from exc
+        return account_id
 
     def revoke_session(self, token: str) -> None:
         with self.open() as db:
@@ -333,7 +379,8 @@ class Store:
         with self.open() as db:
             row = db.execute(
                 "SELECT a.id, a.user_id, a.device_id, a.revoked, u.email, u.disabled "
-                "FROM agents a JOIN users u ON u.id = a.user_id WHERE a.token_hash=?",
+                "FROM agents a LEFT JOIN broker_accounts b ON b.id = a.user_id "
+                "JOIN users u ON u.id = COALESCE(b.owner_id, a.user_id) WHERE a.token_hash=?",
                 (_digest(token),),
             ).fetchone()
         if row is None or row[3] or row[5] or not USER_ID.match(row[1]):

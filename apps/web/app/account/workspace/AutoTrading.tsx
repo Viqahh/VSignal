@@ -375,7 +375,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
           <Figure label="Maks. posisi" value={effective(settings, "M15").max_concurrent} />
         </dl>
         {settings.mode === "MT5_DEMO" && <p className="mt-4 rounded-md border border-warning/40 bg-warning/10 p-3 text-amber-100">
-          Ini dapat mengirim order ke akun Monex-Demo di dalam sesi pemilik yang sudah berlaku. Tombol ini tidak membuat atau memperpanjang izin.
+          Ini dapat mengirim order ke akun Demo di dalam sesi pemilik yang sudah berlaku. Tombol ini tidak membuat atau memperpanjang izin.
         </p>}
         <p className="mt-4 text-secondary-foreground">
           Setiap entri tetap memerlukan sinyal BUY/SELL baru dan semua batas risiko. Hasil tidak dijamin.
