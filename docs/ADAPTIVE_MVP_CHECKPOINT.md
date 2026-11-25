@@ -54,7 +54,7 @@ live order, UAT/runtime, credential or owner-policy change.
 - Open: owner actions in the V2 report (broker history and swap, macro permission, paid data).
 - External discovery and feasibility gate: `NO_GO`, no experiment run, research closed until new data exists:
   `QUANT_DISCOVERY_REPORT.md`.
-- Research next action (owner): review the research PR; then the action list in those reports.
+- Research next action (owner): merge decision on PR 100. Data actions stay optional.
 
 ## Master roadmap — everything still open
 | # | Item | State | Needs |
@@ -75,10 +75,22 @@ live order, UAT/runtime, credential or owner-policy change.
 | 14 | Gold Monitor UI/UX MVP | done: merged and installed as `7d50ed0` | - |
 | 15 | Three older engine tests with outdated expectations; two mt5 tests that depend on run order | known | small cleanup |
 | 16 | A2C, A12 closeout, A13 release lineage | unchanged | see `CURRENT_PHASE.md` |
-| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | V1 closed unmerged; V2 in PR review; both `NO_CANDIDATE_PASSED`; external discovery `NO_GO` | owner review |
+| 17 | Strategy Intelligence MVP: next roadmap phase after 14 | Q1 and Q2 completed (`NO_CANDIDATE_PASSED`), Q3 completed (`NO_GO`), Q4 deferred: see the research track | new evidence or data |
 | 18 | Smart Alerts, including MT5 Mobile sending | P1 merged and installed, not LIVE_VERIFIED; sending off: `SMART_ALERTS_P1.md` | owner: handset UAT |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
 | 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
+
+## Quantitative Research track (25 Nov 2026, independent of Product Development)
+| Phase | Scope | State |
+|---|---|---|
+| Q1 | Strategy Intelligence V1 | COMPLETED: `NO_CANDIDATE_PASSED` |
+| Q2 | Strategy Intelligence V2 | COMPLETED: `NO_CANDIDATE_PASSED` |
+| Q3 | Consolidated discovery | COMPLETED: `NO_GO` (owner accepted) |
+| Q4 | Further discovery or validation | DEFERRED: insufficient qualifying evidence |
+| Q5 | Frozen H1 forward shadow (rows 1-2) | RUNNING |
+| Q6 | Promotion of a validated candidate | BLOCKED: no validated candidate |
+
+Row 17 and the older "authorize Strategy Intelligence" text below are closed by this table; Q4 reopens only on new evidence or data.
 
 ## Product Development track (25 Nov 2026, independent of quantitative research PR 99/100)
 | Phase | Scope | State |

@@ -70,6 +70,8 @@ shadow candidate reaching its own forward verdict. Otherwise no further research
 Standard web searches and the four papers that could be opened (Baltussen et al., the CBS thesis, the UTS paper,
 Forecast-to-Fill); other items rest on abstracts or search summaries and are marked so. The `vsignal-mvp` skill is not installed.
 
+Track status: Q1, Q2 COMPLETED (`NO_CANDIDATE_PASSED`); Q3 COMPLETED (`NO_GO`, accepted); Q4 DEFERRED; Q5 RUNNING; Q6 BLOCKED.
+
 ## Checks
 
 Engine suite on this branch after merging `main` through PR 102: 6,995 pass, 312 skipped, 3 fail (the long-known three, roadmap item
