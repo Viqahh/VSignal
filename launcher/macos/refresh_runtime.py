@@ -186,6 +186,26 @@ def activate(candidate: Path, sha: str) -> None:
     print(f"PASS: runtime now uses {sha}; previous runtime retained at {previous}")
 
 
+def install_app(candidate: Path) -> None:
+    """The app that belongs to this runtime, so the two can never drift apart.
+
+    The installed one is kept under a name macOS does not open as an application.
+    """
+    source, app = candidate / "launcher/macos/VSignal.app", Path.home() / "Applications/VSignal.app"
+    if not source.is_dir():
+        return
+    if app.exists():
+        kept = SUPPORT / "app-previous" / f"{datetime.now(UTC):%Y%m%dT%H%M%S}"
+        kept.parent.mkdir(mode=0o700, exist_ok=True)
+        shutil.copytree(app, kept, symlinks=True)
+    app.parent.mkdir(exist_ok=True)
+    shutil.copytree(source, app, symlinks=True, dirs_exist_ok=True)
+    for extra in (path for path in app.rglob("*") if path.is_file()
+                  and "__pycache__" not in path.parts
+                  and not (source / path.relative_to(app)).exists()):
+        extra.unlink()  # a file an older app had; the kept copy still has it
+
+
 def main(sha: str) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise RuntimeError("pass one full approved commit SHA")
@@ -200,7 +220,7 @@ def main(sha: str) -> None:
     candidate = releases / f"{sha[:12]}-{datetime.now(UTC):%Y%m%dT%H%M%S}"
     candidate.mkdir(mode=0o700)
     paths = ["apps/web", "services/engine/app", "services/engine/pyproject.toml",
-             "mt5", "launcher/macos/python-pins.txt"]
+             "mt5", "launcher/macos/python-pins.txt", "launcher/macos/VSignal.app"]
     archive = subprocess.run(["git", "-C", str(REPO), "archive", sha, *paths],
                              capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
@@ -237,6 +257,7 @@ def main(sha: str) -> None:
             raise RuntimeError("web dependency link leaves the candidate runtime")
 
     activate(candidate, sha)
+    install_app(candidate)
 
 
 if __name__ == "__main__":

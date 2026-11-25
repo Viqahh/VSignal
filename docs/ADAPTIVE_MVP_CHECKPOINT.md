@@ -72,8 +72,8 @@ live order, UAT/runtime, credential or owner-policy change.
 | Phase | Scope | State |
 |---|---|---|
 | P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; handset UAT closed INCOMPLETE; defects moved to P3 |
-| P2 | Multi-broker MT5 integration | implemented, observation only: `MULTI_BROKER_P2.md` |
-| P3 | Self-service operation (row 19), plus the P1 notification defects | not started |
+| P2 | Multi-broker MT5 integration | installed, Monex and Markets4you live read-only verified: `MULTI_BROKER_P2.md` |
+| P3 | Self-service operation (row 19), plus the P1 notification defects | `SELF_SERVICE_P3.md`; handset delivery needs its own authorization |
 | P4 | 24/7 monitoring and recovery (row 12) | not started |
 | P5 | Windows VPS infrastructure (row 13) | not started |
 | P6 | Production readiness and compliance (row 6) | not started |

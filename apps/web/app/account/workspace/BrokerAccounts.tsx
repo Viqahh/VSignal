@@ -34,6 +34,28 @@ const CASH: Record<string, string> = {
   "account currency differs from the symbol's profit currency": "Mata uang akun berbeda dari mata uang profit simbol.",
   "broker tick value does not match the contract size": "Nilai tick broker tidak cocok dengan ukuran kontrak.",
 };
+type Step = NonNullable<Dashboard["journey"]>[number];
+const STATE = { OK: ["good", "Terpenuhi"], TODO: ["warn", "Belum"], WARN: ["bad", "Periksa"], UNKNOWN: ["flat", "Belum diketahui"] } as const;
+const APP = "Buka VSignal di folder Applications Anda, lalu pilih Mulai pemantauan baca saja.";
+const FAULT: [RegExp, string][] = [
+  [/binding|identity|login/i, "Terminal yang terbuka bukan akun yang terdaftar. Masuk ke akun Demo yang benar di terminal terisolasi."],
+  [/tick_at|stale|future/i, "Harga broker tidak bergerak: pasar tutup atau koneksi terputus. Data akan pulih sendiri setelah tersambung."],
+  [/No such file|unsafe|missing|FileNotFound/i, "EA belum mengirim data. Pasang VSigDemoBridge pada grafik emas di terminal terisolasi."],
+  [/422|403/, "Data terminal ditolak: akun, simbol, atau izinnya tidak cocok dengan sesi ini."],
+];
+const STEP: Record<string, (item: Step) => { title: string; todo: string }> = {
+  HOST_ENROLLED: () => ({ title: "Mac terhubung ke akun ini", todo: `${APP} Mac ini akan dihubungkan ke akun yang sedang ditampilkan.` }),
+  APPROVAL: (item) => ({ title: "Izin sesi berlaku", todo: item.reason === "EXPIRED"
+    ? `Izin berakhir${item.until ? ` ${wib(item.until)} WIB` : ""}. ${APP}` : APP }),
+  HOST_REPORTING: () => ({ title: "Host melapor", todo: "Sesi sudah ada tetapi agen belum melapor. Tunggu satu menit; bila tetap, akhiri lalu mulai lagi sesinya." }),
+  TERMINAL: (item) => ({ title: "Data terminal segar", todo: FAULT.find(([test]) => test.test(item.fault ?? ""))?.[1]
+    ?? "Buka terminal terisolasi untuk akun ini, pastikan tersambung dan VSigDemoBridge terpasang." }),
+  EA_BUILD: (item) => ({ title: "EA tanpa kode order", todo: item.order_code
+    ? "EA yang terpasang memuat kode order. Ganti dengan versi tanpa order."
+    : "Isi EA belum dilaporkan; terlihat setelah terminal mengirim data dari versi terbaru." }),
+  BROKER_CONNECTED: () => ({ title: "MT5 baca saja dihubungkan", todo: "Di Auto Trading, pilih Hubungkan MT5 (baca saja)." }),
+  MONITORING: () => ({ title: "Pemantauan M15/H1 dinyalakan", todo: "Di Monitoring, tekan Mulai pemantauan otomatis." }),
+};
 const MARGIN = ["Netting", "Exchange", "Hedging"];
 
 export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard; busy: boolean; act: Act }) {
@@ -43,15 +65,9 @@ export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard;
   if (!accounts || !active) return null;
   const blockers = dashboard.switch_blockers ?? [];
   const terminal = active.terminal;
-  const live = dashboard.agents.some((agent) => agent.state === "LIVE");
   const valid = /^[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}$/.test(name);
-  // What is missing, in the order the owner can act on it.
-  const steps = [
-    ...(dashboard.agents.some((agent) => agent.state !== "REVOKED") ? [] : ["Daftarkan host untuk akun ini di Akun & Host."]),
-    ...(live ? [] : ["Pilih terminal broker yang sama di VSignal.app, lalu mulai sesi pemantauan baca saja."]),
-    ...(active.connection === "LIVE" ? [] : ["Terminal belum mengirim data segar: masuk ke akun Demo di terminal terisolasi dan pasang EA baca saja."]),
-    ...(dashboard.execution.connection.kind === "MT5_LOCAL" ? [] : ["Hubungkan MT5 (baca saja) di Auto Trading."]),
-  ];
+  const journey = (dashboard.journey ?? []).map((item) => ({ ...item, ...STEP[item.code]?.(item) }));
+  const next = journey.find((item) => item.state === "TODO");
   return (
     <section aria-label="Akun broker" className="mb-4 min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -79,8 +95,18 @@ export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard;
       {active.connection !== "LIVE" && terminal?.read_at_utc && <p className="mt-3 text-xs text-secondary-foreground">
         Angka di atas terakhir dibaca {wib(terminal.read_at_utc)} WIB; bukan kondisi saat ini.</p>}
       {active.cash_note && <div className="mt-3"><Note tone="warn">{CASH[active.cash_note] ?? active.cash_note} Perhitungan lot dan entri ditolak.</Note></div>}
-      {steps.length > 0 && <ol className="mb-0 mt-3 list-decimal space-y-1 pl-5 text-sm text-secondary-foreground" aria-label="Langkah kesiapan">
-        {steps.map((step) => <li key={step}>{step}</li>)}</ol>}
+      {journey.length > 0 && <div className="mt-4" role="group" aria-label="Kesiapan pemantauan">
+        <p className="mb-2 text-sm font-semibold">{next ? `Langkah berikutnya: ${next.title}` : "Semua langkah pemantauan terpenuhi."}</p>
+        {next?.todo && <p className="mb-3 text-sm text-secondary-foreground">{next.todo}</p>}
+        <ul className="m-0 grid list-none gap-x-4 gap-y-1 p-0 text-sm sm:grid-cols-2">
+          {journey.map((item) => <li key={item.code} className="flex items-start justify-between gap-2 border-b border-border py-1.5">
+            <span className="min-w-0">{item.title ?? item.code}
+              {item.state !== "OK" && item !== next && item.todo && <span className="block text-xs text-secondary-foreground">{item.todo}</span>}</span>
+            <Badge kind={STATE[item.state][0]}>{STATE[item.state][1]}</Badge></li>)}
+        </ul>
+        {dashboard.observation_only && <p className="mt-3 text-xs text-secondary-foreground">
+          Akun ini hanya untuk pengamatan. Pengaturan Auto Trading dapat disimpan, tetapi order ke broker tidak tersedia.</p>}
+      </div>}
       <div className="mt-4 grid gap-3">
         {terminal && <Disclosure title="Spesifikasi dari broker"
           summary={active.unavailable.length ? `${active.unavailable.length} belum tersedia` : "lengkap"}>

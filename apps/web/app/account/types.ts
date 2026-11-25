@@ -214,6 +214,9 @@ export type Dashboard = {
   account_id?: string;
   broker_accounts?: BrokerAccount[];
   switch_blockers?: string[];
+  journey?: { code: string; state: "OK" | "TODO" | "WARN" | "UNKNOWN"; reason?: string; until?: string | null;
+    profile?: string | null; fault?: string | null; server?: string | null; order_code?: boolean }[];
+  observation_only?: boolean;
   synthetic_deployment: boolean;
   market_data: { state: string; detail: string | null; provenance: string | null };
   monitoring: Record<Timeframe, Monitoring>;
