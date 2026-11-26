@@ -7,7 +7,9 @@ agent asks for a challenge, submits one capture, and the backend does the rest.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
+from app.api.platform import _latest
 from app.local_gold import completed_bar
 
 
@@ -187,6 +189,15 @@ def test_the_dashboard_reports_no_agent_as_degraded_rather_than_running(account)
     assert monitoring["enabled"] is True
     assert monitoring["state"] == "DEGRADED"
     assert "No agent is reporting" in monitoring["detail"]
+
+
+def test_latest_attempt_uses_confirmed_not_placed_order_status():
+    ledger = SimpleNamespace(
+        auto_attempts=lambda limit: [{"outcome": "UNCERTAIN", "intent_id": "same"}],
+        orders=lambda limit: [{"account_mode": "MT5_DEMO", "intent_id": "same",
+                               "status": "NOT_PLACED"}],
+    )
+    assert _latest(ledger, {}, [], datetime.now(UTC))["attempt"]["outcome"] == "NOT_PLACED"
 
 
 def test_an_agent_token_cannot_configure_the_account(account):

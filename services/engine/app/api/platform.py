@@ -2409,9 +2409,13 @@ def _latest(ledger, settings: dict[str, str], agents: list[dict], now: datetime)
     """The last automatic attempt and what the EA said about it. Reads only."""
     host = next((a for a in agents if a["state"] == "LIVE"), None)
     report = alerting.host_report(settings, host["agent_id"], now) if host else {}
-    return {"attempt": next(iter(ledger.auto_attempts(1)), None),
-            "order": next((row for row in ledger.orders(50) if row["account_mode"] == "MT5_DEMO"),
-                          None),
+    attempt = next(iter(ledger.auto_attempts(1)), None)
+    order = next((row for row in ledger.orders(50) if row["account_mode"] == "MT5_DEMO"), None)
+    if (attempt and order and attempt["outcome"] == "UNCERTAIN"
+            and attempt["intent_id"] == order["intent_id"]
+            and order["status"] == "NOT_PLACED"):
+        attempt["outcome"] = "NOT_PLACED"
+    return {"attempt": attempt, "order": order,
             "refusal": (report.get("refusal") or "").partition(" ")[2] or None}
 
 
