@@ -261,7 +261,7 @@ def exit_kind(raw: dict) -> str:
     note = str(raw.get("close_comment") or "").strip().lower()
     for code, prefix, kind in ((MT5_SL, "[sl", "SL"), (MT5_TP, "[tp", "TP"),
                                (MT5_SO, "[so", "STOP_OUT")):
-        if code in reasons or note.startswith(prefix):
+        if code in reasons or note.startswith(prefix) or note.endswith(prefix + "]"):
             return kind
     if raw.get("deal_reason") == MT5_EXPERT:
         return "TIME_LIMIT"  # this account's EA closed it; the ledger names which close

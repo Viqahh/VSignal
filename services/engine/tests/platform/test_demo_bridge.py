@@ -1234,8 +1234,12 @@ def _ledger_and_book(tmp_path):
     ({"deal_reason": 4, "order_reason": 4}, "SL"),
     ({"deal_reason": 0, "order_reason": 4}, "SL"),            # the closing order names it
     ({"deal_reason": 0, "order_reason": -1, "close_comment": "[sl 3597.040]"}, "SL"),
+    ({"deal_reason": 0, "order_reason": 0,
+      "close_comment": "VSG:43943b1376fa90f5[sl]"}, "SL"),
     ({"deal_reason": 5, "order_reason": -1}, "TP"),
     ({"deal_reason": 0, "order_reason": 0, "close_comment": "[tp 3451.320]"}, "TP"),
+    ({"deal_reason": 0, "order_reason": 0,
+      "close_comment": "VSG:23a90eb60c42c710[tp]"}, "TP"),
     ({"deal_reason": 6, "order_reason": 6}, "STOP_OUT"),
     ({"deal_reason": 3, "order_reason": 3}, "TIME_LIMIT"),
     ({"deal_reason": 1, "order_reason": 1, "close_comment": ""}, "MANUAL"),
