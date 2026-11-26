@@ -65,6 +65,7 @@ export const CAPABILITY_PROVIDERS = [
   "FMP",
   "MASSIVE",
   "CTRADER",
+  "MT5_BROKER",
 ] as const;
 
 /** The seven canonical timeframes minus D1, which has its own data kind. */
@@ -93,12 +94,18 @@ export const capabilityEvidenceSchema = z
     instrument: crossAssetInstrumentSchema,
     data_kind: z.enum(DATA_KINDS),
     timeframe: z.string().nullable().default(null),
-    scope: z.literal("CONTROLLED_PREFLIGHT"),
+    scope: z.enum(["CONTROLLED_PREFLIGHT", "AUTHORIZED_BROKER_CAPTURE"]),
     verified_in: z.string().trim().min(1),
   })
   .superRefine((evidence, ctx) => {
     const fail = (message: string) =>
       ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: ["timeframe"] });
+
+    if ((evidence.provider === "MT5_BROKER") !==
+        (evidence.scope === "AUTHORIZED_BROKER_CAPTURE")) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom,
+        message: "broker capture scope requires MT5_BROKER evidence", path: ["scope"] });
+    }
 
     if (evidence.data_kind === "UNAVAILABLE") {
       ctx.addIssue({

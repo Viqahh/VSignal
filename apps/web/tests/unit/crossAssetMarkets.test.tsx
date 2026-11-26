@@ -534,6 +534,14 @@ describe("D161 evidence contract at the BFF boundary", () => {
     ).toBe(true);
   });
 
+  it("keeps broker capture distinct from vendor preflight", () => {
+    expect(capabilityEvidenceSchema.safeParse({ ...valid, provider: "MT5_BROKER",
+      scope: "AUTHORIZED_BROKER_CAPTURE" }).success).toBe(true);
+    expect(capabilityEvidenceSchema.safeParse({ ...valid, provider: "MT5_BROKER" }).success).toBe(false);
+    expect(capabilityEvidenceSchema.safeParse({ ...valid,
+      scope: "AUTHORIZED_BROKER_CAPTURE" }).success).toBe(false);
+  });
+
   it.each([
     ["unknown provider", { provider: "YAHOO" }],
     ["blank verified_in", { verified_in: "  " }],
