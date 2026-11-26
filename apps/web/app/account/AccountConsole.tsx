@@ -271,7 +271,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
               setNotice("Pratinjau dibaca. Belum ada order atau persetujuan pengiriman.");
             })} />}
         </AutoTrading>)}
-        {panel("kinerja", <Performance performance={dashboard.performance} />)}
+        {panel("kinerja", <Performance dashboard={dashboard} busy={busy} act={act} />)}
         {panel("peringatan", <Alerts alerts={dashboard.alerts} agents={dashboard.agents} busy={busy} act={act}
           mobileId={mobileId} setMobileId={setMobileId}
           onMobile={(enabled, agentId) => void run(async () => {

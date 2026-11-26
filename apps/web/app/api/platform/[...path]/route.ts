@@ -36,6 +36,7 @@ const ROUTES: Record<string, Route> = {
   monitoring: { path: "/monitoring", method: "POST", body: true },
   "check-now": { path: "/check-now", method: "POST" },
   performance: { path: "/performance", method: "GET" },
+  shadow: { path: "/shadow", method: "GET" },
   alerts: { path: "/alerts", method: "GET" },
   "alerts-opt": { path: "/alerts/opt", method: "POST", body: true },
   "alerts-mobile": { path: "/alerts/mobile", method: "POST", body: true },
@@ -92,6 +93,9 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
     return reply({ error: route ? "wrong method" : "unavailable" }, route ? 405 : 404);
   }
   const host = request.headers.get("host") ?? new URL(request.url).host;
+  if (segments[0] === "shadow" && !/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(host)) {
+    return reply({ error: "local only" }, 403);
+  }
   if (method === "POST") {
     // Same-origin only. The session cookie is SameSite=Strict as well, so a
     // cross-site form post carries no session *and* is refused here.

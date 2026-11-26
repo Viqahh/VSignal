@@ -107,5 +107,90 @@
     ]
    }
   }
+ },
+ "corrected": {
+  "source": "docs/STRATEGY_INTELLIGENCE_V2_REPORT.md",
+  "method": "quarantined-v2",
+  "verdict": "NO_CANDIDATE_PASSED",
+  "timeframes": {
+   "M15": {
+    "baseline": {
+     "trades": 2196,
+     "win_rate_pct": 35.9,
+     "expectancy_r": -0.21,
+     "expectancy_ci95": [
+      -0.267,
+      -0.157
+     ],
+     "profit_factor": 0.71,
+     "max_drawdown_r": 470.9
+    },
+    "candidate": {
+     "name": "MTF+BREAKOUT + ATR3_2R",
+     "sample": "2022–2025",
+     "trades": 712,
+     "win_rate_pct": 36.1,
+     "expectancy_r": 0.008,
+     "expectancy_ci95": [
+      -0.097,
+      0.111
+     ],
+     "profit_factor": 1.01,
+     "max_drawdown_r": 55.7
+    },
+    "candidate_oos": {
+     "name": "MTF+BREAKOUT + ATR3_2R",
+     "trades": 991,
+     "win_rate_pct": 39.0,
+     "expectancy_r": -0.035,
+     "expectancy_ci95": [
+      -0.111,
+      0.04
+     ],
+     "profit_factor": 0.95,
+     "max_drawdown_r": 59.4,
+     "sample": "Pooled OOS + 2026 holdout"
+    }
+   },
+   "H1": {
+    "baseline": {
+     "trades": 2067,
+     "win_rate_pct": 38.2,
+     "expectancy_r": -0.152,
+     "expectancy_ci95": [
+      -0.209,
+      -0.095
+     ],
+     "profit_factor": 0.78,
+     "max_drawdown_r": 317.9
+    },
+    "candidate": {
+     "name": "MTF+BREAKOUT + FIX_TF",
+     "sample": "2022–2025",
+     "trades": 295,
+     "win_rate_pct": 47.1,
+     "expectancy_r": 0.138,
+     "expectancy_ci95": [
+      0.011,
+      0.258
+     ],
+     "profit_factor": 1.26,
+     "max_drawdown_r": 15.6
+    },
+    "candidate_oos": {
+     "name": "MTF+BREAKOUT + FIX_TF",
+     "trades": 359,
+     "win_rate_pct": 44.6,
+     "expectancy_r": 0.088,
+     "expectancy_ci95": [
+      -0.036,
+      0.209
+     ],
+     "profit_factor": 1.15,
+     "max_drawdown_r": 17.5,
+     "sample": "Pooled OOS + 2026 holdout"
+    }
+   }
+  }
  }
 }

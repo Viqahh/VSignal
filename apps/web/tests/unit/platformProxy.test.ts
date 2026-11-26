@@ -88,6 +88,16 @@ describe("platform BFF", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("keeps shadow on the signed-in local browser only", async () => {
+    const cookie = `${SESSION_COOKIE}=${SESSION}`;
+    expect((await GET(request("shadow", "GET", { cookie, host: "public.example" }), context(["shadow"]))).status).toBe(403);
+    expect((await GET(request("shadow", "GET"), context(["shadow"]))).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockReturnValue(engineAnswer({ state: "UNAVAILABLE" }));
+    expect((await GET(request("shadow", "GET", { cookie }), context(["shadow"]))).status).toBe(200);
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/platform/shadow");
+  });
+
   it("forwards authenticated broker Check Now with a validated timeframe", async () => {
     fetchMock.mockReturnValue(engineAnswer({ monitoring: {} }));
     const checked = await POST(

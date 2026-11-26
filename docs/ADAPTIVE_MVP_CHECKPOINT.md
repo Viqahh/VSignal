@@ -78,7 +78,7 @@ live order, UAT/runtime, credential or owner-policy change.
 | 17 | Strategy Intelligence MVP: next roadmap phase after 14 | Q1 and Q2 completed (`NO_CANDIDATE_PASSED`), Q3 completed (`NO_GO`), Q4 deferred: see the research track | new evidence or data |
 | 18 | Smart Alerts, including MT5 Mobile sending | installed; one handset test live verified; sending off: `SMART_ALERTS_P1.md` | ongoing delivery needs its own authorization |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
-| 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
+| 20 | Shadow results in Kinerja: authorized read-only API and two-section UI | implementation in research/dashboard PR; local account binding required | owner sets binding on collector host after merge |
 
 ## Quantitative Research track (25 Nov 2026, independent of Product Development)
 | Phase | Scope | State |
