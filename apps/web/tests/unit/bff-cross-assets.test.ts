@@ -61,6 +61,21 @@ describe("GET /api/cross-assets", () => {
     expect((await response.json()).instruments[0].instrument).toBe("WTIUSD");
   });
 
+  it("accepts authorized broker capture without inventing vendor capability", async () => {
+    const source = catalog("WTIUSD");
+    const body = { ...source, instruments: [{ ...source.instruments[0],
+      instrument: "XAUUSD", asset_class: "METAL", verified_capabilities: [{
+        provider: "MT5_BROKER", instrument: "XAUUSD", data_kind: "INTRADAY_CANDLES",
+        timeframe: "M15", scope: "AUTHORIZED_BROKER_CAPTURE", verified_in: "AM1E",
+      }],
+    }] };
+    fetchMock.mockResolvedValueOnce(jsonResponse(body));
+    const response = await GET();
+    expect(response.status).toBe(200);
+    expect((await response.json()).instruments[0].verified_capabilities[0].scope)
+      .toBe("AUTHORIZED_BROKER_CAPTURE");
+  });
+
   it("rejects a parent/evidence mismatch before forwarding the catalog", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(catalog("BRENTUSD")));
 
