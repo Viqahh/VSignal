@@ -126,14 +126,23 @@ void ManageWorkers()
       if(!ours || Field(wanted,WORKER_KEYS[i]) != "1") continue;
       if(TimeLocal()-opened[i] < 30) continue;   // one attempt at a time, never a stream of charts
       string file = "VSignalWorker_"+WORKER_KEYS[i]+".tpl";
-      if(!FileIsExist(file)) continue;
-      // A chart whose worker never came up is closed before another is opened.
-      if(pending[i] != 0 && ChartGetString(pending[i], CHART_EXPERT_NAME) == "") ChartClose(pending[i]);
+      if(!FileIsExist(file)) { Print("VSignal worker template missing: ", file); continue; }
+      // ChartApplyTemplate only queues the load. Retry on our same chart instead of leaking charts.
+      if(pending[i] != 0 && ChartSymbol(pending[i]) == SYMBOL_NAME
+         && ChartGetString(pending[i], CHART_EXPERT_NAME) == "")
+      {
+         opened[i] = TimeLocal();
+         if(!ChartApplyTemplate(pending[i], "\\Files\\"+file))
+            Print("VSignal worker template failed: ", WORKER_KEYS[i], " ", GetLastError());
+         continue;
+      }
+      pending[i] = 0;
       opened[i] = TimeLocal();
       long chart = ChartOpen(SYMBOL_NAME, WORKER_PERIODS[i]);
-      if(chart == 0) continue;
+      if(chart == 0) { Print("VSignal worker chart failed: ", WORKER_KEYS[i], " ", GetLastError()); continue; }
       pending[i] = chart;
-      if(!ChartApplyTemplate(chart, "\\Files\\"+file)) { ChartClose(chart); pending[i] = 0; }
+      if(!ChartApplyTemplate(chart, "\\Files\\"+file))
+      { Print("VSignal worker template failed: ", WORKER_KEYS[i], " ", GetLastError()); ChartClose(chart); pending[i] = 0; }
    }
 }
 

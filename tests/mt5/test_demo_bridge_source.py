@@ -108,6 +108,8 @@ def test_the_hub_holds_no_order_notification_or_network_call_and_opens_only_name
     body = HUB[HUB.index("void ManageWorkers()"):HUB.index("void HubTimer()")]
     assert 'Field(wanted,"account_binding") == AccountBinding' in body
     assert body.index("if(!ours ||") < body.index("ChartOpen(")
+    assert body.index("if(pending[i] != 0") < body.index("ChartOpen(")
+    assert 'ChartApplyTemplate(pending[i], "\\\\Files\\\\"+file)' in body
     timer = HUB[HUB.index("void HubTimer()"):]
     assert timer.index("Identity()") < timer.index("ManageWorkers()")
 
