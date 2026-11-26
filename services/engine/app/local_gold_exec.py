@@ -353,7 +353,9 @@ def sizing_capital(
 
 
 UNRESOLVED = ("RESERVED", "OPEN", "UNCERTAIN")
-STOPS = ("SL", "AMBIGUOUS_SL_ASSUMED", "LOSS_GUARD")
+STOPS = ("SL", "AMBIGUOUS_SL_ASSUMED", "LOSS_GUARD", "STOP_OUT", "UNKNOWN", "OTHER")
+# What starts the pause after a target: a target, or an exit the broker did not name.
+TARGET_LIKE = ("TP", "UNKNOWN", "OTHER")
 # A RESERVED intent younger than this may still have its send in flight in
 # another process, so reconciliation leaves it alone: asking the broker about
 # it now would find it absent and release a claim that is about to be filled.
@@ -439,7 +441,7 @@ def _stops_today(db, day: str) -> tuple[int, Decimal | None, set[str]]:
     caller's transaction so a reservation sees what was settled a moment before it."""
     rows = db.execute(
         "SELECT lot, signal_bar FROM exec_orders WHERE trade_day=? AND status='CLOSED' "
-        "AND net IS NOT NULL AND exit_reason IN (?, ?, ?) ORDER BY closed",
+        f"AND net IS NOT NULL AND exit_reason IN ({','.join('?' * len(STOPS))}) ORDER BY closed",
         (day, *STOPS),
     ).fetchall()
     return (len(rows), Decimal(rows[-1][0]) if rows else None,
@@ -627,7 +629,7 @@ class ExecStore:
                 (
                     intent_id, now.isoformat(), trading_day(now).isoformat(), account_mode,
                     signal.direction, str(plan.lot or Decimal("0")),
-                    str(plan.reference_price) if plan.reference_price else None,
+                    None,  # never filled: no executed price
                     str(plan.reference_price) if plan.reference_price else None,
                     str(plan.sl) if plan.sl else None, str(plan.tp) if plan.tp else None,
                     json.dumps(list(plan.refusals)),
@@ -990,7 +992,7 @@ def _day_stats(store: ExecStore, now: datetime) -> dict:
         "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
         "blocked": sum(1 for row in rows if row["status"] == "BLOCKED"),
         "last_target_close": max(
-            (row["closed"] for row in closed if row["exit_reason"] == "TP"), default=None
+            (row["closed"] for row in closed if row["exit_reason"] in TARGET_LIKE), default=None
         ),
         "last_stop_lot": max(
             ((row["closed"] or "", row["lot"]) for row in closed
@@ -1672,21 +1674,22 @@ def reconcile(
             continue
         if evidence.state == "OPEN" and evidence.position is not None:
             found = evidence.position
-            store.mark(intent, status="OPEN", ticket=found.ticket,
+            store.mark(intent, status="OPEN", ticket=found.ticket, refusals="[]",
                        entry=str(found.entry), lot=str(found.lot),
                        **({"retcode": evidence.retcode} if evidence.retcode else {}))
             notes.append(f"{intent} confirmed open as {found.ticket}")
         elif evidence.state == "CLOSED" and evidence.deal is not None:
             deal = evidence.deal
             net = (deal.gross - deal.fees).quantize(Decimal("0.01"))
-            store.mark(intent, status="CLOSED", ticket=deal.ticket,
+            store.mark(intent, status="CLOSED", ticket=deal.ticket, refusals="[]",
                        closed=deal.closed_utc.isoformat(), exit_price=str(deal.exit_price),
                        exit_reason=deal.exit_reason, gross=str(deal.gross),
                        fees=str(deal.fees), net=str(net),
                        **({"retcode": evidence.retcode} if evidence.retcode else {}))
             notes.append(f"{intent} was filled and has already closed {deal.exit_reason}")
         elif evidence.state == "ABSENT":
-            store.mark(intent, status="NOT_PLACED",
+            # Never filled: the planned price stays in planned_entry, no fill price is shown.
+            store.mark(intent, status="NOT_PLACED", entry=None,
                        refusals=json.dumps([evidence.detail or "The broker has no record."]))
             notes.append(f"{intent} was never placed")
         else:
@@ -1824,7 +1827,7 @@ def settle_closures(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
     """Record the broker's own closes against the ledger."""
     settle = getattr(broker, "settle", None)
     if settle is None:
-        return []
+        return correct_exits(store=store, broker=broker)
     closed: list[str] = []
     for deal in settle():
         net = (deal.gross - deal.fees).quantize(Decimal("0.01"))
@@ -1839,7 +1842,33 @@ def settle_closures(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
             net=str(net),
         )
         closed.append(f"{deal.ticket} closed {deal.exit_reason} net {net}")
-    return closed
+    return closed + correct_exits(store=store, broker=broker)
+
+
+def correct_exits(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
+    """An exit recorded before the broker named it, named now from the broker's own deal.
+
+    Only a named reason replaces OTHER or UNKNOWN; the earlier word stays in the row's
+    audit text. Nothing is inferred from prices.
+    """
+    evidence_of = getattr(broker, "order_evidence", None)
+    if evidence_of is None:
+        return []
+    notes = []
+    for row in store.orders(500):
+        if row["status"] != "CLOSED" or row["exit_reason"] not in ("OTHER", "UNKNOWN"):
+            continue
+        try:
+            evidence = evidence_of(row["intent_id"])
+        except Exception:  # noqa: BLE001 - an unreadable book corrects nothing
+            continue
+        named = evidence.deal.exit_reason if evidence.state == "CLOSED" and evidence.deal else ""
+        if named and named not in ("OTHER", "UNKNOWN"):
+            store.mark(row["intent_id"], exit_reason=named, refusals=json.dumps([
+                f"Alasan keluar {row['exit_reason']} dikoreksi menjadi {named} dari catatan "
+                "deal broker"]))
+            notes.append(f"{row['intent_id']} exit {row['exit_reason']} -> {named}")
+    return notes
 
 
 def _breached(store, broker, settings, owned, positions, now) -> set[str]:

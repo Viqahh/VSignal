@@ -213,6 +213,27 @@ def test_settings_wider_than_the_policy_are_named_before_anything_starts(other):
     assert steps["SETTINGS"] is False and steps["POLICY"] is True
 
 
+def test_a_timeframe_every_entry_of_which_the_cash_limit_refuses_is_named_with_its_sum(other):
+    ledger = other["ws"].store()
+    other["ds"].authorize(dict(ASK))
+    policy = other["ws"].demo_execution_policy()
+    limit = policy.max_cash_loss_per_order
+    settings = ledger.settings()
+    # an H1 stop whose planned loss, with the approved slippage, lands just past the limit
+    stop = (limit / (settings.manual_lot * 100)).quantize(Decimal("0.01"))
+    ledger.save_settings(type(settings).model_validate({
+        **settings.model_dump(), "auto_timeframes": ["M15", "H1"],
+        "h1": {"sl_distance": str(stop), "tp_distance": str(stop * 2)}, "max_exposure_lots": "0.04",
+        "max_trades_per_day": 4, "lot_mode": "MANUAL", "manual_lot": "0.01"}))
+    problem = other["ds"].settings_problem(other["ws"], policy)
+    assert problem.startswith("H1 diblokir: rugi terencana (SL ") and "M15" not in problem
+    assert "selip" in problem and f"> batas per order {limit}" in problem
+    steps = {step["code"]: (step["ok"], step["reason"]) for step in other["ds"].readiness()}
+    assert steps["SETTINGS"] == (False, problem)  # never "OK" with a blocked timeframe
+    assert ledger.settings().h1.sl_distance == stop  # nothing was changed for the owner
+    assert other["ws"].demo_execution_policy() == policy
+
+
 def test_a_grant_never_covers_another_server_symbol_or_the_missing_permission():
     from tests.platform.test_demo_session_integration import policy
 

@@ -341,9 +341,43 @@ def settings_problem(ws, policy) -> str:
     frames = wanted_frames(ws, policy)
     body = ws.store().settings().model_copy(update={"auto_timeframes": frames})
     beyond = settings_beyond(body, policy, policy)
-    return "" if not beyond else (
-        "pengaturan di website melebihi izin Demo: " + ", ".join(SETTING[n] for n in beyond)
-        + ". Kurangi di Auto Trading, lalu simpan")
+    if beyond:
+        return ("pengaturan di website melebihi izin Demo: " + ", ".join(SETTING[n] for n in beyond)
+                + ". Kurangi di Auto Trading, lalu simpan")
+    return loss_problem(ws, policy, frames)
+
+
+def loss_problem(ws, policy, frames) -> str:
+    """A timeframe whose every entry the owner's cash limit per order would refuse.
+
+    The same sum the entry is judged on, with the terminal's own contract, point and
+    commission. A lot that depends on the account at entry time cannot be checked here.
+    """
+    from decimal import Decimal
+
+    from app.platform.demo_bridge import order_loss
+
+    import workers
+
+    try:  # the terminal's own book, as readiness reads it
+        spec = json.loads((workers.files() / "VSignalDemoState.json").read_text())["symbol_spec"]
+        contract, point = Decimal(spec["contract_size"]), Decimal(spec["point"])
+        commission = Decimal(spec["commission_per_lot"])
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError):
+        return ""
+    settings = ws.store().settings()
+    found = []
+    for frame in frames:
+        plan = settings.effective(frame)
+        if plan.lot_mode != "MANUAL" or plan.exit_mode == "NONE":
+            continue
+        total, how = order_loss(Decimal(str(plan.sl_distance)), plan.manual_lot, policy,
+                                contract, point, commission)
+        if total > policy.max_cash_loss_per_order:
+            found.append(f"{frame} diblokir: rugi terencana {how} > batas per order "
+                         f"{policy.max_cash_loss_per_order}")
+    return "" if not found else ("; ".join(found) + ". Perkecil SL atau lot timeframe itu di "
+                                 "website, atau ubah izin Demo")
 
 
 def summary(minutes: int | None = None) -> dict:

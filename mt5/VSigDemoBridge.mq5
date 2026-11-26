@@ -175,6 +175,19 @@ double EntryFeeShare(const ulong position, const double closed_volume)
    return entry_volume > 0 ? entry_fees*closed_volume/entry_volume : 0;
 }
 
+// A broker comment as plain text: at most 32 of the characters MT5 itself writes there.
+string Plain(const string value)
+{
+   string out = "";
+   for(int i=0; i<StringLen(value) && StringLen(out)<32; i++)
+   {
+      ushort c = StringGetCharacter(value, i);
+      if((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')||c==' '||c=='.'||c=='['||c==']'||c==':'||c=='%'||c=='-'||c=='/')
+         out += ShortToString(c);
+   }
+   return out;
+}
+
 // A value the broker does not provide is left out, never written as zero.
 string Positive(const string name, const double value, const int digits=8)
 {
@@ -301,6 +314,9 @@ void ExportState()
       string comment = EntryComment((ulong)HistoryDealGetInteger(ticket, DEAL_POSITION_ID));
       if(!SafeComment(comment)) continue;
       long reason = HistoryDealGetInteger(ticket, DEAL_REASON);
+      ulong closer = (ulong)HistoryDealGetInteger(ticket, DEAL_ORDER);
+      long closer_reason = closer > 0 && HistoryOrderSelect(closer)
+                           ? HistoryOrderGetInteger(closer, ORDER_REASON) : -1;
       if(exported++ > 0) state += ",";
       state += "{\"position_id\":\""+IntegerToString(HistoryDealGetInteger(ticket, DEAL_POSITION_ID))+"\","
          +"\"intent_comment\":\""+comment+"\",\"magic\":"+IntegerToString(VSIGNAL_MAGIC)+","
@@ -309,6 +325,9 @@ void ExportState()
          +"\"exit_reason\":\""+(reason==DEAL_REASON_TP ? "TP" :
              (reason==DEAL_REASON_SL ? "SL" :
               (reason==DEAL_REASON_EXPERT ? "TIME_LIMIT" : "OTHER")))+"\","
+         // The broker's own words, unread here: the engine classifies them.
+         +"\"deal_reason\":"+IntegerToString(reason)+",\"order_reason\":"+IntegerToString(closer_reason)+","
+         +"\"close_comment\":\""+Plain(HistoryDealGetString(ticket, DEAL_COMMENT))+"\","
          +"\"closed_utc\":\""+UtcText((datetime)HistoryDealGetInteger(ticket,DEAL_TIME)-BrokerUtcOffsetSeconds)+"\","
          +"\"gross\":\""+Number(HistoryDealGetDouble(ticket,DEAL_PROFIT),2)+"\","
          +"\"fees\":\""+Number(-HistoryDealGetDouble(ticket,DEAL_COMMISSION)

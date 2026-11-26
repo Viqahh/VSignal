@@ -244,6 +244,52 @@ class DemoSessionGrant(BaseModel):
 
 
 ACTIVE_ORDER = ("RESERVED", "UNCERTAIN", "OPEN")
+# MT5 ENUM_DEAL_REASON / ENUM_ORDER_REASON share these values.
+MT5_SL, MT5_TP, MT5_SO, MT5_EXPERT, MT5_BY_HAND = 4, 5, 6, 3, (0, 1, 2)
+
+
+def exit_kind(raw: dict) -> str:
+    """How one closing deal ended, in the broker's own words only; never from its price.
+
+    The deal's reason, the closing order's reason, or MT5's own "[sl ..]"/"[tp ..]" comment
+    names it. A book without those fields (an older EA) keeps its word. Anything unnamed is
+    UNKNOWN, which the risk rules treat as both a stop and a target.
+    """
+    if "deal_reason" not in raw:
+        return str(raw["exit_reason"])
+    reasons = {raw.get("deal_reason"), raw.get("order_reason")}
+    note = str(raw.get("close_comment") or "").strip().lower()
+    for code, prefix, kind in ((MT5_SL, "[sl", "SL"), (MT5_TP, "[tp", "TP"),
+                               (MT5_SO, "[so", "STOP_OUT")):
+        if code in reasons or note.startswith(prefix):
+            return kind
+    if raw.get("deal_reason") == MT5_EXPERT:
+        return "TIME_LIMIT"  # this account's EA closed it; the ledger names which close
+    return "MANUAL" if raw.get("deal_reason") in MT5_BY_HAND else "UNKNOWN"
+
+
+def closing_kind(kinds: list[str], guarded: bool) -> str:
+    """One position's exit from its closing deals, partial closes included. Caution wins."""
+    for kind in ("SL", "STOP_OUT", "UNKNOWN", "OTHER", "TP"):
+        if kind in kinds:
+            return kind
+    if all(kind == "TIME_LIMIT" for kind in kinds):
+        return "LOSS_GUARD" if guarded else "TIME_LIMIT"
+    if all(kind == "MANUAL" for kind in kinds):
+        return "MANUAL"
+    return "AMBIGUOUS_SL_ASSUMED"
+
+# Why the EA left a command, in the owner's words. The broker never saw any of these.
+EA_REFUSALS = {
+    "QUOTE_MOVED": "harga bergerak melebihi toleransi sebelum dikirim",
+    "CASH_RISK_LIMIT": "rugi terencana pada harga saat itu melebihi batas per order",
+    "SPREAD_LIMIT": "spread melebihi batas",
+    "TICK_STALE_OR_FUTURE": "harga terminal tidak segar",
+    "SESSION_NOT_CURRENT": "sesi Demo tidak berlaku atau entri dijeda",
+    "PROTECTIVE_EXIT_DISTANCE": "SL/TP terlalu dekat dengan harga",
+    "BROKER_TRADE_DISABLED": "broker menutup perdagangan simbol ini",
+    "COMMAND_EXPIRED": "perintah kedaluwarsa",
+}
 
 
 def envelope_refusal(policy: DemoExecutionPolicy, grant: DemoSessionGrant, request: dict,
@@ -311,19 +357,31 @@ def planned_exposure(policy: DemoExecutionPolicy, orders: list[dict], spec: Symb
 
 
 ENVELOPE_REASONS = {
-    "UNPROTECTED_NOT_ALLOWED": "This session does not allow entries without SL/TP.",
-    "MAX_CASH_LOSS_PER_ORDER": "Planned loss exceeds the owner's cash limit per order. Reduce "
-                               "the lot or the stop distance.",
-    "MAX_CONCURRENT": "The owner's position limit is in use. Wait for a position to close.",
-    "MAX_EXPOSURE_LOTS": "The owner's total lot limit would be exceeded. Reduce the lot or wait "
-                         "for a close.",
-    "MAX_TRADES_PER_DAY": "The owner's entries-per-day limit is used up until the next "
-                          "Asia/Jakarta day.",
-    "UNPRICED_OPEN_RISK": "An open item has no stop, so its risk is unknown. Restore its stop in "
-                          "MetaTrader.",
-    "MAX_DAILY_LOSS": "The owner's daily loss limit would be exceeded. Reduce the lot or stop "
-                      "distance, or wait for the next Asia/Jakarta day.",
+    "UNPROTECTED_NOT_ALLOWED": "Sesi ini tidak mengizinkan entri tanpa SL/TP.",
+    "MAX_CASH_LOSS_PER_ORDER": "Rugi terencana melebihi batas rugi per order di izin Demo. "
+                               "Perkecil lot atau jarak SL.",
+    "MAX_CONCURRENT": "Batas jumlah posisi di izin Demo sedang terpakai. Tunggu posisi tertutup.",
+    "MAX_EXPOSURE_LOTS": "Batas total lot di izin Demo akan terlampaui. Perkecil lot atau tunggu "
+                         "posisi tertutup.",
+    "MAX_TRADES_PER_DAY": "Batas entri per hari di izin Demo habis sampai hari berikutnya (WIB).",
+    "UNPRICED_OPEN_RISK": "Ada posisi tanpa SL sehingga risikonya tidak diketahui. Pasang lagi "
+                          "SL-nya di MetaTrader.",
+    "MAX_DAILY_LOSS": "Batas rugi harian di izin Demo akan terlampaui. Perkecil lot atau SL, atau "
+                      "tunggu hari berikutnya (WIB).",
 }
+
+
+def order_loss(sl_distance: Decimal, lot: Decimal, policy, contract: Decimal, point: Decimal,
+               commission_per_lot: Decimal) -> tuple[Decimal, str]:
+    """The planned loss per order the owner's cash limit is judged on, and how it is reached:
+    the stop widened by the approved slippage on entry and stop, plus commission counted as
+    `envelope_refusal` counts it (once in the request, once on top)."""
+    slip = 2 * policy.max_deviation_points * point
+    fee = settled_commission(lot, commission_per_lot, True)
+    total = ((sl_distance + slip) * lot * contract + fee).quantize(Decimal("0.01"),
+                                                                   rounding=ROUND_UP) + fee
+    return total, (f"(SL {sl_distance} + selip {slip}) × {lot} lot × {contract} "
+                   f"+ komisi {2 * fee} = {total}")
 
 
 @dataclass(frozen=True)
@@ -387,6 +445,11 @@ class OwnerEnvelope:
             self.point, positions)
         if code:
             found[f"Owner policy {code}"] = ENVELOPE_REASONS.get(code, code)
+            if code == "MAX_CASH_LOSS_PER_ORDER":
+                _, how = order_loss(abs(plan.reference_price - plan.sl), plan.lot, self.policy,
+                                    spec.contract_size, self.point, spec.commission_per_lot)
+                found[f"Owner policy {code}"] += (
+                    f" {timeframe}: {how} > batas {self.policy.max_cash_loss_per_order}.")
         return found
 
 
@@ -538,6 +601,10 @@ class DemoClosedDeal(BaseModel):
     exit_price: Decimal = Field(gt=0)
     volume: Decimal = Field(gt=0)
     exit_reason: str = Field(pattern=r"^(TP|SL|TIME_LIMIT|OTHER)$")
+    # MT5's own DEAL_REASON and closing ORDER_REASON (-1 unknown) and deal comment.
+    deal_reason: int | None = Field(default=None, ge=0, le=99)
+    order_reason: int | None = Field(default=None, ge=-1, le=99)
+    close_comment: str | None = Field(default=None, pattern=r"^[0-9A-Za-z .\[\]:%/-]{0,32}$")
     closed_utc: datetime
     gross: Decimal
     fees: Decimal
@@ -625,6 +692,8 @@ class DemoState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ea: DemoEa | None = None
     trader: DemoEa | None = None  # the trader worker's own fresh report, inside a Demo session
+    # The EA's own refusals of recent commands: command id -> its closed-vocabulary reason.
+    ea_refusals: dict[str, str] | None = None
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     is_demo: bool
@@ -1119,26 +1188,28 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                     ticket=ids.pop(), intent_id=intent_id,
                     exit_price=sum(Decimal(str(raw["exit_price"])) * Decimal(str(raw["volume"]))
                                    for raw in matching) / volume,
-                    exit_reason="SL" if any(raw["exit_reason"] == "SL" for raw in matching)
-                                else "TP" if all(raw["exit_reason"] == "TP" for raw in matching)
-                                else ("LOSS_GUARD" if any(
-                                    close_target(item["intent_id"])[0] == "guard"
-                                    for item in self.commands.closes(intent_id))
-                                    else "TIME_LIMIT") if all(
-                                        raw["exit_reason"] == "TIME_LIMIT" for raw in matching)
-                                else "OTHER" if all(raw["exit_reason"] == "OTHER"
-                                                    for raw in matching)
-                                else "AMBIGUOUS_SL_ASSUMED",
+                    exit_reason=closing_kind(
+                        [exit_kind(raw) for raw in matching],
+                        any(close_target(item["intent_id"])[0] == "guard"
+                            for item in self.commands.closes(intent_id))),
                     closed_utc=max(datetime.fromisoformat(raw["closed_utc"]) for raw in matching),
                     gross=sum(Decimal(str(raw["gross"])) for raw in matching),
                     fees=sum(Decimal(str(raw["fees"])) for raw in matching),
                 )
                 return OrderEvidence("CLOSED", deal=deal, retcode=confirmed_retcode)
             if never_sent(command, self.now) and self._history_covers(command):
-                return OrderEvidence("ABSENT", detail="Never handed to the terminal before it "
-                                                      "expired; nothing was sent.")
+                return OrderEvidence("ABSENT", detail="Tidak terkirim: perintah kedaluwarsa "
+                                                      "sebelum sampai ke terminal.")
             if receipt and receipt["state"] == "REJECTED" and self._history_covers(command):
-                return OrderEvidence("ABSENT", detail=f"Broker rejected: {receipt['retcode_name']}")
+                if receipt["retcode_name"] != "NOT_SENT":
+                    return OrderEvidence("ABSENT", detail=(
+                        f"Ditolak broker: {receipt['retcode_name']} {receipt['retcode']}"))
+                why = (self._data.get("ea_refusals") or {}).get(hashlib.sha256(
+                    f"{self.commands.user_id}:{intent_id}".encode()).hexdigest())
+                return OrderEvidence("ABSENT", detail=(
+                    "Tidak terkirim ke broker: EA tidak mengirimnya sebelum kedaluwarsa"
+                    + (f" ({why}: {EA_REFUSALS.get(why, why)})" if why else "")
+                    + ". Broker tidak menerima apa pun."))
         except (KeyError, TypeError, ValueError, ArithmeticError):
             return OrderEvidence("UNKNOWN", detail="Broker book or deal history malformed")
         return OrderEvidence(

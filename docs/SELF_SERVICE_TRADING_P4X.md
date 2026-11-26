@@ -125,5 +125,18 @@ Open findings: (a) a refused command is retried until it expires, and the last r
 keeps the text "outcome remains unknown"; (c) held alerts with no grant spend the hourly alert budget, so fills were RATE_LIMITED. Not verified:
 exit, chart marks on screen.
 
+## Corrective pass after the 26 Nov session (exit reasons, risk check, journal, privacy)
+- Exit reasons: the EA exported only its own SL/TP/OTHER mapping of DEAL_REASON; every Markets4you close read OTHER and OTHER counted as
+  neither a stop nor a target, so the re-entry limit after SL and the 60 min pause after TP never applied. The hub now exports the
+  broker's DEAL_REASON, the closing order's ORDER_REASON and the deal comment; the engine names SL, TP, STOP_OUT, MANUAL, TIME_LIMIT or
+  UNKNOWN from those alone (never from price). UNKNOWN and an older book's OTHER count as a stop and start the pause. A recorded OTHER is
+  corrected only when the broker's deal names it, with the earlier word kept in the row.
+- Readiness names a timeframe whose every entry the per-order cash limit refuses, with the same sum the entry meets:
+  (SL + 2 x approved slippage) x lot x contract + commission. Nothing is changed for the owner.
+- NOT_SENT says the EA did not send it, with the EA's own reason (e.g. QUOTE_MOVED), and that the broker received nothing; a real
+  broker refusal says so. An order that never filled shows no fill price. Policy refusals are in Indonesian.
+- No MISSED rows for candles that closed outside the observation session.
+- `logview.py` shows a terminal log with logins, MetaQuotes IDs and secrets removed; developer diagnostics use it.
+
 ## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
 Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.

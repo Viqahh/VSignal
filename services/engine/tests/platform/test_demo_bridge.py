@@ -1215,3 +1215,88 @@ def test_only_a_recorded_broker_verified_signal_is_drawn(tmp_path):
     assert len(drawn()) == 40 and path.stat().st_size < 4096
     path.write_text("account_binding=" + "0" * 32 + "\n1|M15|BUY|1\n")
     assert len(drawn()) == 1  # another account's marks are never kept
+
+
+def _ledger_and_book(tmp_path):
+    from app.local_gold import Journal
+
+    commands = DemoCommands(Store(tmp_path / "platform.sqlite").open, "d" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="d" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-test-review",
+        valid_until_utc=NOW() + timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"))
+    return ExecStore(Journal(tmp_path / "journal.db", "M15").open), commands, approval, \
+        tmp_path / "book.json"
+
+
+@pytest.mark.parametrize("raw,kind", [
+    ({"deal_reason": 4, "order_reason": 4}, "SL"),
+    ({"deal_reason": 0, "order_reason": 4}, "SL"),            # the closing order names it
+    ({"deal_reason": 0, "order_reason": -1, "close_comment": "[sl 3597.040]"}, "SL"),
+    ({"deal_reason": 5, "order_reason": -1}, "TP"),
+    ({"deal_reason": 0, "order_reason": 0, "close_comment": "[tp 3451.320]"}, "TP"),
+    ({"deal_reason": 6, "order_reason": 6}, "STOP_OUT"),
+    ({"deal_reason": 3, "order_reason": 3}, "TIME_LIMIT"),
+    ({"deal_reason": 1, "order_reason": 1, "close_comment": ""}, "MANUAL"),
+    ({"deal_reason": 9, "order_reason": -1}, "UNKNOWN"),
+    ({"exit_reason": "OTHER"}, "OTHER"),                       # an older EA's word stays
+])
+def test_an_exit_is_named_only_by_the_brokers_own_words(raw, kind):
+    assert demo_bridge.exit_kind({"exit_reason": "OTHER", **raw}) == kind
+
+
+def test_a_partial_close_takes_the_most_cautious_name():
+    close = demo_bridge.closing_kind
+    assert close(["TP", "SL"], False) == "SL"
+    assert close(["TP", "MANUAL"], False) == "TP"
+    assert close(["TP", "UNKNOWN"], False) == "UNKNOWN"
+    assert close(["MANUAL", "MANUAL"], False) == "MANUAL"
+    assert close(["TIME_LIMIT"], True) == "LOSS_GUARD"
+    assert close(["TIME_LIMIT", "MANUAL"], False) == "AMBIGUOUS_SL_ASSUMED"
+
+
+def test_a_recorded_other_is_corrected_only_from_the_brokers_deal_and_keeps_its_audit(
+        tmp_path, monkeypatch):
+    from app.local_gold_exec import correct_exits, settle_closures
+
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    ledger, commands, approval, book = _ledger_and_book(tmp_path)
+    intent = "MT5_DEMO:M15:BUY:2026-11-26T02:30:00+00:00"
+    commands.queue(intent, {"comment": intent_comment(intent)}, NOW())
+    with ledger._connect() as db:
+        db.execute("INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, "
+                   "direction, lot, entry, sl, tp, status, closed, exit_reason, net, timeframe, "
+                   "origin, ticket) VALUES (?, ?, '2026-11-26', 'MT5_DEMO', 'BUY', '0.01', "
+                   "'3604.34', '3597.04', '3617.04', 'CLOSED', ?, 'OTHER', '-7.62', 'M15', "
+                   "'AUTO', '312797745')", (intent, NOW().isoformat(), NOW().isoformat()))
+    deal = {"position_id": "312797745", "intent_comment": intent_comment(intent),
+            "magic": VSIGNAL_MAGIC, "exit_price": "3596.79", "volume": "0.01",
+            "exit_reason": "OTHER", "closed_utc": NOW().isoformat(), "gross": "-7.55",
+            "fees": "0.07"}
+    for raw, expected in (({}, "OTHER"), ({"deal_reason": 9, "order_reason": -1,
+                                           "close_comment": ""}, "OTHER"),
+                          ({"deal_reason": 4, "order_reason": 4,
+                            "close_comment": "[sl 3597.040]"}, "SL")):
+        book.write_text(json.dumps(state(NOW(), closed_deals=[{**deal, **raw}])))
+        broker = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
+        settle_closures(store=ledger, broker=broker)
+        row = ledger.orders(1)[0]
+        assert row["exit_reason"] == expected and row["net"] == "-7.62"
+    assert "OTHER dikoreksi menjadi SL" in str(row["refusals"])
+    assert correct_exits(store=ledger, broker=broker) == []  # a named exit is never rewritten
+
+
+def test_not_sent_says_the_ea_refused_and_the_broker_saw_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    _, commands, approval, book = _ledger_and_book(tmp_path)
+    intent = "MT5_DEMO:M15:BUY:2026-11-26T03:00:00+00:00"
+    key = commands.queue(intent, {"comment": intent_comment(intent)}, NOW() - timedelta(minutes=2))
+    commands.delivered([key], NOW() - timedelta(minutes=2))
+    commands.receipt(key, receipt(key, 90010, NOW()))
+    for refusals, said in (({key: "QUOTE_MOVED"}, "QUOTE_MOVED: harga bergerak"), (None, "")):
+        book.write_text(json.dumps(state(NOW(), ea_refusals=refusals)))
+        detail = Mt5DemoBroker(book, commands, approval, approval.device_id,
+                               NOW()).order_evidence(intent).detail
+        assert "Tidak terkirim ke broker" in detail and "Broker tidak menerima" in detail
+        assert said in detail and "Ditolak broker" not in detail

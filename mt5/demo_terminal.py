@@ -414,6 +414,23 @@ class TerminalBridge:
         except (OSError, ValueError, KeyError, TypeError, InvalidOperation):
             return
 
+    def refusals(self) -> dict[str, str]:
+        """The EA's own recent refusals by command, so a NOT_SENT can say why. Reads only."""
+        found: dict[str, str] = {}
+        for path in sorted(self.directory.glob(f"{REFUSAL_PREFIX}*.txt"),
+                           key=lambda item: item.stat().st_mtime)[-20:]:
+            try:
+                if time.time() - path.stat().st_mtime > 86400:
+                    continue
+                fields = dict(line.split("=", 1)
+                              for line in _read(path, 512).decode("ascii").splitlines())
+                if HEX64.fullmatch(fields["command_id"]) and re.fullmatch(r"[A-Z_]{1,40}",
+                                                                          fields["reason"]):
+                    found[fields["command_id"]] = fields["reason"]
+            except (OSError, ValueError, KeyError):
+                continue
+        return found
+
     def refusal(self) -> str | None:
         """Why the EA last refused a command, in its own closed vocabulary."""
         try:
@@ -451,7 +468,8 @@ class TerminalBridge:
         if mtime > self._state_mtime:
             grant = read_session_grant(self.session_path)
             if grant is not None and grant.account_binding == self.binding:
-                raw = json.dumps({**document, "trader": self.trader()}).encode()
+                raw = json.dumps({**document, "trader": self.trader(),
+                                  "ea_refusals": self.refusals()}).encode()
             self.backend.demo_state(raw)
             self._state_mtime = mtime
 

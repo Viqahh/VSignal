@@ -2473,7 +2473,7 @@ def _figures(rows: list[dict], timeframe: str) -> dict:
         "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
         "stops": sum(
             1 for row in closed
-            if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+            if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED", "STOP_OUT")
         ),
         "net": str(net.quantize(Decimal("0.01"))),
         "win_rate": (

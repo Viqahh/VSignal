@@ -228,3 +228,21 @@ def test_an_approval_that_arrives_clears_its_own_absence(tmp_path):
     frame(loop).update(health="DEGRADED", reason="MISSED_BARS:1")  # a fact about a candle stays
     h.tick(loop)
     assert frame(loop)["reason"] == "MISSED_BARS:1"
+
+
+def test_candles_before_the_observation_session_are_not_missed(tmp_path):
+    from app.local_gold import Journal
+
+    journal = Journal(tmp_path / "j.db", "M15")
+    base = datetime(2026, 11, 26, 2, 0, tzinfo=UTC)
+    journal.set_running(True, base - timedelta(hours=9), 1200)
+    assert journal.claim_cycle(base - timedelta(hours=9), base - timedelta(hours=9))[0] == "CLAIMED"
+    journal.set_running(True, base + timedelta(minutes=44), 7200)  # the session starts 02:44
+    journal.claim_cycle(base + timedelta(minutes=30), base + timedelta(minutes=45))
+    rows = [row["verification"] for row in journal.cycle_history(200)]
+    assert "MISSED" not in rows  # the night between was never due
+    journal.claim_cycle(base + timedelta(minutes=75), base + timedelta(minutes=90))
+    missed = [row["bar_open_utc"] for row in journal.cycle_history(200)
+              if row["verification"] == "MISSED"]
+    assert sorted(missed) == [(base + timedelta(minutes=45)).isoformat(),
+                              (base + timedelta(minutes=60)).isoformat()]  # inside the session
