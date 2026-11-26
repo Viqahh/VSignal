@@ -264,6 +264,9 @@ def diagnose(record: dict, now: datetime) -> tuple[str, str]:
         beat = None
     if beat is not None and now - beat > HUNG_AFTER:
         return "RESTART", "HOST_NOT_TICKING"
+    import workers
+    if not workers.report("hub", now):
+        return "WAIT", "HUB_REPORT_STALE"
     frames = document.get("timeframes") or {}
     spent = [frame for frame in record["timeframes"]
              if str((frames.get(frame) or {}).get("reason", "")).startswith("BOUNDS_EXHAUSTED")]

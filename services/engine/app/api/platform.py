@@ -18,6 +18,7 @@ turning it on does not by itself expose it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -2344,7 +2345,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "session_notice": (
                 BROKER_HOURS_NOTICE if exec_settings.session_mode == "BROKER_HOURS" else None
             ),
-            "latest": _latest(ledger, settings, agents, now),
+            "latest": _latest(ledger, settings, agents, now, principal.user_id),
             "ea": _terminal_ea(workspace, now),
             "status": execution_status(
                 exec_settings, ledger.killed(), settings.get(EXEC_PAUSED_KEY) == "ON",
@@ -2405,7 +2406,8 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
     }
 
 
-def _latest(ledger, settings: dict[str, str], agents: list[dict], now: datetime) -> dict:
+def _latest(ledger, settings: dict[str, str], agents: list[dict], now: datetime,
+            user_id: str) -> dict:
     """The last automatic attempt and what the EA said about it. Reads only."""
     host = next((a for a in agents if a["state"] == "LIVE"), None)
     report = alerting.host_report(settings, host["agent_id"], now) if host else {}
@@ -2413,10 +2415,14 @@ def _latest(ledger, settings: dict[str, str], agents: list[dict], now: datetime)
     order = next((row for row in ledger.orders(50) if row["account_mode"] == "MT5_DEMO"), None)
     if (attempt and order and attempt["outcome"] == "UNCERTAIN"
             and attempt["intent_id"] == order["intent_id"]
-            and order["status"] == "NOT_PLACED"):
-        attempt["outcome"] = "NOT_PLACED"
+            and order["status"] in ("NOT_PLACED", "OPEN", "CLOSED")):
+        attempt["outcome"] = order["status"]
+    refusal = report.get("refusal") or ""
+    if (order and order["status"] in ("OPEN", "CLOSED") and refusal.partition(" ")[0]
+            == hashlib.sha256(f"{user_id}:{order['intent_id']}".encode()).hexdigest()):
+        refusal = ""
     return {"attempt": attempt, "order": order,
-            "refusal": (report.get("refusal") or "").partition(" ")[2] or None}
+            "refusal": refusal.partition(" ")[2] or None}
 
 
 def _limits(

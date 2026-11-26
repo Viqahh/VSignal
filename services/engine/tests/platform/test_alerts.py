@@ -180,11 +180,24 @@ def test_mobile_preparation_deduplicates_and_limits_without_sending(outbox: Outb
     assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "HELD"
     assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "ALREADY_PREPARED"
     assert [queue.prepare("u1", i, "SIGNAL_ELIGIBLE", "M15 BUY verified", now)
-            for i in range(2, 12)] == ["HELD"] * 9 + ["RATE_LIMITED"]
+            for i in range(2, 12)] == ["HELD"] * 10
     assert queue.prepare("u2", 1, "SIGNAL_ELIGIBLE", "H1 SELL verified", now) == "HELD"
     with outbox._connect() as db:
         held = db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE state='HELD'").fetchone()[0]
-        assert held == 11
+        assert held == 12
+
+
+def test_only_handed_over_mobile_alerts_spend_hourly_budget(outbox: Outbox):
+    queue = MobileOutbox(outbox._connect)
+    now = datetime.now(UTC)
+    for i in range(10):
+        assert queue.prepare("u", i, "SIGNAL_ELIGIBLE", "subject", now) == "HELD"
+    assert queue.prepare("u", 10, "SIGNAL_ELIGIBLE", "subject", now) == "HELD"
+    with outbox._connect() as db:
+        db.execute("UPDATE mobile_prepared SET attempts=1, dispatched_utc=?, "
+                   "state='TERMINAL_ACCEPTED_UNVERIFIED' WHERE user_id='u' AND alert_id<10",
+                   (now.isoformat(),))
+    assert queue.prepare("u", 11, "SIGNAL_ELIGIBLE", "subject", now) == "RATE_LIMITED"
 
 
 def test_mobile_preparation_failure_cannot_repeat_a_trade(account, monkeypatch):
@@ -838,7 +851,7 @@ def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outb
     assert prepare(2, "BROKER_DATA_STALE") == "COOLDOWN"
     assert prepare(3, "BROKER_DATA_STALE", timeframe="H1") == "HELD"
     assert prepare(4, "BROKER_DATA_STALE", now + timedelta(minutes=16)) == "HELD"
-    assert [prepare(i, "EXECUTION_FILLED") for i in range(5, 13)][-1] == "RATE_LIMITED"
+    assert [prepare(i, "EXECUTION_FILLED") for i in range(5, 13)][-1] == "HELD"
     assert prepare(20, "EXECUTION_UNCERTAIN") == "HELD"
     # Dispatch stays under the terminal's ten calls a minute.
     sent = 0

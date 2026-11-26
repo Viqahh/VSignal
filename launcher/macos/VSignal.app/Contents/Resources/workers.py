@@ -140,12 +140,12 @@ def disable(name: str) -> None:
         pass
 
 
-def report(name: str) -> dict:
+def report(name: str, now: datetime | None = None) -> dict:
     """A fresh report of the hub or a worker for this very account, or nothing."""
     try:
         path = files() / f"VSignal{name.capitalize()}{'' if name == 'hub' else 'State'}.json"
         document = json.loads(path.read_text())
-        age = datetime.now(UTC) - datetime.fromisoformat(document["read_at_utc"])
+        age = (now or datetime.now(UTC)) - datetime.fromisoformat(document["read_at_utc"])
         if not timedelta(seconds=-5) <= age <= FRESH:
             return {}
         if name != "hub" and document["account_binding"] != os.environ.get(

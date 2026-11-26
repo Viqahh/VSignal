@@ -6,6 +6,8 @@ agent asks for a challenge, submits one capture, and the backend does the rest.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -197,7 +199,22 @@ def test_latest_attempt_uses_confirmed_not_placed_order_status():
         orders=lambda limit: [{"account_mode": "MT5_DEMO", "intent_id": "same",
                                "status": "NOT_PLACED"}],
     )
-    assert _latest(ledger, {}, [], datetime.now(UTC))["attempt"]["outcome"] == "NOT_PLACED"
+    assert _latest(ledger, {}, [], datetime.now(UTC), "owner")["attempt"]["outcome"] == "NOT_PLACED"
+
+
+def test_latest_filled_attempt_hides_its_old_ea_refusal():
+    now = datetime.now(UTC)
+    command = hashlib.sha256(b"owner:filled").hexdigest()
+    ledger = SimpleNamespace(
+        auto_attempts=lambda limit: [{"outcome": "UNCERTAIN", "intent_id": "filled"}],
+        orders=lambda limit: [{"account_mode": "MT5_DEMO", "intent_id": "filled",
+                               "status": "OPEN"}],
+    )
+    settings = {"host:report": json.dumps({"at": now.isoformat(), "agent_id": "agent",
+                                          "refusal": f"{command} CASH_RISK_LIMIT"})}
+    latest = _latest(ledger, settings, [{"state": "LIVE", "agent_id": "agent"}], now, "owner")
+    assert latest["attempt"]["outcome"] == "OPEN"
+    assert latest["refusal"] is None
 
 
 def test_an_agent_token_cannot_configure_the_account(account):

@@ -270,6 +270,7 @@ def test_submit_opens_only_after_the_broker_book_confirms(store, broker):
     assert row["status"] == "OPEN"
     assert row["ticket"] == broker.positions()[0].ticket
     assert row["retcode"] == "TRADE_RETCODE_DONE"
+    assert row["refusals"] == []
 
 
 def test_a_repeated_submit_for_the_same_bar_never_opens_a_second_order(store, broker):

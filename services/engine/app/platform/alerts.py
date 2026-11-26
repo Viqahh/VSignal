@@ -241,8 +241,9 @@ class MobileOutbox:
         severity = KINDS[kind]
         deadline = min(expires or now + MOBILE_TTL, (occurred or now) + MOBILE_TTL)
         hour = (now - timedelta(hours=1)).isoformat()
-        # An abandoned or superseded row never reached the terminal, so it costs no budget.
-        spent = "state NOT IN ('RATE_LIMITED','COOLDOWN','EXPIRED','REVOKED')"
+        # Only a hand-over spends the hourly budget; a held row may never get a grant.
+        spent = "attempts>0"
+        cooling = "state NOT IN ('RATE_LIMITED','COOLDOWN','EXPIRED','REVOKED')"
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
@@ -251,7 +252,7 @@ class MobileOutbox:
             ).fetchone():
                 return "ALREADY_PREPARED"
             count = db.execute(
-                f"SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND created_utc>=? "  # noqa: S608
+                f"SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND dispatched_utc>=? "  # noqa: S608
                 f"AND {spent}", (user_id, hour),
             ).fetchone()[0]
             limit = MOBILE_CRITICAL_HOURLY_LIMIT if severity == "CRITICAL" else MOBILE_HOURLY_LIMIT
@@ -259,7 +260,7 @@ class MobileOutbox:
                 state = "EXPIRED"
             elif kind in COOLDOWN_KINDS and db.execute(
                 f"SELECT 1 FROM mobile_prepared WHERE user_id=? AND kind=? AND timeframe=? "  # noqa: S608
-                f"AND created_utc>? AND {spent}",
+                f"AND created_utc>? AND {cooling}",
                 (user_id, kind, timeframe or "", (now - COOLDOWN).isoformat()),
             ).fetchone():
                 state = "COOLDOWN"

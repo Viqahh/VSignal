@@ -1619,7 +1619,7 @@ def submit(
     evidence = broker.order_evidence(intent_id)
     if evidence.state == "OPEN" and evidence.position is not None:
         confirmed = evidence.position
-        store.mark(intent_id, status="OPEN", ticket=confirmed.ticket,
+        store.mark(intent_id, status="OPEN", ticket=confirmed.ticket, refusals="[]",
                    entry=str(confirmed.entry), lot=str(confirmed.lot),
                    **({"retcode": evidence.retcode} if evidence.retcode else {}))
         return {"status": "OPEN", "intent_id": intent_id, "ticket": confirmed.ticket,
