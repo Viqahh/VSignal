@@ -164,11 +164,12 @@ function Forward({ shadow, loading }: { shadow: Shadow | null; loading: boolean 
   const candidate = shadow?.candidate;
   const metric = (row: typeof control, name: string, suffix = "") => row?.metrics[name] === undefined ? "Belum tersedia" : `${row.metrics[name].toFixed(name === "pf" ? 2 : 3)}${suffix}`;
   return <Panel title="Shadow Research · H1" icon={<Telescope size={18} />} aside={<Badge kind="warn">Simulasi · tanpa order</Badge>}>
-    <p className="text-sm text-secondary-foreground">Baseline kanonik dibandingkan dengan MTF Breakout yang dibekukan. Belum tervalidasi; tidak ada keputusan PASS sementara.</p>
+    <p className="text-sm text-secondary-foreground">Baseline kanonik dibandingkan dengan MTF Breakout yang dibekukan. Simulasi tanpa order broker; tidak ada keputusan PASS sementara.</p>
     {loading ? <p role="status" className="mt-4 text-sm">Memuat data shadow…</p> : !shadow || shadow.state === "UNAVAILABLE" ?
       <p className="mt-4 text-sm text-amber-200">Data shadow tidak tersedia untuk akun atau perangkat ini.</p> : shadow.state === "INTEGRITY_ERROR" ?
       <p role="alert" className="mt-4 text-sm text-red-300">Integritas shadow bermasalah. Angka pengamatan ditahan.</p> : <>
       {shadow.state === "STALE" && <p role="status" className="mt-4 text-sm text-amber-200">Data collector terlambat; angka terakhir di bawah bukan kondisi terkini.</p>}
+      <p role="status" className="mt-4 text-sm text-amber-200">{shadow.validation_state === "INSUFFICIENT_DATA" ? "Bukti belum cukup untuk validasi." : shadow.validation_state === "AWAITING_VERDICT" ? "Batas pengamatan tercapai; menunggu verdict resmi." : shadow.validation_state === "VERDICT_SEALED" ? "Verdict resmi telah tersegel." : "Status validasi belum tersedia."}</p>
       <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Figure label="Hari teramati" value={`${Math.floor(shadow.observed_days ?? 0)} / ${shadow.minimum_days}`} />
         <Figure label="Trade kandidat selesai" value={`${candidate?.closed_trades ?? 0} / ${shadow.minimum_closed_trades}`} />

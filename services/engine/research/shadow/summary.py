@@ -89,14 +89,20 @@ def _view(root: Path, now: datetime) -> dict:
             raise ValueError("collector timestamps must be UTC")
         if collect.market_open_seconds(int(through.timestamp()), int(now.timestamp())) > collect.STALE_AFTER.total_seconds():
             state = "STALE"
+        observed_days = max(0, (min(through, at - collect.HOLD) - start).total_seconds() / 86400)
+        gates = specs[1]["gates"]
+        validation_state = ("VERDICT_SEALED" if observed["candidate"]["verdict"] else
+                            "INSUFFICIENT_DATA" if observed_days < gates["min_days"]
+                            or observed["candidate"]["closed_trades"] < gates["min_trades"]
+                            else "AWAITING_VERDICT")
         return {
             "state": state, "last_update_utc": status["at_utc"], "last_ok_utc": last_ok,
             "data_through_utc": status["data_through_utc"], "gaps": len(status.get("gaps", [])),
             "integrity": "VERIFIED", "backup": backup_state,
             "window_start_utc": start.isoformat(),
-            "observed_days": max(0, (min(through, at - collect.HOLD) - start).total_seconds() / 86400),
-            "minimum_days": specs[1]["gates"]["min_days"],
-            "minimum_closed_trades": specs[1]["gates"]["min_trades"],
+            "observed_days": observed_days, "validation_state": validation_state,
+            "minimum_days": gates["min_days"],
+            "minimum_closed_trades": gates["min_trades"],
             "deadline_utc": datetime.fromtimestamp(run.terminal_utc(specs[1]), UTC).isoformat(),
             **observed,
         }

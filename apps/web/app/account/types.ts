@@ -181,6 +181,7 @@ export type Research = {
 
 export type Shadow = {
   state: "OK" | "STALE" | "INTEGRITY_ERROR" | "UNAVAILABLE";
+  validation_state?: "INSUFFICIENT_DATA" | "AWAITING_VERDICT" | "VERDICT_SEALED";
   integrity: string; backup: string; last_update_utc?: string; last_ok_utc?: string;
   data_through_utc?: string; gaps?: number; window_start_utc?: string;
   observed_days?: number; minimum_days?: number; minimum_closed_trades?: number;

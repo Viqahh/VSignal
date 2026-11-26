@@ -35,6 +35,7 @@ def test_summary_counts_closed_trades_not_ledger_rows_and_hides_raw_data(tmp_pat
     fixture(tmp_path)
     result = summary.view(tmp_path, NOW)
     assert result["state"] == "OK"
+    assert result["validation_state"] == "INSUFFICIENT_DATA"
     assert result["candidate"]["closed_trades"] == 1
     assert result["candidate"]["records"] == 1
     assert result["candidate"]["metrics"]["net_r"] == -1
