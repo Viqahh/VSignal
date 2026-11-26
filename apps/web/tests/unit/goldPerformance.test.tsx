@@ -2,7 +2,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Performance } from "../../app/account/workspace/Performance";
 import type { Dashboard } from "../../app/account/types";
-import research from "../../../../services/engine/app/adaptive_research.json";
+
+const figures = { trades: 1, win_rate_pct: 0, expectancy_r: -1, profit_factor: 0, max_drawdown_r: 1 };
+const row = { baseline: figures, candidate: { ...figures, name: "MTF Breakout" }, candidate_oos: figures };
+const archived = { baseline_2022_2025: figures, best_rejected: { pooled_oos: figures } };
+const research = { corrected: { source: "Karantina data", timeframes: { M15: row, H1: row } }, timeframes: { M15: archived, H1: archived } };
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
