@@ -1,4 +1,4 @@
-# P4 extension — self-service Demo trading, brokers and alerts (checkpoint)
+# P4 extension — self-service Demo trading, brokers and alerts (feature freeze)
 
 Prompt: `prompts/SELF_SERVICE_TRADING_P4X_PROMPT.md`. Orders: the two owner-approved Demo entries of 25 Nov 23:00 WIB below; no real-money order.
 
@@ -121,9 +121,9 @@ M15 22:45 and H1 22:00 candles captured 23:00:03.5/03.9, BROKER_VERIFIED at 03.7
 two commands, two broker fills on EGlobalTrade-Demo: 0.01 SELL 3445.76 (M15, 23:00:22) and 3445.67 (H1, 23:00:26), SL 3453.53, TP 3433.53,
 retcode 10009, both reconciled OPEN. The M15 command was first refused by the EA (CASH_RISK_LIMIT, 23:00:06) and executed 16 s later inside its
 45 s life when its checks passed. VSignal's fill alerts were not deliverable (no grant).
-Open findings: (a) a refused command is retried until it expires, and the last refusal stays on the page after a fill; (b) an OPEN ledger row
-keeps the text "outcome remains unknown"; (c) held alerts with no grant spend the hourly alert budget, so fills were RATE_LIMITED. Not verified:
-exit, chart marks on screen.
+Findings subsequently corrected: the page hid an EA refusal once its matching order was broker-confirmed OPEN or CLOSED; a confirmed OPEN
+clears the earlier uncertainty text; held alerts without a terminal hand-off no longer spend the hourly budget. The refusal retry stays
+bounded by the command expiry. Chart marks have not been inspected on screen.
 
 ## Corrective pass after the 26 Nov session (exit reasons, risk check, journal, privacy)
 - Exit reasons: the EA exported only its own SL/TP/OTHER mapping of DEAL_REASON; every Markets4you close read OTHER and OTHER counted as
@@ -138,5 +138,35 @@ exit, chart marks on screen.
 - No MISSED rows for candles that closed outside the observation session.
 - `logview.py` shows a terminal log with logins, MetaQuotes IDs and secrets removed; developer diagnostics use it.
 
-## UAT, first account: Markets4you / EGlobalTrade-Demo (pending the owner)
-Kept apart: order plumbing, canonical-signal execution, fill and position management, handset delivery. None is live-verified yet.
+## Final P4X acceptance checkpoint, 26 Nov 2026 — feature scope frozen at `90d2b36`
+- Markets4you / EGlobalTrade-Demo live evidence: the 25 Nov owner-approved session produced two broker fills with canonical M15/H1 SELL
+  decisions, and the owner confirmed one handset test and four ongoing alerts. Five later broker closes were matched to authoritative deal
+  evidence: four SL and one TP. The corrected ledger retained all amounts (-8.27, -8.36, +12.13, -7.62, -8.02 USD) and its earlier labels
+  in audit notes. Two SL on 26 Nov exhaust the configured one-re-entry allowance; the TP at 25 Nov 23:37:25 WIB starts a 60-minute pause
+  through 26 Nov 00:37:25 WIB. The pause now crosses the Jakarta day boundary. No natural entry occurred inside that interval, so live
+  enforcement of that edge was not observed. The installed panel shows H1 planned loss 11 USD above the unchanged 10 USD order limit.
+- The last unfilled command has broker evidence `ABSENT` and is labeled `NOT_PLACED` / "tidak terkirim", not broker rejected. Its earlier
+  wording remains in the audit note. A linked automatic attempt reflects the resolved order status. Matching old EA refusals disappear
+  from the page after broker-confirmed fills; a confirmed OPEN clears uncertainty wording. These display corrections and the hourly
+  notification budget correction passed focused tests; no new order or handset message was sent to exercise them live.
+- The owner started a normal read-only M15/H1 session at 13:03:24 WIB. Four M15 bars (13:00, 13:15, 13:30, 13:45 opens) and one H1 bar
+  (13:00 open) were `BROKER_VERIFIED` about 3–4 seconds after their closes. The installed panel showed M15 4/4, H1 1/1, zero duplicates.
+  No MISSED row was recorded during the session or for the candles closing just outside it. The session expired at 14:03:44 WIB with zero
+  recoveries; its approvals, host and monitoring ended. This was a one-hour acceptance session, not the 24-hour soak.
+- At 10:20:54 WIB an earlier terminal book stopped updating although the terminal process stayed open. Redacted worker logs continued;
+  the precise hub stall cause was not established. Safe idle terminal recovery restored fresh reports with zero positions/orders. The
+  supervisor now recognizes a stale EA hub report even with a live process and shows `HUB_REPORT_STALE` / waiting. It does not restart
+  the terminal without fresh flat broker evidence. That detection passed a focused test; a live forced stall was not performed.
+- Guarded upgrade installed the one-EA release and all four installed EA binaries matched it. The session blocked a concurrent runtime
+  refresh as designed. After expiry, a guarded refresh installed `90d2b361a46ec87fbc1f34d6bf49010e0601977f`; the app showed the
+  same runtime, engine/website/terminal active, a fresh flat book, no active session or sending grant, kill switch ON, mode DISABLED and
+  execution OFF. PR #111 contains merged production catalog recovery PR #112; focused combined catalog checks passed (39 tests).
+
+## Verification baseline and remaining limits
+- Earlier broad engine/host runs had five known failures on untouched baselines: three older engine expectations
+  (`test_agent_due_one_second_after_boundary_survives_restart`, `test_broker_history_multiwindow_account_journey_over_http`,
+  `test_readonly_capture_is_unverified_and_private`) and two run-order MT5 tests recorded in `docs/SMART_ALERTS_P1.md`. They were not
+  re-run for this documentation checkpoint. Focused changed-code checks passed; the existing broad-suite result is not recast as green.
+- New-broker onboarding remains for the owner to complete before merge approval. Chart marks on screen, a live after-fill status check,
+  a live notification budget case and a deliberately stalled hub remain unobserved. Extended recovery, approval rolling, sleep and
+  market-closure validation belongs to the scheduled P4 24-hour soak. PR #111 stays open; that soak has not started.
