@@ -64,6 +64,18 @@ class Profiles(unittest.TestCase):
                      lambda: self.add("b", server='x"; rm'), lambda: self.add("c", login="abc")):
             self.assertRaises(self.mod.Refused, call)
 
+    def test_startup_does_not_attach_a_second_hub_to_a_saved_profile(self):
+        self.add()
+        root = self.root / "VSignal-MT5-second"
+        startup = root / "wine-prefix/drive_c/vsignal-start.ini"
+        self.assertIn("Expert=VSignal", startup.read_text())
+        charts = root / "terminal/MQL5/Profiles/Charts/Default"
+        charts.mkdir(parents=True)
+        (charts / "chart01.chr").write_text("path=Experts\\VSignal.ex5", encoding="utf-16")
+        self.mod.startup(root, "GOLDx")
+        self.assertNotIn("Expert=VSignal", startup.read_text())
+        self.assertNotIn("[StartUp]", startup.read_text())
+
     def test_the_default_profile_is_unchanged_and_a_profile_replaces_every_monex_value(self):
         out = self.load().stdout
         self.assertIn(f"P= F=monex A={self.root}/state X=[x]", out)

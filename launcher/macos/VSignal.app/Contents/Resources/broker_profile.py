@@ -90,9 +90,13 @@ def startup(root: Path, symbol: str) -> None:
     every worker it may open are readers."""
     drive = root / "wine-prefix/drive_c"
     drive.mkdir(parents=True, exist_ok=True)
+    charts = root / "terminal/MQL5/Profiles/Charts/Default"
+    attached = any("path=Experts\\VSignal.ex5".encode("utf-16le") in chart.read_bytes()
+                   for chart in charts.glob("chart*.chr"))
     (drive / "vsignal-start.ini").write_text("\r\n".join([
-        "[Experts]", "Enabled=1", "AllowLiveTrading=1", "AllowDllImport=0", "", "[StartUp]",
-        "Expert=VSignal", *([f"Symbol={symbol}"] if symbol else []), "Period=M15", ""]))
+        "[Experts]", "Enabled=1", "AllowLiveTrading=1", "AllowDllImport=0", "",
+        *([] if attached else ["[StartUp]", "Expert=VSignal",
+                              *([f"Symbol={symbol}"] if symbol else []), "Period=M15"]), ""]))
 
 
 def bind(name: str, server: str, symbol: str, login: str, offset: int, support: Path) -> dict:
