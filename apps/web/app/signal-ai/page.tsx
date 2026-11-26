@@ -34,6 +34,7 @@ export default function SignalAiPage() {
   const {
     market,
     marketOptions,
+    catalogStatus,
     selectedOption,
     isCrypto,
     timeframe,
@@ -73,6 +74,16 @@ export default function SignalAiPage() {
       <div className="vs-disclosure" data-testid="signal-ai-disclosure">
         {SIGNAL_AI_DISCLOSURE}
       </div>
+
+      {catalogStatus !== "ready" && (
+        <StateCard
+          tone={catalogStatus === "error" ? "danger" : undefined}
+          title={catalogStatus === "error" ? "Other markets unavailable" : "Loading other markets"}
+          body={catalogStatus === "error"
+            ? "The market catalog could not be loaded. Reload this page to retry; Forex, Metals, Energy, and Equity Indices may be missing until it succeeds."
+            : "Loading Forex, Metals, Energy, and Equity Indices."}
+        />
+      )}
 
       <SignalAiControlPanel
         market={market}

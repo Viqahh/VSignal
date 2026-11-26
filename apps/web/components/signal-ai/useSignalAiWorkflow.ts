@@ -85,7 +85,8 @@ export function useSignalAiWorkflow({ autoStyle = false }: { autoStyle?: boolean
   const explanationArtifactRef = useRef<SignalAiResult | null>(null);
   const explanationTokenRef = useRef<string | null>(null);
 
-  const marketOptions = useMarketCatalog();
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">("loading");
+  const marketOptions = useMarketCatalog(setCatalogStatus);
   const selectedOption = useMemo(
     () => findMarketOption(marketOptions, market) ?? marketOptions[0],
     [marketOptions, market],
@@ -340,6 +341,7 @@ export function useSignalAiWorkflow({ autoStyle = false }: { autoStyle?: boolean
   }, [analysis, captureToken, saveState]);
 
   return {
+    catalogStatus,
     market,
     marketOptions,
     selectedOption,

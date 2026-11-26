@@ -159,6 +159,14 @@ afterEach(() => {
 });
 
 describe("D163B cross-asset Signal AI flow", () => {
+  it("explains when the catalog is unavailable instead of silently showing only crypto", async () => {
+    catalogMock.mockRejectedValueOnce(new Error("upstream unavailable"));
+    render(<SignalAiPage />);
+    expect(screen.getByText("Loading other markets")).toBeInTheDocument();
+    expect(await screen.findByText("Other markets unavailable")).toBeInTheDocument();
+    expect(screen.getByText(/Reload this page to retry/)).toBeInTheDocument();
+  });
+
   it("shows XAUUSD provenance, strategy, score threshold and reference risk levels", () => {
     const analysis = buildCrossAssetAnalysisFixture({
       instrument: "XAUUSD",
