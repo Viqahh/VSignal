@@ -342,6 +342,22 @@ def test_cooldown_after_a_target_blocks_the_next_entry(store, broker):
     assert gate(plan, "Cooldown after target").state == "BLOCK"
 
 
+def test_target_cooldown_continues_across_jakarta_midnight(store, broker):
+    now = datetime(2026, 9, 23, 17, 15, tzinfo=UTC)  # 00:15 WIB next day
+    closed = now - timedelta(minutes=38)
+    with store._connect() as db:  # noqa: SLF001 - seed the previous trading day
+        db.execute(
+            "INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, direction,"
+            " lot, status, closed, exit_reason, net)"
+            " VALUES ('midnight-tp', ?, '2026-09-23', 'SIMULATED', 'BUY', '0.01',"
+            " 'CLOSED', ?, 'TP', '5.93')",
+            (closed.isoformat(), closed.isoformat()),
+        )
+    plan = plan_entry(store=store, broker=broker, settings=enabled(), signal=signal(),
+                      now=now, positions=())
+    assert gate(plan, "Cooldown after target").state == "BLOCK"
+
+
 def test_re_entry_after_a_stop_needs_a_new_bar_and_a_budget(store, broker):
     bar = (NOW - timedelta(minutes=15)).isoformat()
     with store._connect() as db:  # noqa: SLF001

@@ -961,6 +961,13 @@ class ExecStore:
     def day_rows(self, day: date) -> list[dict]:
         return [row for row in self.orders(500) if row["trade_day"] == day.isoformat()]
 
+    def last_target_close(self) -> str | None:
+        with self._connect() as db:
+            return db.execute(
+                "SELECT MAX(closed) FROM exec_orders WHERE status='CLOSED' "
+                "AND exit_reason IN (?, ?, ?)", TARGET_LIKE,
+            ).fetchone()[0]
+
     def clear(self) -> None:
         """Drop the ledger and the day anchors.
 
@@ -1252,9 +1259,10 @@ def plan_entry(
     )
 
     cooldown_until = None
-    if stats["last_target_close"] and settings.cooldown_minutes_after_tp:
+    last_target_close = store.last_target_close()
+    if last_target_close and settings.cooldown_minutes_after_tp:
         try:
-            cooldown_until = datetime.fromisoformat(stats["last_target_close"]) + timedelta(
+            cooldown_until = datetime.fromisoformat(last_target_close) + timedelta(
                 minutes=settings.cooldown_minutes_after_tp
             )
         except ValueError:
