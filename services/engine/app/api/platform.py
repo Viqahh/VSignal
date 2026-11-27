@@ -2359,6 +2359,22 @@ def account_performance(request: Request) -> dict:
     return _performance(_workspace(principal))
 
 
+@router.get("/shadow")
+def account_shadow(request: Request) -> dict:
+    _, principal = _session(request)
+    if request.headers.get(ACCOUNT_HEADER) != principal.user_id:
+        raise HTTPException(409, "another broker account is selected; reload this page")
+    # The collector is one owner's local Monex research, never a shared account feed.
+    if (config.synthetic() or os.environ.get(LOOPBACK_ENV, "true") != "true"
+            or request.client is None
+            or request.client.host not in ("127.0.0.1", "::1")
+            or not os.environ.get("VSIGNAL_SHADOW_ACCOUNT_ID")
+            or principal.user_id != os.environ["VSIGNAL_SHADOW_ACCOUNT_ID"]):
+        raise HTTPException(404, "shadow unavailable")
+    from research.shadow.summary import view
+    return view()
+
+
 def _by_profile(orders: list[dict]) -> list[dict]:
     """Closed trades by the profile that was in force, timeframe and account mode."""
     groups: dict[tuple, list[Decimal]] = {}
@@ -2410,6 +2426,44 @@ def _performance(workspace: Workspace) -> dict:
     """
     ledger = workspace.store()
     orders = ledger.orders(500)
+    now = _now()
+    analytics = {}
+    for mode in ("MT5_DEMO", "SIMULATED"):
+        for frame in ("ALL", *TIMEFRAMES):
+            for period, days in (("ALL", None), ("30D", 30), ("90D", 90)):
+                since = now - timedelta(days=days) if days is not None else None
+                closed = [row for row in orders if row["status"] == "CLOSED"
+                          and row["net"] is not None and row["origin"] != "DEMO_TRANSPORT_SMOKE"
+                          and row["account_mode"] == mode
+                          and (frame == "ALL" or row["timeframe"] == frame)
+                          and (since is None or row["closed"] and
+                               datetime.fromisoformat(row["closed"]) >= since)]
+                closed.sort(key=lambda row: (row["closed"] or row["created"], row["intent_id"]))
+                net = Decimal(0)
+                peak = Decimal(0)
+                drawdown = Decimal(0)
+                gains = Decimal(0)
+                losses = Decimal(0)
+                curve = []
+                for row in closed:
+                    value = Decimal(row["net"])
+                    net += value
+                    peak = max(peak, net)
+                    drawdown = max(drawdown, peak - net)
+                    gains += max(value, Decimal(0))
+                    losses -= min(value, Decimal(0))
+                    curve.append({"at_utc": row["closed"] or row["created"], "net": str(net)})
+                wins = sum(Decimal(row["net"]) > 0 for row in closed)
+                analytics[f"{mode}:{frame}:{period}"] = {
+                    "since_utc": since.isoformat() if since else None,
+                    "closed_trades": len(closed), "net": str(net.quantize(Decimal("0.01"))),
+                    "win_rate": str((Decimal(wins) * 100 / len(closed)).quantize(Decimal("0.1")))
+                    if closed else None,
+                    "profit_factor": str((gains / losses).quantize(Decimal("0.01")))
+                    if losses > 0 else None,
+                    "max_drawdown": str(drawdown.quantize(Decimal("0.01"))) if closed else None,
+                    "curve": curve,
+                }
     per_timeframe: dict[str, dict] = {}
     for timeframe in TIMEFRAMES:
         rows = [row for row in orders if row["timeframe"] == timeframe
@@ -2442,6 +2496,8 @@ def _performance(workspace: Workspace) -> dict:
             },
         }
     return {
+        "analytics": analytics,
+        "history": [row for row in orders if row["origin"] != "DEMO_TRANSPORT_SMOKE"],
         "by_timeframe": per_timeframe,
         "by_account_mode": performance(ledger),
         "by_profile": _by_profile(orders),

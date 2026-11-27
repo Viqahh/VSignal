@@ -133,6 +133,12 @@ def test_the_product_contract_holds_for_two_accounts_in_one_pass(account, second
     by_timeframe = {row["timeframe"]: row for row in closed}
 
     figures = first.get("/performance").json()
+    simulated = figures["analytics"]["SIMULATED:ALL:ALL"]
+    assert simulated["closed_trades"] == 2
+    assert Decimal(simulated["net"]) == sum((Decimal(row["net"]) for row in closed), Decimal(0))
+    assert Decimal(simulated["curve"][-1]["net"]) == Decimal(simulated["net"])
+    assert figures["analytics"]["MT5_DEMO:ALL:ALL"]["closed_trades"] == 0
+    assert all(row["account_mode"] == "SIMULATED" for row in figures["history"])
     for timeframe in TIMEFRAMES:
         row = figures["by_timeframe"][timeframe]
         assert row["intents"] == 1

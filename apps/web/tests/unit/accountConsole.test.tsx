@@ -143,9 +143,8 @@ describe("account console", () => {
     expect(screen.getByText(/Lingkungan sintetis\./)).toBeTruthy();
     expect(screen.getByText("Pengiriman Demo: Nonaktif.")).toBeTruthy();
     expect(screen.getByText("Hanya dicatat.")).toBeTruthy();
-    expect(
-      screen.getByText(/Forward outcomes are kept apart from historical backtests/),
-    ).toBeTruthy();
+    open("Kinerja");
+    expect(screen.getByRole("tab", { name: "Trading Performance" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("starts monitoring for the timeframe on screen, and the host does the observing", async () => {
@@ -795,6 +794,16 @@ describe("account console", () => {
         interval: "2023-10-02..2024-01-26", verdict_changed: false,
         corrected_baseline_expectancy_r: { M15: -0.21, H1: -0.152 },
       },
+      corrected: {
+        source: "docs/STRATEGY_INTELLIGENCE_V2_REPORT.md", method: "quarantined-v2",
+        verdict: "NO_CANDIDATE_PASSED",
+        timeframes: { M15: { baseline: { ...r, expectancy_ci95: [-0.2, 0] },
+          candidate: { ...r, name: "X", sample: "2022–2025", expectancy_ci95: [-0.2, 0] },
+          candidate_oos: { ...r, name: "X", sample: "Pooled", expectancy_ci95: [-0.2, 0] } },
+          H1: { baseline: { ...r, expectancy_ci95: [-0.2, 0] },
+            candidate: { ...r, name: "X", sample: "2022–2025", expectancy_ci95: [-0.2, 0] },
+            candidate_oos: { ...r, name: "X", sample: "Pooled", expectancy_ci95: [-0.2, 0] } } },
+      },
     };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
@@ -805,13 +814,12 @@ describe("account console", () => {
     expect(text).toContain("Dibatasi kebijakan pemilik: risiko harian");
     expect(text).toContain("Spread maks.0.30");
     open("Kinerja");
-    const history = screen.getByRole("region", { name: "Backtest historis" }).textContent!;
-    expect(history).toContain("Tidak ada strategi yang lulus");
-    expect(history).toContain("X (DITOLAK)");
-    expect(history).toContain("Peringatan data");
-    expect(history).toContain("M15 -0.21 R, H1 -0.152 R");
-    expect(screen.getByText(/Empat jenis bukti tidak pernah digabung/)).toBeTruthy();
-    expect(screen.getByRole("region", { name: /Riset shadow/ }).textContent).toContain("Belum terintegrasi");
+    fireEvent.click(screen.getByRole("tab", { name: "Strategy Research" }));
+    const history = screen.getByRole("region", { name: "Backtest historis · data terkoreksi" }).textContent!;
+    expect(history).toContain("Tidak ada strategi yang lolos");
+    expect(history).toContain("X · 2022–25");
+    expect(history).toContain("Koreksi: 83 hari");
+    expect(screen.getByText(/Metode dan angka terbitan awal/)).toBeTruthy();
   });
 
   it("keeps simulated and Demo results apart per timeframe", async () => {
@@ -833,18 +841,20 @@ describe("account console", () => {
       entries: 2, realized: "-5.05",
       by_account_mode: { MT5_DEMO: day("-9.05"), SIMULATED: day("4.00") },
     };
+    board.performance.analytics = {
+      "MT5_DEMO:ALL:ALL": { since_utc: null, closed_trades: 2, net: "-9.05", win_rate: "50.0", profit_factor: "0.80", max_drawdown: "9.05", curve: [] },
+      "SIMULATED:ALL:ALL": { since_utc: null, closed_trades: 2, net: "4.00", win_rate: "50.0", profit_factor: "1.20", max_drawdown: "2.00", curve: [] },
+    };
     fetchMock.mockImplementation(() => answer(board));
     render(<AccountConsole />);
     await screen.findByRole("heading", { name: "Gold Monitor" });
     open("Kinerja");
-    const demo = screen.getByRole("region", { name: "Eksekusi MT5 Demo" });
-    const simulated = screen.getByRole("region", { name: "Eksekusi simulasi" });
-    expect(within(demo).getByLabelText("M15 MT5_DEMO").textContent).toContain("Net-9.05");
-    expect(within(simulated).getByLabelText("M15 SIMULATED").textContent).toContain("Net4.00");
-    expect(demo.textContent).not.toContain("4.00");
-    expect(simulated.textContent).not.toContain("-9.05");
-    expect(demo.textContent).toContain("n = 2 transaksi");
-    expect(within(demo).getByLabelText("H1 MT5_DEMO").textContent).toContain("Belum ada hasil tercatat");
+    const result = screen.getByRole("region", { name: "Hasil trading" });
+    expect(result.textContent).toContain("-9.05");
+    expect(result.textContent).not.toContain("4.00");
+    fireEvent.change(screen.getByRole("combobox", { name: "Jenis bukti" }), { target: { value: "SIMULATED" } });
+    expect(result.textContent).toContain("4.00");
+    expect(result.textContent).not.toContain("-9.05");
     expect(screen.getByText("Hari ini · MT5 Demo")).toBeTruthy();
     expect(screen.getByText("Hari ini · Simulasi")).toBeTruthy();
     expect(screen.queryByText("Hasil hari ini")).toBeNull();

@@ -55,6 +55,10 @@ export type Order = {
   intent_id: string;
   account_mode?: string;
   created: string;
+  closed?: string | null;
+  exit_price?: string | null;
+  gross?: string | null;
+  fees?: string | null;
   direction: string;
   lot: string;
   entry: string | null;
@@ -165,6 +169,26 @@ export type Research = {
       failed_gates: string[];
     };
   }>;
+  corrected?: {
+    source: string; method: string; verdict: string;
+    timeframes: Record<Timeframe, {
+      baseline: ResearchFigures & { expectancy_ci95: [number, number] };
+      candidate: ResearchFigures & { name: string; sample: string; expectancy_ci95: [number, number] };
+      candidate_oos: ResearchFigures & { name: string; sample: string; expectancy_ci95: [number, number] };
+    }>;
+  };
+};
+
+export type Shadow = {
+  state: "OK" | "STALE" | "INTEGRITY_ERROR" | "UNAVAILABLE";
+  validation_state?: "INSUFFICIENT_DATA" | "AWAITING_VERDICT" | "VERDICT_SEALED";
+  integrity: string; backup: string; last_update_utc?: string; last_ok_utc?: string;
+  data_through_utc?: string; gaps?: number; window_start_utc?: string;
+  observed_days?: number; minimum_days?: number; minimum_closed_trades?: number;
+  deadline_utc?: string;
+  control?: { id: string; records: number; closed_trades: number; metrics: Record<string, number>;
+    curve: { at_utc: string; cumulative_r: number }[]; verdict: unknown | null };
+  candidate?: Shadow["control"];
 };
 
 export type PerTimeframePerformance = {
@@ -277,6 +301,10 @@ export type Dashboard = {
     } | null;
   };
   performance: {
+    analytics?: Record<string, { since_utc: string | null; closed_trades: number; net: string; win_rate: string | null;
+      profit_factor: string | null; max_drawdown: string | null;
+      curve: { at_utc: string; net: string }[] }>;
+    history?: Order[];
     by_timeframe: Record<Timeframe, PerTimeframePerformance>;
     by_account_mode: Record<string, Record<string, string | number | null>>;
     boundary: string;
