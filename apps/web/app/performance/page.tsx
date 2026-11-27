@@ -55,9 +55,9 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Performance — VSignal",
+  title: "Signal Performance — VSignal",
   description:
-    "Recorded evaluation outcomes for historical simulated and forward observed evidence, reported separately.",
+    "Hasil evaluasi sinyal historis dan forward, dengan batas data yang jelas.",
 };
 
 /** One query parameter value, ignoring a repeated parameter's extras. */
@@ -145,7 +145,7 @@ export default async function PerformancePage({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-3xl font-bold tracking-tight text-foreground">
-              Performance
+              Signal Performance
             </h1>
             {/*
               Both badges are statements of fact, not decoration: the
@@ -154,22 +154,21 @@ export default async function PerformancePage({
             */}
             <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
               {mode === "local_historical_preview"
-              ? "Private release preview"
+              ? "Pratinjau lokal"
                 : mode === "public_historical_release" && released
-                  ? "Historical release"
+                  ? "Rilis historis"
                   : mode === "showcase" || releaseMode
-                    ? "UI preview"
-                    : "Internal preview"}
+                    ? "Pratinjau publik"
+                    : "Akses terbatas"}
             </span>
           </div>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-secondary-foreground">
-            Recorded evaluation outcomes against a frozen target policy.
-            Historical simulated and forward observed evidence are always
-            reported separately, never combined.
+            Lihat hasil evaluasi target sinyal, ukuran sampelnya, dan perbandingan
+            yang tersedia. Historis dan forward ditampilkan terpisah.
           </p>
         </div>
         <span className="shrink-0 self-start rounded-md border border-border bg-secondary/40 px-3 py-1.5 text-xs text-secondary-foreground">
-          Read-only analytics
+          Hanya baca
         </span>
       </div>
 
