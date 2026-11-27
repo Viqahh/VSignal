@@ -238,6 +238,8 @@ def main(sha: str) -> None:
     candidate = releases / f"{sha[:12]}-{datetime.now(UTC):%Y%m%dT%H%M%S}"
     candidate.mkdir(mode=0o700)
     paths = ["apps/web", "services/engine/app", "services/engine/pyproject.toml",
+             "services/engine/research/__init__.py", "services/engine/research/adaptive_mvp",
+             "services/engine/research/shadow",
              "mt5", "launcher/macos/python-pins.txt", "launcher/macos/VSignal.app",
              "launcher/macos/panel"]
     archive = subprocess.run(["git", "-C", str(REPO), "archive", sha, *paths],
@@ -267,7 +269,7 @@ def main(sha: str) -> None:
               "import sys; requirements=[Requirement(x) for x in sys.argv[1:]]; "
               "assert all(version(r.name) in r.specifier for r in requirements)")
     subprocess.run([venvpy, "-c", verify, *declared], check=True)
-    subprocess.run([venvpy, "-c", "import app.main, mt5.vsignal_agent"], check=True,
+    subprocess.run([venvpy, "-c", "import app.main, mt5.vsignal_agent, research.shadow.summary"], check=True,
                    env={**os.environ, "PYTHONPATH": f"{candidate / 'services/engine'}:{candidate}"})
     subprocess.run([pnpm, "install", "--frozen-lockfile", "--silent"],
                    cwd=candidate / "apps/web", check=True)

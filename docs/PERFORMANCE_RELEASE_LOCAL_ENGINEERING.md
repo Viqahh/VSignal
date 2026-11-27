@@ -1,6 +1,28 @@
 # Historical release: local engineering inventory
 
-**Status: owner-authorized local engineering preview only; PUBLICATION BLOCKED.** The 2026-11-11 owner decision accepts the narrow A13B local exception. This branch does not record rights, product/security approval, a final publication manifest or an approved artifact pin. The public reader therefore refuses every artifact and falls back to zero-fetch Showcase.
+## Restricted local Signal Performance
+
+The supported launcher now passes four owner-only `config.env` settings to the
+appropriate loopback child: `VSIGNAL_FORWARD_ANALYTICS_EXPOSED=true` and
+`VSIGNAL_A10B5_REPORT_PATH=<sealed report in ~/VSignal-data>` to the engine,
+`VSIGNAL_PERFORMANCE_UI_ENABLED=true` to the web app, and
+`VSIGNAL_SHADOW_ACCOUNT_ID=<original research account ID>` to the engine.
+Do not export the private path or account binding to the web process. The
+performance page only reads verified A12 summaries; the Gold Monitor shadow
+endpoint remains session-bound to that one account. Viewing either page never
+switches broker accounts. The active broker account may differ, in which case
+shadow is correctly unavailable until the owner explicitly selects the bound
+account through the existing account controls.
+
+These settings do not authorize publication. The currently deployed public
+version still has Showcase enabled. On the next separately approved production
+release, Vercel serves no Signal Performance page or sidebar entry even if the
+old Showcase variable remains; remove `VSIGNAL_PERFORMANCE_SHOWCASE` from the
+Vercel production environment as release configuration cleanup. The local A12
+reader remains restricted to the owner Mac. Gold Monitor's trading-performance
+API is separate and remains available to its existing authorized users.
+
+**Status: owner-authorized local engineering preview only; PUBLICATION BLOCKED.** The 2026-11-11 owner decision accepts the narrow A13B local exception. This branch does not record rights, product/security approval, a final publication manifest or an approved artifact pin. The next production release disables the whole public Signal Performance surface.
 
 ## Local preview workflow
 

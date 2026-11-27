@@ -129,6 +129,10 @@ load_config() {
   : ${VSIGNAL_CANDLE_UAT:=}
   : ${VSIGNAL_CANDLE_UAT_UNTIL:=}
   : ${VSIGNAL_OPEN_BROWSER:=true}
+  : ${VSIGNAL_FORWARD_ANALYTICS_EXPOSED:=false}
+  : ${VSIGNAL_A10B5_REPORT_PATH:=}
+  : ${VSIGNAL_PERFORMANCE_UI_ENABLED:=false}
+  : ${VSIGNAL_SHADOW_ACCOUNT_ID:=}
 
   [[ -n "$VSIGNAL_RUNTIME_DIR" ]] || fail "Set VSIGNAL_RUNTIME_DIR in $CONFIG to the canonical runtime directory."
 
@@ -544,6 +548,9 @@ start_engine() {
       VSIGNAL_PLATFORM_REGISTRATION="$VSIGNAL_REGISTRATION" \
       VSIGNAL_PLATFORM_DB="$STATE/platform.db" \
       VSIGNAL_PLATFORM_WORKSPACES="$STATE/workspaces" \
+      VSIGNAL_FORWARD_ANALYTICS_EXPOSED="$VSIGNAL_FORWARD_ANALYTICS_EXPOSED" \
+      VSIGNAL_A10B5_REPORT_PATH="$VSIGNAL_A10B5_REPORT_PATH" \
+      VSIGNAL_SHADOW_ACCOUNT_ID="$VSIGNAL_SHADOW_ACCOUNT_ID" \
       ${VSIGNAL_CANDLE_UAT:+VSIGNAL_PLATFORM_CANDLE_UAT="$VSIGNAL_CANDLE_UAT"} \
       ${VSIGNAL_CANDLE_UAT_UNTIL:+VSIGNAL_PLATFORM_CANDLE_UAT_UNTIL="$VSIGNAL_CANDLE_UAT_UNTIL"} \
       PYTHONPATH="$RUNTIME/services/engine" \
@@ -561,6 +568,7 @@ start_web() {
       PATH="${NODE:h}:/usr/bin:/bin:/usr/sbin:/sbin" \
       VSIGNAL_PLATFORM_ENABLED=true \
       VSIGNAL_ENGINE_BASE_URL="$ENGINE_URL" \
+      VSIGNAL_PERFORMANCE_UI_ENABLED="$VSIGNAL_PERFORMANCE_UI_ENABLED" \
       VSIGNAL_DIST_DIR=.next-vsignal-launcher \
       NEXT_TELEMETRY_DISABLED=1 \
       "$NODE" node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port "$VSIGNAL_WEB_PORT"
@@ -1260,6 +1268,9 @@ cmd_broker_open() {  # the owner opens one isolated terminal; it outlives this p
   local file
   file=$(terminal_launcher "$1") || fail "Terminal '$1' tidak ditemukan atau tidak terisolasi."
   pgrep -f "${file:h:t}.terminal.terminal64.exe" >/dev/null 2>&1 && { note "Terminal sudah terbuka."; return 0 }
+  if [[ "$1" != default && -f "$SUPPORT/profiles/$1.env" ]]; then
+    onboarding_py startup "$1" >/dev/null || fail "Konfigurasi EA terminal belum dapat dipulihkan."
+  fi
   nohup "$file" >/dev/null 2>&1 </dev/null &!
   note "Membuka terminal $1. Masuk ke akun Demo Anda di terminal itu."
 }

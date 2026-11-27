@@ -46,3 +46,26 @@ Status: `python3.13 launcher/macos/shadow_collector.py status`. Report (from `se
 
 Remove: `shadow_collector.py uninstall` (ledgers stay). Backups are on the same disk: copy the folder to
 another disk from time to time. Never edit a ledger, candidate file or status.
+
+## 26 Nov 2026 closeout (read-only)
+
+The 12:30 and 18:30 WIB calendar passes are recorded in `collector.log`; the last pass at
+18:30:05 WIB exited 0 with state `OK`, zero gaps and both ledger chains matching their
+status heads. Each ledger now has **11 records**. The control has **2 closed trades** and
+the candidate **1 closed trade**; the remaining records are refusals. The 18:30 backup
+copies both ledger files byte-for-byte. The earlier first append at 12:30 WIB remains
+accepted evidence. Natural wake/login recovery after sleep or restart is still **unverified**.
+
+The dashboard's shadow endpoint is disabled unless a signed-in account is explicitly
+bound by `VSIGNAL_SHADOW_ACCOUNT_ID` on the local host. It verifies chains, frozen
+definitions, collector heads and backup before returning summaries. It returns no raw
+record, source path, broker account identifier or credential. Hosted and synthetic
+deployments cannot use it. The collector itself has not been changed.
+
+For an independent copy, connect a separate encrypted disk and copy the **entire**
+`~/VSignal-data/shadow` directory, preserving the original. Compare SHA-256 hashes of
+each ledger and verdict file between the source and copy; record the copy date and disk
+location outside Git. Do not place the copy in a repository or cloud sync without an
+approved access policy. To recover, stop the collector, keep a copy of the damaged
+directory, verify hashes and chain on the independent copy, then restore only the
+damaged file and resume the scheduled job. No independent-disk copy has been verified yet.

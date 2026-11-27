@@ -76,6 +76,21 @@ class Profiles(unittest.TestCase):
         self.assertNotIn("Expert=VSignal", startup.read_text())
         self.assertNotIn("[StartUp]", startup.read_text())
 
+    def test_startup_restores_hub_after_mt5_removes_failed_chart_expert(self):
+        self.add()
+        root = self.root / "VSignal-MT5-second"
+        startup = root / "wine-prefix/drive_c/vsignal-start.ini"
+        charts = root / "terminal/MQL5/Profiles/Charts/Default"
+        charts.mkdir(parents=True)
+        chart = charts / "chart01.chr"
+        chart.write_text("path=Experts\\VSignal.ex5", encoding="utf-16")
+        self.mod.startup(root, "GOLDx")
+        self.assertNotIn("Expert=VSignal", startup.read_text())
+        chart.write_text("", encoding="utf-16")  # MT5 removes an expert after init timeout.
+        self.mod.startup(root, "GOLDx")
+        self.assertIn("Expert=VSignal", startup.read_text())
+        self.assertIn("Symbol=GOLDx", startup.read_text())
+
     def test_the_default_profile_is_unchanged_and_a_profile_replaces_every_monex_value(self):
         out = self.load().stdout
         self.assertIn(f"P= F=monex A={self.root}/state X=[x]", out)

@@ -162,6 +162,16 @@ def env_of(name: str) -> dict[str, str]:
         return {}
 
 
+def restore_startup(name: str) -> dict:
+    """Recreate the normal EA startup entry if MT5 removed it from a saved chart."""
+    bp.checked(name)
+    symbol = env_of(name).get("VSIGNAL_MT5_DEMO_SYMBOL")
+    if not symbol:
+        raise Refused("profil broker belum terikat")
+    bp.startup(root(name), symbol)
+    return {"startup": name}
+
+
 def template_of(name: str) -> Path:
     return rs.support() / "profiles" / f"{name}.policy-template.json"
 
@@ -510,6 +520,7 @@ def main(argv: list[str] | None = None) -> int:
     new.add_argument("name")
     new.add_argument("label")
     sub.add_parser("experts").add_argument("name")
+    sub.add_parser("startup").add_argument("name")
     facts = sub.add_parser("bind")
     facts.add_argument("name")
     facts.add_argument("symbol")
@@ -524,13 +535,14 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(command)
     args = parser.parse_args(argv)
     try:
-        if args.command in ("add", "experts", "bind"):
+        if args.command in ("add", "experts", "bind", "startup"):
             bp.checked(args.name)
         answer = {
             "status": status, "finish": finish, "disconnect": disconnect,
             "upgrade": upgrade,
             "add": lambda: add(args.name, args.label),
             "experts": lambda: refresh_experts(args.name),
+            "startup": lambda: restore_startup(args.name),
             "bind": lambda: bind(args.name, args.symbol),
             "approve": lambda: approve(args.spread, args.days),
             "rename": lambda: rename(args.account, args.label),

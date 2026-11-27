@@ -34,8 +34,8 @@ import {
 } from "../../lib/contracts/performance";
 
 const EVIDENCE_LABELS: Record<EvidenceClassId, string> = {
-  historical: "Historical · Simulated",
-  forward: "Forward · Observed",
+  historical: "Historis · simulasi",
+  forward: "Forward · pengamatan",
 };
 
 /** One labelled `<select>` in the filter bar. */
@@ -113,12 +113,12 @@ export function PerformanceControls({
       method="get"
       action="/performance"
       className="rounded-xl border border-border bg-card p-4 shadow-sm shadow-black/20"
-      aria-label="Evidence selection"
+      aria-label="Pilihan evaluasi"
     >
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:gap-6">
         <fieldset className="min-w-0 xl:w-[23rem] xl:shrink-0">
           <legend className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-secondary-foreground">
-            Evidence class
+            Jenis evaluasi
           </legend>
           {/*
             `flex w-full`, not `inline-flex`. An inline-flex row of two
@@ -159,7 +159,7 @@ export function PerformanceControls({
             })}
           </div>
           <p className="mt-1.5 text-[11px] text-secondary-foreground">
-            One population at a time; never combined.
+            Satu kelompok hasil tiap tampilan.
           </p>
         </fieldset>
 
@@ -167,7 +167,7 @@ export function PerformanceControls({
           <Field
             id="performance-target"
             name="target"
-            label="Market & Target"
+            label="Aset & target"
             value={target}
             options={PERFORMANCE_TARGETS.map((item) => ({
               value: item.id,
@@ -184,7 +184,7 @@ export function PerformanceControls({
             <Field
               id="performance-dimension"
               name="dimension"
-              label="Group Results By"
+              label="Bandingkan menurut"
               value={dimension}
               options={HISTORICAL_DIMENSIONS.map((item) => ({
                 value: item.id,
@@ -196,7 +196,7 @@ export function PerformanceControls({
             <Field
               id="performance-row"
               name="row"
-              label="View Details"
+              label="Lihat detail"
               value={row ?? rowOptions[0].value}
               options={rowOptions}
             />
@@ -208,7 +208,7 @@ export function PerformanceControls({
           className="h-10 w-full shrink-0 xl:w-auto"
           data-testid="performance-apply"
         >
-          Update view
+          Tampilkan hasil
         </Button>
       </div>
       {/*
@@ -220,20 +220,17 @@ export function PerformanceControls({
       */}
       <p className="mt-3 text-xs text-secondary-foreground">
         {showcase
-          ? "These controls change the interface only. No evidence is loaded in this preview, so no selection queries anything — the page simply re-renders in the shape you chose."
+          ? "Pilihan ini hanya mengubah tampilan; tidak ada data analitik yang dimuat."
           : null}
       </p>
       <p className="mt-1 text-xs text-secondary-foreground" hidden={showcase}>
-        These select one published slice at a time — a breakdown dimension
-        and a row within it. They are not combined into a
-        multi-dimensional filter, and no market, timeframe or strategy
-        filter is applied.
+        Pilihan ini membaca satu irisan data yang diterbitkan. Dimensi tidak
+        digabungkan menjadi filter silang.
       </p>
       {evidence === "forward" && (
         <p className="mt-2 text-xs text-secondary-foreground">
-          Forward instrument and timeframe breakdowns are unavailable under
-          the current disclosure restrictions; only the target population
-          can be selected.
+          Rincian forward menurut instrumen atau timeframe belum tersedia;
+          hanya kelompok target yang dapat dipilih.
         </p>
       )}
     </form>

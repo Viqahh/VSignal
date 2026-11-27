@@ -78,7 +78,7 @@ live order, UAT/runtime, credential or owner-policy change.
 | 17 | Strategy Intelligence MVP: next roadmap phase after 14 | Q1 and Q2 completed (`NO_CANDIDATE_PASSED`), Q3 completed (`NO_GO`), Q4 deferred: see the research track | new evidence or data |
 | 18 | Smart Alerts, including MT5 Mobile sending | installed; one handset test live verified; sending off: `SMART_ALERTS_P1.md` | ongoing delivery needs its own authorization |
 | 19 | Self-service operation, then 24/7 monitoring (12) and VPS (13) | not started | owner |
-| 20 | Shadow results in Kinerja: needs an authorized API | not started | owner |
+| 20 | Shadow results in Kinerja: authorized read-only API and two-section UI | implementation in research/dashboard PR; local account binding required | owner sets binding on collector host after merge |
 
 ## Quantitative Research track (25 Nov 2026, independent of Product Development)
 | Phase | Scope | State |
@@ -98,9 +98,9 @@ Row 17 and the older "authorize Strategy Intelligence" text below are closed by 
 | P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; one handset test live verified (`CONTINUOUS_OPERATION_P4.md`) |
 | P2 | Multi-broker MT5 integration | installed, Monex and Markets4you live read-only verified: `MULTI_BROKER_P2.md` |
 | P3 | Self-service operation (row 19), plus the P1 notification defects | complete, installed, live verified: `SELF_SERVICE_P3.md` |
-| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | installed, short live verification passed, 24 h soak not started: `CONTINUOUS_OPERATION_P4.md` |
-| P5 | Windows VPS infrastructure (row 13) | not started |
-| P6 | Production readiness and compliance (row 6) | not started |
+| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | installed, short live verification passed; 24 h soak DEFERRED until Windows VPS deployment: `CONTINUOUS_OPERATION_P4.md` |
+| P5 | Integrated MVP: MT5 multi-asset market data, Binance integration, centralized API, Windows VPS deployment readiness | LOCKED until P4X owner acceptance and explicit PR #111 merge approval |
+| P6 | Production readiness and compliance (row 6); no public historical dashboard development | not started |
 
 Supervisor requirement for P2, recorded during P1 and not implemented there: add Markets4you (E-Global MT5 Demo) beside
 Monex, including a USD 1,000 Demo account, and allow future compatible MT5 brokers. Keep Monex working, accounts isolated
