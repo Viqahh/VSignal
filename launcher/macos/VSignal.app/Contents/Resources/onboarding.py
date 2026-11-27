@@ -47,17 +47,17 @@ TEMPLATE = {
 
 
 CODES = {
-    "EXECUTION_NOT_OFF": "eksekusi belum mati", "OPEN_POSITION": "ada posisi terbuka",
-    "UNRESOLVED_COMMAND": "ada perintah belum pasti", "MONITORING_ON": "pemantauan masih menyala",
-    "SESSION_OPEN": "sesi masih berjalan", "FIRST_ACCOUNT": "akun pertama tidak dapat dihapus",
-    "ACCOUNT_SELECTED": "akun sedang dipilih; pilih akun lain dahulu",
-    "DEMO_POLICY_PRESENT": "izin Demo masih ada; cabut dahulu",
-    "UNKNOWN_ACCOUNT": "akun tidak dikenal", "NOT_LOGGED_IN": "terminal belum masuk ke akun",
-    "REAL_ACCOUNT": "akun bukan Demo", "CURRENCY_NOT_USD": "mata uang akun harus USD",
-    "NO_GOLD_SYMBOL": "simbol emas tidak ditemukan", "TICK_VALUE_MISMATCH": "nilai tick tidak cocok",
-    "CLOCK_UNKNOWN": "jam server belum pasti; tunggu harga emas bergerak",
-    "FILLING_OR_EXECUTION_MODE": "mode pengisian order tidak didukung",
-    "SYMBOL_NAME": "nama simbol tidak didukung",
+    "EXECUTION_NOT_OFF": "execution is not off", "OPEN_POSITION": "open position exists",
+    "UNRESOLVED_COMMAND": "uncertain command exists", "MONITORING_ON": "monitoring is still active",
+    "SESSION_OPEN": "session is still active", "FIRST_ACCOUNT": "the first account cannot be removed",
+    "ACCOUNT_SELECTED": "account is selected; select another account first",
+    "DEMO_POLICY_PRESENT": "Demo authorization still exists; revoke it first",
+    "UNKNOWN_ACCOUNT": "unknown account", "NOT_LOGGED_IN": "terminal is not signed in",
+    "REAL_ACCOUNT": "account is not Demo", "CURRENCY_NOT_USD": "account currency must be USD",
+    "NO_GOLD_SYMBOL": "gold symbol not found", "TICK_VALUE_MISMATCH": "tick value mismatch",
+    "CLOCK_UNKNOWN": "server time uncertain; wait for moving gold quotes",
+    "FILLING_OR_EXECUTION_MODE": "unsupported order filling mode",
+    "SYMBOL_NAME": "unsupported symbol name",
 }
 
 
@@ -167,7 +167,7 @@ def restore_startup(name: str) -> dict:
     bp.checked(name)
     symbol = env_of(name).get("VSIGNAL_MT5_DEMO_SYMBOL")
     if not symbol:
-        raise Refused("profil broker belum terikat")
+        raise Refused("broker profile is not bound")
     bp.startup(root(name), symbol)
     return {"startup": name}
 
@@ -242,7 +242,7 @@ def default_terminal() -> Path:
         folder = rs.support().parent / f"VSignal-MT5-{name}" / "terminal"
         if all((folder / program).is_file() for program in bp.PROGRAMS):
             return folder
-    raise Refused("program MT5 terisolasi tidak ditemukan di Mac ini")
+    raise Refused("isolated MT5 program not found on this Mac")
 
 
 def add(name: str, label: str) -> dict:
@@ -252,19 +252,19 @@ def add(name: str, label: str) -> dict:
 
     found = guide.owner_and_active()
     if found is None:
-        raise Refused("hubungkan Mac ini ke akun VSignal dahulu")
+        raise Refused("connect this Mac to the Victory AI account first")
     label = " ".join(label.split())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}", label):
-        raise Refused("nama akun 2-40 huruf, angka, titik, garis, atau spasi")
+        raise Refused("account name must have 2–40 letters, numbers, periods, hyphens, or spaces")
     if note(name) or env_of(name):
-        raise Refused("nama terminal ini sudah dipakai")
+        raise Refused("this terminal name is already used")
     store = Store(rs.state_dir() / "platform.db")
     # An account added on the website and never connected is continued here, not duplicated.
     account = next((item["id"] for item in store.broker_accounts(found[0])
                     if item["label"] == label), None)
     if account is not None and (account == found[0] or store.agents(account, rs.now_utc())
                                 or any(note(n).get("account_id") == account for n in names())):
-        raise Refused("nama akun ini sudah dipakai")
+        raise Refused("this account name is already used")
     experts = Path(os.environ["VSIGNAL_RUNTIME"]) / "mt5"
     if name in names():
         refresh_experts(name)  # an isolated terminal prepared earlier and never bound
@@ -299,20 +299,20 @@ def bind(name: str, symbol: str) -> dict:
     """The owner's choice among what the terminal reported becomes this profile."""
     data = discovery(name, rs.now_utc())
     if data is None:
-        raise Refused("data terminal belum ada atau sudah lama; pastikan terminal terbuka, masuk, dan EA VSignal terpasang")
+        raise Refused("terminal data is absent or stale; check the terminal is open, signed in, and the Victory AI EA is attached")
     chosen = next((s for s in data["symbols"] if s["symbol"] == symbol), None)
     if chosen is None:
-        raise Refused("simbol itu tidak ada di terminal")
+        raise Refused("that symbol is absent from the terminal")
     found = refusals(data, chosen)
     if found:
-        raise Refused("akun ini belum didukung: " + ", ".join(found))
+        raise Refused("this account is unsupported: " + ", ".join(found))
     for other in (rs.support() / "profiles").glob("*.env"):
         env = env_of(other.stem)
         if (env.get("VSIGNAL_MT5_DEMO_LOGIN"), env.get("VSIGNAL_MT5_DEMO_SERVER")) == (
                 data["login"], data["server"]):
-            raise Refused(f"akun broker ini sudah terdaftar sebagai terminal {other.stem}")
+            raise Refused(f"this broker account is already registered as terminal {other.stem}")
     if (os.environ.get("VSIGNAL_DEFAULT_LOGIN"), "Monex-Demo") == (data["login"], data["server"]):
-        raise Refused("akun broker ini sudah terdaftar sebagai terminal default")
+        raise Refused("this broker account is already registered as the default terminal")
     offset = clock_offset(data)
     try:
         answer = bp.bind(name, data["server"], symbol, data["login"], offset, rs.support())
@@ -335,16 +335,16 @@ def approve(spread: str, days: int) -> dict:
     from app.local_gold import ApprovedPolicy
 
     if not 1 <= days <= POLICY_DAYS:
-        raise Refused(f"masa persetujuan 1-{POLICY_DAYS} hari")
+        raise Refused(f"approval term 1–{POLICY_DAYS} days")
     now = rs.now_utc().replace(microsecond=0)
     book = rs.fresh_book(now, flat=False)
     server, symbol = rs.identity()
     try:
         limit = Decimal(spread)
     except InvalidOperation:
-        raise Refused("spread tidak valid") from None
+        raise Refused("invalid spread") from None
     if not (limit.is_finite() and 0 < limit <= 5):
-        raise Refused("batas spread 0-5")
+        raise Refused("spread limit must be 0–5")
     path = rs.template_path()
     try:
         before = json.loads(path.read_text())
@@ -429,7 +429,7 @@ def upgrade() -> dict:
     line = re.sub(r"terminal64\.exe\" /portable.*", "terminal64.exe\" /portable "
                   "'/config:C:\\\\vsignal-start.ini'", text)
     if line.count("vsignal-start.ini") != 1:
-        raise Refused("skrip pembuka terminal ini tidak dikenal")
+        raise Refused("terminal launcher script is unrecognized")
     script.write_text(line)
     return {"upgraded": home.name, "backup": kept.name}
 
@@ -439,7 +439,7 @@ def owner_store():
 
     found = guide.owner_and_active()
     if found is None:
-        raise Refused("belum ada akun VSignal di Mac ini")
+        raise Refused("no Victory AI account exists on this Mac")
     return Store(rs.state_dir() / "platform.db"), Principal(
         user_id=found[1], kind="SESSION", email="", owner_id=found[0])
 
@@ -450,7 +450,7 @@ def rename(account: str, label: str) -> dict:
     store, who = owner_store()
     label = " ".join(label.split())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{1,39}", label):
-        raise Refused("nama akun 2-40 huruf, angka, titik, garis, atau spasi")
+        raise Refused("account name must have 2–40 letters, numbers, periods, hyphens, or spaces")
     try:
         store.rename_broker_account(who.owner, account, label, rs.now_utc())
     except Conflict as refusal:
@@ -461,7 +461,7 @@ def rename(account: str, label: str) -> dict:
 def no_session() -> None:
     for file in ("readonly-session.json", "demo-session.json", "mobile-test.json"):
         if (rs.support() / file).exists():
-            raise Refused("akhiri sesi dan izin yang berjalan dahulu")
+            raise Refused("end active sessions and permissions first")
 
 
 def disconnect() -> dict:
@@ -473,7 +473,7 @@ def disconnect() -> dict:
     user, device = rs.bound_user()
     ws = Workspace.of(Principal(user_id=user, kind="SESSION", email=""))
     if ws.demo_execution_policy_path().exists():
-        raise Refused("cabut izin Demo akun ini dahulu")
+        raise Refused("revoke this account’s Demo authorization first")
     ws.store().set_connection(None)
     store = Store(rs.state_dir() / "platform.db")
     with store.open() as db:
@@ -491,7 +491,7 @@ def remove(account: str) -> dict:
     store, who = owner_store()
     found = api.remove_blockers(store, who, account, datetime.now(UTC))
     if found:
-        raise Refused("akun belum dapat dihapus: " + ", ".join(found))
+        raise Refused("account cannot be removed: " + ", ".join(found))
     candidates = {*guide.profiles(), *names()} - {"default"}
     profile = next((key for key in sorted(candidates)
                     if account in (guide.account_of(rs.state_dir() / "profiles" / key),
@@ -551,7 +551,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(answer, ensure_ascii=False))
     except (Refused, bp.Refused, OSError, ValueError) as refusal:
         text = str(refusal) if isinstance(refusal, Refused | bp.Refused) else (
-            f"data tidak dapat dibaca ({type(refusal).__name__})")
+            f"data cannot be read ({type(refusal).__name__})")
         for code, words in CODES.items():
             text = text.replace(code, words)
         print(json.dumps({"refused": rs.explain(text)}, ensure_ascii=False))

@@ -90,26 +90,26 @@ def test_each_ordinary_failure_is_named_with_what_to_do(guide, monkeypatch):
     def said() -> str:
         return " ".join(guide.check()["lines"])
 
-    assert "belum mengirim data" in said() and "belum siap" in said()
+    assert "has not reported data" in said() and "not ready" in said()
     template.write_text(json.dumps({"server": "Monex-Demo", "symbol": "XAUUSD.m"}))
     template.chmod(0o600)
     book()
-    assert guide.check() == {"lines": ["Siap memulai pemantauan baca saja."],
-                             "action": "Mulai pemantauan baca saja"}
-    for change, text in (({"account_binding": "cd" * 16}, "bukan akun"),
-                         ({"server": "Other"}, "bukan akun"), ({"age": 90}, "berhenti"),
-                         ({"tick": 90}, "tidak bergerak"), ({"ea": None}, "versi lama"),
-                         ({"ea": {"order_code": True}}, "EA lama yang dapat mengirim order"),
-                         ({"positions_total": 1}, "posisi")):
+    assert guide.check() == {"lines": ["Ready to start read-only monitoring."],
+                             "action": "Start read-only monitoring"}
+    for change, text in (({"account_binding": "cd" * 16}, "not the registered account"),
+                         ({"server": "Other"}, "not the registered account"), ({"age": 90}, "stopped"),
+                         ({"tick": 90}, "is not moving"), ({"ea": None}, "outdated"),
+                         ({"ea": {"order_code": True}}, "A legacy EA capable of sending orders"),
+                         ({"positions_total": 1}, "position")):
         book(**change)
         assert text in said(), change
     book()
     past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
     template.write_text(json.dumps({"server": "Monex-Demo", "symbol": "XAUUSD.m",
                                     "template_valid_until_utc": past}))
-    assert "kedaluwarsa" in said()
+    assert "expired" in said()
     app = guide.t["tmp"] / "runtime/launcher/macos/VSignal-bundle/Contents/Resources"
     app.mkdir(parents=True)
     (app / "guide.py").write_text("another version")
     monkeypatch.setenv("VSIGNAL_RUNTIME", str(guide.t["tmp"] / "runtime"))
-    assert "tidak sama dengan runtime" in said()
+    assert "differs from the installed runtime" in said()

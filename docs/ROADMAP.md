@@ -3,7 +3,7 @@
 Phases are defined in [`RESEARCH_AND_SYSTEM_SPEC.md`](RESEARCH_AND_SYSTEM_SPEC.md)
 §32. This file tracks status only.
 
-Current product-release sequence (27 Nov 2026): P4X feature scope is frozen and PR #111 remains open pending owner acceptance and explicit merge approval. The P4 24-hour soak is **DEFERRED until Windows VPS deployment**, not passed. After acceptance and merge approval, P5 is one integrated MVP covering MT5 multi-asset market data, Binance integration, a centralized API, and Windows deployment readiness. P6 does not include public historical dashboard development. These product-release gates do not change the research phases or authorize P5 work now.
+Current product-release sequence (27 Nov 2026): P4X feature scope is frozen and P4X was conditionally accepted by the owner, with Dupoin H1 temporarily UNAVAILABLE due to native MT5 history. The P4 24-hour soak is **DEFERRED until Windows VPS deployment**, not passed. After acceptance and merge approval, P5 is one integrated MVP covering MT5 multi-asset market data, Binance integration, a centralized API, and Windows deployment readiness. P6 does not include public historical dashboard development. These product-release gates do not change the research phases or authorize P5 work now.
 
 Status legend:
 

@@ -161,7 +161,7 @@ export function MonitoringTab({ views, failures, timeframe, select, busy, run }:
             <dt>Absolute OHLC differences</dt><dd className="break-words">{view.differences ? Object.entries(view.differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
             <dt>Selisih OHLC bertanda (broker − referensi)</dt><dd className="break-words">{view.signed_differences ? Object.entries(view.signed_differences).map(([key, value]) => `${key}: ${value}`).join(", ") : "Unassessed"}</dd>
           </dl> : <p className="mt-2 text-sm">Run Check Now after broker evidence arrives.</p>}
-          <p className="mt-2 text-xs text-muted-foreground">OHLC broker BID/LAST dan referensi Twelve Data berasal dari feed berbeda. Basis BID/MID referensi tidak dinyatakan; tidak ada penyesuaian spread.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Broker BID/LAST OHLC and Twelve Data reference prices come from different feeds. The reference BID/MID basis is unspecified; no spread adjustment is made.</p>
         </section>
       </div>
       <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="decision-heading">

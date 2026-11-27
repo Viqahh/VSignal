@@ -212,7 +212,7 @@ class GuidedFlows(unittest.TestCase):
         self.assertIn("STOP", self.run_session(
             '{"profile": "second", "enrolled": false, "account": "B"}', yes=False))
         none = self.run_session('{"profile": null, "enrolled": false, "account": "C"}')
-        self.assertIn("SAY Belum ada terminal broker", none)
+        self.assertIn("SAY No broker terminal is connected", none)
         self.assertIn("STOP", none)
 
     def test_the_guide_revokes_on_a_failed_build_and_never_loops_for_ever(self):
@@ -226,8 +226,8 @@ class GuidedFlows(unittest.TestCase):
     def test_a_preflight_code_is_said_in_words(self):
         out = zsh(function("mobile_reason")
                   + """mobile_reason '["PAGE_SHOWS_ANOTHER_ACCOUNT", "EA_NOT_PREPARED", "X"]'""").stdout
-        self.assertIn("bukan milik akun yang dipilih", out)
-        self.assertIn("EA notifikasi versi ini", out)
+        self.assertIn("does not belong to the selected account", out)
+        self.assertIn("Notification EA for this version", out)
         self.assertIn("X", out)
 
     def test_the_default_release_returns_when_no_authorization_stands(self):

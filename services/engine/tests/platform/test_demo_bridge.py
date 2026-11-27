@@ -1287,7 +1287,7 @@ def test_a_recorded_other_is_corrected_only_from_the_brokers_deal_and_keeps_its_
         settle_closures(store=ledger, broker=broker)
         row = ledger.orders(1)[0]
         assert row["exit_reason"] == expected and row["net"] == "-7.62"
-    assert "OTHER dikoreksi menjadi SL" in str(row["refusals"])
+    assert "OTHER corrected to SL" in str(row["refusals"])
     assert correct_exits(store=ledger, broker=broker) == []  # a named exit is never rewritten
 
 
@@ -1298,9 +1298,9 @@ def test_not_sent_says_the_ea_refused_and_the_broker_saw_nothing(tmp_path, monke
     key = commands.queue(intent, {"comment": intent_comment(intent)}, NOW() - timedelta(minutes=2))
     commands.delivered([key], NOW() - timedelta(minutes=2))
     commands.receipt(key, receipt(key, 90010, NOW()))
-    for refusals, said in (({key: "QUOTE_MOVED"}, "QUOTE_MOVED: harga bergerak"), (None, "")):
+    for refusals, said in (({key: "QUOTE_MOVED"}, "QUOTE_MOVED: price moved"), (None, "")):
         book.write_text(json.dumps(state(NOW(), ea_refusals=refusals)))
         detail = Mt5DemoBroker(book, commands, approval, approval.device_id,
                                NOW()).order_evidence(intent).detail
-        assert "Tidak terkirim ke broker" in detail and "Broker tidak menerima" in detail
-        assert said in detail and "Ditolak broker" not in detail
+        assert "Not sent to broker" in detail and "The broker received" in detail
+        assert said in detail and "Rejected by broker" not in detail

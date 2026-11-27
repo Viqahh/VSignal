@@ -38,7 +38,7 @@ export function Disclosure({ title, icon, summary, problem, children }: {
           <span className="text-base font-semibold">{title}</span>
           {summary && <span className="text-xs text-secondary-foreground">{summary}</span>}
         </span>
-        {problem && <Badge kind="bad">Perlu diperbaiki</Badge>}
+        {problem && <Badge kind="bad">Needs attention</Badge>}
         <svg aria-hidden="true" viewBox="0 0 24 24" className="gm-chevron size-5 shrink-0 text-secondary-foreground"
           fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
       </summary>

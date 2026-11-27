@@ -164,8 +164,8 @@ void HubTimer()
       +",\"connected\":"+(TerminalInfoInteger(TERMINAL_CONNECTED) ? "true" : "false")
       +",\"measured_offset\":"+IntegerToString((long)TimeTradeServer()-(long)TimeGMT())
       +",\"workers\":\""+WORKERS+"\",\"read_at_utc\":\""+UtcText(TimeGMT())+"\"}");
-   Comment(ok ? "Victory AI terhubung. Kendalikan dari aplikasi Victory AI." : bound
-           ? "Victory AI: akun ini bukan akun Demo yang terdaftar, atau terminal belum tersambung."
-           : "Victory AI: lanjutkan pendaftaran di aplikasi Victory AI.");
+   Comment(ok ? "Victory AI connected. Control it from the Victory AI app." : bound
+           ? "Victory AI: this is not the registered Demo account, or the terminal is disconnected."
+           : "Victory AI: complete onboarding in the Victory AI app.");
    if(ok) DrawMarks();   // last, and only when something changed
 }

@@ -453,13 +453,13 @@ def feed() -> dict:
                                        == os.environ.get("VSIGNAL_MT5_DEMO_BINDING")):
             presented = from_terminal(mine.get("mobile:id_hash", ""))
     if not presented:
-        raise Refused("ID belum tersimpan di Keychain")
+        raise Refused("ID is not saved in Keychain")
     with sqlite3.connect(rs.state_dir() / "platform.db") as db:
         row = db.execute("SELECT value FROM user_settings WHERE user_id=? AND "
                          "key='mobile:id_hash'", (account_id(),)).fetchone()
     if not row or not mobile_id_matches(row[0], presented):
         forget()  # the owner deleted or changed it on the page
-        raise Refused("ID yang tersimpan bukan lagi ID akun ini")
+        raise Refused("saved ID no longer belongs to this account")
     return enter_id(presented)
 
 
@@ -540,12 +540,12 @@ def status() -> dict:
     now = rs.now_utc()
     opened = start <= now < end
     what = ("satu pesan uji" if entry.get("max_messages", 1) == 1 and not entry.get("kinds")
-            else f"paling banyak {entry['max_messages']} peringatan")
+            else f"up to {entry['max_messages']} alerts")
     return {"active": True, "open": opened, "scope": entry.get("scope"),
             "account_masked": entry.get("account_masked"), "deadline_utc": entry["deadline_utc"],
             "beside_demo": bool(entry.get("beside_demo")),
             "max_messages": entry.get("max_messages", 1), "kinds": entry.get("kinds", []), "line": (
-        f"{what}, {'sampai' if opened else 'mulai ' + start.astimezone().strftime('%H:%M') + ', sampai'}"
+        f"{what}, {'until' if opened else 'from ' + start.astimezone().strftime('%H:%M') + ', until'}"
         f" {end.astimezone().strftime('%H:%M')}")}
 
 

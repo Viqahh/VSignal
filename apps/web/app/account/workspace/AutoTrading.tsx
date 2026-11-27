@@ -21,16 +21,16 @@ import {
 export type Act = (action: string, body?: unknown, message?: string) => void;
 export type Post = <T>(action: string, body?: unknown) => Promise<T>;
 
-const DIRECTIONS = [{ value: "BUY_ONLY", label: "Buy" }, { value: "SELL_ONLY", label: "Sell" }, { value: "BOTH", label: "Keduanya" }] as const;
-const EXITS = [{ value: "MANUAL", label: "Manual" }, { value: "DYNAMIC", label: "Dinamis (ATR)" },
-  { value: "NONE", label: "Tanpa SL/TP" }] as const;
+const DIRECTIONS = [{ value: "BUY_ONLY", label: "Buy" }, { value: "SELL_ONLY", label: "Sell" }, { value: "BOTH", label: "Both" }] as const;
+const EXITS = [{ value: "MANUAL", label: "Manual" }, { value: "DYNAMIC", label: "Dynamic (ATR)" },
+  { value: "NONE", label: "No SL/TP" }] as const;
 const PROFILES: { id: Profile; icon: typeof Scale; note: string }[] = [
-  { id: "CONSERVATIVE", icon: ShieldCheck, note: "Risiko lebih ketat" },
-  { id: "BALANCED", icon: Scale, note: "Risiko moderat" },
-  { id: "CUSTOM", icon: SlidersHorizontal, note: "Atur sendiri" },
+  { id: "CONSERVATIVE", icon: ShieldCheck, note: "Stricter risk" },
+  { id: "BALANCED", icon: Scale, note: "Moderate risk" },
+  { id: "CUSTOM", icon: SlidersHorizontal, note: "Set your own limits" },
 ];
-const profileSummary = (id: Profile) => id === "CUSTOM" ? "Semua nilai di bawah dipakai"
-  : `${PRESETS[id].risk_per_trade_pct}% per entri · maks. ${PRESETS[id].max_trades_per_day} entri · ${PRESETS[id].max_concurrent} posisi`;
+const profileSummary = (id: Profile) => id === "CUSTOM" ? "All values below apply"
+  : `${PRESETS[id].risk_per_trade_pct}% per entry · max. ${PRESETS[id].max_trades_per_day} entries · ${PRESETS[id].max_concurrent} positions`;
 
 const HIDDEN_FIELD_HOME: Record<string, "daily" | "advanced"> = {
   daily_profit_target_pct: "daily", daily_loss_limit_pct: "daily", daily_profit_target_usd: "daily",
@@ -98,7 +98,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
 
   const policyWarn = (value: unknown, limit: string | number | undefined, unit = "") =>
     limit !== undefined && Number(value) > Number(limit)
-      ? `Kebijakan pemilik ${unit}${limit} tetap berlaku di MT5 Demo.` : undefined;
+      ? `Owner policy ${unit}${limit} remains in force for MT5 Demo.` : undefined;
   const number = (key: NumberKey, name: string, step: string, extra: { hint?: string; warn?: string; tone?: string } = {}) => (
     <Field label={name} error={errors[key]} warn={extra.warn}
       hint={extra.hint && <p className={`text-xs ${extra.hint.startsWith("Risk :") ? "font-semibold text-primary" : "text-secondary-foreground"}`}>{extra.hint}</p>}>
@@ -110,19 +110,19 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
           : event.target.value) as ExecSettings[NumberKey] }))} />
     </Field>
   );
-  const capHint = preset ? "Profil memakai nilai yang lebih ketat." : undefined;
+  const capHint = preset ? "The profile applies the stricter limit." : undefined;
   const eff = effective(draft, "M15");
   const usd = draft.daily_limit_unit === "USD";
   const daily = (kind: "loss_limit" | "profit_target") => usd ? `$${eff[`daily_${kind}_usd`]}` : `${eff[`daily_${kind}_pct`]}%`;
   const hidden = (home: string) => Object.keys(errors).some((key) => HIDDEN_FIELD_HOME[key] === home);
 
-  const startBlock = execution.kill_switch ? "Untuk akun Demo, mulai dari Victory AI app. Untuk simulasi, lepas penghentian darurat dahulu."
-    : settings.mode === "DISABLED" ? "Pilih mode eksekusi lalu simpan."
-      : settings.auto_execute ? "Entri otomatis sudah aktif."
-        : dirty ? "Simpan atau reset perubahan dahulu; Mulai hanya memakai pengaturan tersimpan."
+  const startBlock = execution.kill_switch ? "For a Demo account, start in the Victory AI app. For simulation, release the emergency stop first."
+    : settings.mode === "DISABLED" ? "Select an execution mode and save."
+      : settings.auto_execute ? "Automatic entries are already active."
+        : dirty ? "Save or reset changes first; Start uses saved settings only."
           : settings.mode === "MT5_DEMO" && sessionState !== undefined && sessionState !== "READY"
-            ? "Mulai sesi Demo dari Victory AI app; konfirmasi di sana juga menyalakan entri otomatis."
-            : state === "BLOCKED" ? text(execution.status?.reason) || "Eksekusi diblokir." : "";
+            ? "Start the Demo session in the Victory AI app; confirmation there also enables automatic entries."
+            : state === "BLOCKED" ? text(execution.status?.reason) || "Execution is blocked." : "";
   // Settings are configuration: they save with execution off and the emergency stop on.
   const saveBlock = invalid ? Object.values(errors)[0] : "";
   const toSave = execution.kill_switch ? { ...draft, mode: "DISABLED" as const, auto_execute: false } : draft;
@@ -134,31 +134,31 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
         <RiskToday execution={execution} />
       </div>
 
-      <Panel title="Status eksekusi" aside={<Badge kind={badge(state)}>{label(state)}</Badge>}>
-        <p className="mb-3 text-sm text-secondary-foreground" aria-label="Rincian status eksekusi">
+      <Panel title="Execution status" aside={<Badge kind={badge(state)}>{label(state)}</Badge>}>
+        <p className="mb-3 text-sm text-secondary-foreground" aria-label="Execution status details">
           <strong className="text-foreground">{label(state)}</strong> · mode {label(settings.mode)}
-          {execution.kill_switch ? " · penghentian darurat aktif" : ""}
+          {execution.kill_switch ? " · emergency stop active" : ""}
           {execution.status ? ` — ${text(execution.status.reason)}` : ""}
         </p>
         <StateChain execution={execution} wide />
-        {execution.status?.send && <p className="mt-3 text-xs text-amber-200" aria-label="Kesiapan kirim">
+        {execution.status?.send && <p className="mt-3 text-xs text-amber-200" aria-label="Send readiness">
           {execution.status.send.path === "SIMULATED"
-            ? "Simulasi: tidak ada order yang dikirim ke broker."
-            : `Kesiapan kirim Demo: engine ${execution.status.send.engine_verified ? "terverifikasi" : "belum terverifikasi"}; host dan EA belum terverifikasi dari sini. ${execution.status.armed ? "Aktif (armed) bukan bukti order dapat terkirim." : ""}`}
+            ? "Simulation: no orders are sent to the broker."
+            : `Demo send readiness: engine ${execution.status.send.engine_verified ? "verified" : "unverified"}; host and EA cannot be verified here. ${execution.status.armed ? "Armed status does not prove an order can be sent." : ""}`}
         </p>}
         <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border pt-4">
           <p className="min-w-0 flex-1 basis-60 text-sm text-secondary-foreground">
-            <strong className="text-foreground">Penghentian darurat {execution.kill_switch ? "aktif" : "siaga"}.</strong>{" "}
+            <strong className="text-foreground">Emergency stop {execution.kill_switch ? "active" : "standing by"}.</strong>{" "}
             {execution.kill_switch
-              ? "Tidak ada entri baru; posisi terbuka tidak ditutup."
-              : "Tombolnya selalu terlihat di bilah atas; menolak semua entri baru tanpa menutup posisi."}
+              ? "No new entries; open positions are not closed."
+              : "The control stays visible in the top bar; it blocks new entries without closing positions."}
           </p>
           {execution.kill_switch && <p className="w-full text-xs text-secondary-foreground">
-            Pengaturan tetap dapat disimpan. Untuk Auto Trading Demo tidak perlu dilepas di sini: Mulai sesi Demo di Victory AI app mengaturnya setelah Anda menyetujui.</p>}
+            Settings can still be saved. For Demo Auto Trading, use Start Demo session in the Victory AI app; it releases the stop after you approve.</p>}
           {execution.kill_switch && !dashboard.switch_blockers?.includes("SESSION_OPEN") && <button type="button" className={secondary} disabled={busy}
             onClick={() => act("exec-kill", { engaged: false },
-              "Penghentian darurat dilepas. Eksekusi tetap nonaktif sampai Anda mengaktifkannya.")}>
-            Lepas untuk simulasi
+              "Emergency stop released. Execution remains disabled until you enable it.")}>
+            Release for simulation
           </button>}
         </div>
       </Panel>
@@ -168,11 +168,11 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
       <form ref={form} id={formId} noValidate className="flex min-w-0 flex-col gap-4" onSubmit={(event) => {
         event.preventDefault();
         if (!invalid) setFixing([]);
-        if (!invalid) act("exec-settings", toSave, "Pengaturan eksekusi disimpan.");
+        if (!invalid) act("exec-settings", toSave, "Execution settings saved.");
       }}>
         <div className="grid min-w-0 gap-4 xl:grid-cols-[3fr_2fr]">
-          <Panel title="1. Pilih profil">
-            <fieldset aria-label="Profil strategi" className="grid gap-3 sm:grid-cols-3">
+          <Panel title="1. Select profile">
+            <fieldset aria-label="Strategy profile" className="grid gap-3 sm:grid-cols-3">
               {PROFILES.map(({ id, icon: Icon, note }) => (
                 <label key={id} className={`relative flex min-w-0 cursor-pointer gap-3 rounded-lg border p-3.5 has-focus-visible:ring-2 has-focus-visible:ring-ring ${
                   profile === id ? "gm-gold-selected" : "border-border bg-background hover:border-secondary-foreground"}`}>
@@ -200,26 +200,26 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                   onClick={() => set("rr_ratio", null)}>TP manual</button>}
               </div>
               <p className="mt-2 text-xs text-secondary-foreground">
-                {draft.rr_ratio ? "Pada aturan Manual, TP dihitung dari SL efektif M15/H1. Mengubah TP manual menghapus pilihan RR; aturan Dinamis tetap memakai ATR."
-                  : "Belum memilih RR baru: TP tersimpan tetap dipakai, termasuk rasio lama 1:1,5."}
+                {draft.rr_ratio ? "With Manual exits, TP is calculated from the effective M15/H1 SL. Editing TP manually clears the RR selection; Dynamic exits still use ATR."
+                  : "No new RR selected: saved TP remains in use, including the previous 1:1.5 ratio."}
               </p>
               {errors.rr_ratio && <p className="mt-1 text-xs text-red-300">{errors.rr_ratio}</p>}
               <EffectiveSummary draft={draft} />
             </fieldset>
-            <p className="mt-3 text-xs text-secondary-foreground" aria-label="Keterangan profil">
+            <p className="mt-3 text-xs text-secondary-foreground" aria-label="Profile details">
               {preset
-                ? `${label(profile)} membatasi risiko; BELUM TERVALIDASI untuk keuntungan. Nilai Custom Anda tetap tersimpan.`
-                : "Profil adalah pengaturan risiko, bukan strategi tervalidasi atau jaminan profit. Pada Custom, nilai M15/H1 mengganti nilai umum."}
+                ? `${label(profile)} limits risk; profitability is NOT VALIDATED. Your Custom values remain saved.`
+                : "Profiles set risk limits; they are not validated strategies or a profit guarantee. With Custom, M15/H1 values override general values."}
             </p>
           </Panel>
-          <Panel title="2. Mode & timeframe aktif">
+          <Panel title="2. Mode & timeframe active">
             <div className="flex flex-col gap-4">
-              <Segmented label="Eksekusi" value={draft.mode} onChange={(value) => set("mode", value)}
-                options={[{ value: "DISABLED", label: "Nonaktif" }, { value: "SIMULATED", label: "Simulasi" },
+              <Segmented label="Execution" value={draft.mode} onChange={(value) => set("mode", value)}
+                options={[{ value: "DISABLED", label: "Disabled" }, { value: "SIMULATED", label: "Simulation" },
                   ...(draft.mode === "MT5_DEMO" || demoReady ? [{ value: "MT5_DEMO" as const, label: "MT5 Demo" }] : [])]}
-                note="Auto Trading Demo dinyalakan dari Victory AI app (Mulai sesi Demo); mode di sini mengikuti sendiri." />
-              <a className={`${secondary} no-underline`} href="vsignal://auto-trading">Buka Victory AI app</a>
-              <fieldset aria-label="Timeframe aktif" className="grid grid-cols-2 gap-3">
+                note="Demo Auto Trading is enabled in the Victory AI app (Start Demo session); this mode follows automatically." />
+              <a className={`${secondary} no-underline`} href="vsignal://auto-trading">Open Victory AI app</a>
+              <fieldset aria-label="Active timeframes" className="grid grid-cols-2 gap-3">
                 {TIMEFRAMES.map((frame) => {
                   const on = draft.auto_timeframes.includes(frame);
                   return (
@@ -229,7 +229,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                           ? TIMEFRAMES.filter((item) => item === frame || draft.auto_timeframes.includes(item))
                           : draft.auto_timeframes.filter((item) => item !== frame))} />
                       <span className="min-w-0 text-sm"><span className="font-semibold">{frame}</span>
-                        <span className="block text-xs text-secondary-foreground">{on ? "Aktif" : "Tidak aktif"}</span></span>
+                        <span className="block text-xs text-secondary-foreground">{on ? "Active" : "Inactive"}</span></span>
                     </label>
                   );
                 })}
@@ -239,20 +239,20 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
           </Panel>
         </div>
 
-        {fixing.length > 0 && <Panel title="Perbaiki nilai tersembunyi"
+        {fixing.length > 0 && <Panel title="Correct hidden values"
           aside={<button type="button" className={`${secondary} !px-3`} disabled={fixing.some((path) => errors[path])}
-            onClick={() => setFixing([])}>Tutup</button>}>
+            onClick={() => setFixing([])}>Close</button>}>
           <p className="mb-4 text-sm text-secondary-foreground">
-            Tidak dipakai pada mode atau profil yang dipilih, tetapi ikut tersimpan. Hanya nilai ini yang berubah.
+            These values are not used by the selected mode or profile, but remain saved. Only these values will change.
           </p>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {fixing.map((path) => {
               const field = at(path);
               const frame = field.frame ? `${field.frame.toUpperCase()} ` : "";
-              const name = field.key === "session_start" ? "Mulai sesi" : field.key === "session_end" ? "Akhir sesi"
+              const name = field.key === "session_start" ? "Session start" : field.key === "session_end" ? "Session end"
                 : `${frame}${BOUNDS[field.key as NumberKey].label}`;
               return <Field key={path} label={name} error={errors[path]}>
-                <input type={String(field.key).startsWith("session_") ? "time" : "number"} step="any" data-field={path} aria-label={`${name} (tersembunyi)`}
+                <input type={String(field.key).startsWith("session_") ? "time" : "number"} step="any" data-field={path} aria-label={`${name} (hidden)`}
                   className={input} aria-invalid={Boolean(errors[path])}
                   value={Number.isNaN(field.value) ? "" : String(field.value ?? "")}
                   onChange={(event) => edit(path, event.target.value)} />
@@ -261,44 +261,44 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
           </div>
         </Panel>}
 
-        <Panel title="3. Pengaturan trading">
-          <Tabs label="Cakupan pengaturan" prefix="scope" value={scope} onChange={setScope} className="max-w-md"
-            items={[{ id: "general", label: "Umum" }, ...TIMEFRAMES.map((frame) => ({
+        <Panel title="3. Trading settings">
+          <Tabs label="Settings scope" prefix="scope" value={scope} onChange={setScope} className="max-w-md"
+            items={[{ id: "general", label: "General" }, ...TIMEFRAMES.map((frame) => ({
               id: frame, label: frame, mark: !preset && draft[frameKey(frame)] ? "•" : undefined }))]} />
           <div role="tabpanel" id={`scope-panel-${scope}`} aria-labelledby={`scope-tab-${scope}`} className="mt-4">
             {scope === "general" ? <>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <Segmented label="Arah yang diizinkan" value={draft.direction} options={[...DIRECTIONS]}
+                <Segmented label="Allowed direction" value={draft.direction} options={[...DIRECTIONS]}
                   onChange={(value) => set("direction", value)} />
                 {!preset && <>
-                  <Select label="Ukuran lot" value={draft.lot_mode} onChange={(value) => set("lot_mode", value)}
+                  <Select label="Lot size" value={draft.lot_mode} onChange={(value) => set("lot_mode", value)}
                     options={[{ value: "MANUAL", label: "Manual" }, { value: "AUTO_COMPOUND", label: "Auto Compound" },
-                      { value: "RISK_PCT", label: "Berbasis risiko (%)" }]} />
-                  {draft.lot_mode === "MANUAL" && number("manual_lot", "Lot manual", "0.01",
+                      { value: "RISK_PCT", label: "Risk based (%)" }]} />
+                  {draft.lot_mode === "MANUAL" && number("manual_lot", "Manual lot", "0.01",
                     { warn: policyWarn(draft.manual_lot, policy?.max_lot) })}
                   {draft.lot_mode === "AUTO_COMPOUND" && <>
-                    <Derived label="Lot per order" value={draft.starting_capital ? "modal / 100.000" : "saldo / 100.000"}
-                      note="Dibulatkan turun ke langkah volume broker." />
-                    <Field label="Modal awal (USD)" error={errors.starting_capital}
-                      hint={<p className="text-xs text-secondary-foreground">Kosong: saldo broker. Diisi: modal ini ditambah hasil Victory AI sejak disimpan, tidak pernah di atas saldo broker.</p>}>
-                      <input type="number" inputMode="decimal" data-field="starting_capital" aria-label="Modal awal (USD)" step="1" min="0" className={input}
+                    <Derived label="Lot per order" value={draft.starting_capital ? "capital / 100,000" : "balance / 100,000"}
+                      note="Rounded down to the broker volume step." />
+                    <Field label="Starting capital (USD)" error={errors.starting_capital}
+                      hint={<p className="text-xs text-secondary-foreground">Empty: broker balance. If set: this capital plus Victory AI results since it was saved, never above broker balance.</p>}>
+                      <input type="number" inputMode="decimal" data-field="starting_capital" aria-label="Starting capital (USD)" step="1" min="0" className={input}
                         aria-invalid={Boolean(errors.starting_capital)} value={draft.starting_capital ?? ""}
                         onChange={(event) => set("starting_capital", event.target.value === "" ? null : event.target.value)} />
                     </Field></>}
-                  <Select label="Aturan keluar" value={draft.exit_mode} options={[...EXITS]}
+                  <Select label="Exit rule" value={draft.exit_mode} options={[...EXITS]}
                     onChange={(value) => set("exit_mode", value)} />
                 </>}
-                {(preset || draft.lot_mode === "RISK_PCT") && number("risk_per_trade_pct", "Risiko per entri %", "0.05",
-                  { hint: preset ? `${capHint} Efektif ${eff.risk_per_trade_pct}%.` : "Dari ekuitas awal hari, termasuk komisi; dibulatkan turun." })}
+                {(preset || draft.lot_mode === "RISK_PCT") && number("risk_per_trade_pct", "Risk per entry %", "0.05",
+                  { hint: preset ? `${capHint} Effective ${eff.risk_per_trade_pct}%.` : "Based on equity at the start of the day, including commission; rounded down." })}
                 {!preset && draft.exit_mode === "MANUAL" && <>
-                  {number("tp_distance", "Jarak take profit", "0.1", { tone: "!border-positive" })}
-                  {number("sl_distance", "Jarak stop loss", "0.1", {
+                  {number("tp_distance", "Take profit distance", "0.1", { tone: "!border-positive" })}
+                  {number("sl_distance", "Stop loss distance", "0.1", {
                     tone: "!border-negative",
                     hint: riskReward(draft.sl_distance, draft.tp_distance)
                       ? `Risk : Reward — ${riskReward(draft.sl_distance, draft.tp_distance)}` : undefined })}
                 </>}
-                {!preset && draft.exit_mode === "NONE" && <Derived label="SL / TP" value="Tidak ada" note={policy && !policy.allow_unprotected
-                  ? "Izin Demo akun ini belum mengizinkan entri tanpa SL/TP." : undefined} />}
+                {!preset && draft.exit_mode === "NONE" && <Derived label="SL / TP" value="None" note={policy && !policy.allow_unprotected
+                  ? "This account’s Demo authorization does not permit entries without SL/TP." : undefined} />}
                 {!preset && draft.exit_mode === "DYNAMIC" && <Derived label="SL / TP" value={DYNAMIC_SHORT} note={DYNAMIC_NOTE} />}
               </div>
               {!preset && TIMEFRAMES.some((frame) => effective(draft, frame).exit_mode === "NONE")
@@ -310,55 +310,55 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
           </div>
         </Panel>
 
-        <Disclosure title="4. Manajemen risiko harian" icon={<ShieldCheck size={18} />} problem={hidden("daily")}
-          summary={`Rugi maks. ${daily("loss_limit")} · target ${daily("profit_target")} · ${eff.max_trades_per_day} entri · ${eff.max_concurrent} posisi · entri ulang ${label(eff.reentry_mode).toLowerCase()}`}>
+        <Disclosure title="4. Daily risk management" icon={<ShieldCheck size={18} />} problem={hidden("daily")}
+          summary={`Max. loss ${daily("loss_limit")} · target ${daily("profit_target")} · ${eff.max_trades_per_day} entries · ${eff.max_concurrent} positions · re-entry ${label(eff.reentry_mode).toLowerCase()}`}>
           <div className="flex flex-col gap-4">
-            <Segmented label="Satuan batas harian" value={draft.daily_limit_unit ?? "PCT"} onChange={(value) => set("daily_limit_unit", value)}
-              options={[{ value: "USD", label: "USD" }, { value: "PCT", label: "Persentase" }]} />
+            <Segmented label="Daily limit unit" value={draft.daily_limit_unit ?? "PCT"} onChange={(value) => set("daily_limit_unit", value)}
+              options={[{ value: "USD", label: "USD" }, { value: "PCT", label: "Percentage" }]} />
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {usd ? <>
-                {number("daily_profit_target_usd", "Target laba harian USD", "1")}
-                {number("daily_loss_limit_usd", "Batas rugi harian USD", "1", { warn: policyWarn(draft.daily_loss_limit_usd, policy?.max_daily_loss, "$") })}
+                {number("daily_profit_target_usd", "Daily profit target USD", "1")}
+                {number("daily_loss_limit_usd", "Daily loss limit USD", "1", { warn: policyWarn(draft.daily_loss_limit_usd, policy?.max_daily_loss, "$") })}
               </> : <>
-                {number("daily_profit_target_pct", "Target laba harian %", "0.1", { hint: preset ? `Efektif ${eff.daily_profit_target_pct}%.` : undefined })}
-                {number("daily_loss_limit_pct", "Batas rugi harian %", "0.1", { hint: preset ? `Efektif ${eff.daily_loss_limit_pct}%.` : undefined })}
+                {number("daily_profit_target_pct", "Daily profit target %", "0.1", { hint: preset ? `Effective ${eff.daily_profit_target_pct}%.` : undefined })}
+                {number("daily_loss_limit_pct", "Daily loss limit %", "0.1", { hint: preset ? `Effective ${eff.daily_loss_limit_pct}%.` : undefined })}
               </>}
-              {number("max_trades_per_day", "Batas entri per hari", "1", { hint: preset ? `Efektif ${eff.max_trades_per_day}.` : undefined, warn: policyWarn(eff.max_trades_per_day, policy?.max_trades_per_day) })}
-              {number("max_concurrent", "Batas posisi bersamaan", "1", { hint: preset ? `Efektif ${eff.max_concurrent}.` : undefined, warn: policyWarn(eff.max_concurrent, policy?.max_concurrent) })}
-              {preset ? <Derived label="Entri ulang setelah stop" value={label(eff.reentry_mode)} note={`Ditetapkan profil ${label(profile)}.`} />
-                : <Select label="Entri ulang" value={draft.reentry_mode ?? "LIMITED"} onChange={(value) => set("reentry_mode", value)}
-                  options={[{ value: "OFF", label: "Mati" }, { value: "LIMITED", label: "Terbatas" }, { value: "RISK_LIMITED", label: "Dibatasi risiko" }]} />}
-              {!preset && (draft.reentry_mode ?? "LIMITED") === "LIMITED" && number("max_reentry_after_sl", "Jumlah entri ulang", "1")}
+              {number("max_trades_per_day", "Entries per day limit", "1", { hint: preset ? `Effective ${eff.max_trades_per_day}.` : undefined, warn: policyWarn(eff.max_trades_per_day, policy?.max_trades_per_day) })}
+              {number("max_concurrent", "Concurrent position limit", "1", { hint: preset ? `Effective ${eff.max_concurrent}.` : undefined, warn: policyWarn(eff.max_concurrent, policy?.max_concurrent) })}
+              {preset ? <Derived label="Re-entry after stop" value={label(eff.reentry_mode)} note={`Set by profile ${label(profile)}.`} />
+                : <Select label="Re-entry" value={draft.reentry_mode ?? "LIMITED"} onChange={(value) => set("reentry_mode", value)}
+                  options={[{ value: "OFF", label: "Off" }, { value: "LIMITED", label: "Limited" }, { value: "RISK_LIMITED", label: "Risk limited" }]} />}
+              {!preset && (draft.reentry_mode ?? "LIMITED") === "LIMITED" && number("max_reentry_after_sl", "Number of re-entries", "1")}
             </div>
             <p className="text-xs text-secondary-foreground">
               {preset && capHint ? `${capHint} ` : ""}
-              {eff.reentry_mode === "RISK_LIMITED" ? "Dibatasi risiko: maks. 3 stop, lot tidak lebih besar, dan rugi ditambah risiko baru paling banyak separuh batas rugi harian terketat. " : ""}
-              {policy ? `Kebijakan pemilik selalu menang di MT5 Demo: rugi harian $${policy.max_daily_loss}, rugi per order $${policy.max_cash_loss_per_order}, ${policy.max_trades_per_day} entri, ${policy.max_concurrent} posisi.` : "Tidak ada kebijakan pemilik terpasang."}
+              {eff.reentry_mode === "RISK_LIMITED" ? "Risk limited: max. 3 stops, no larger lot, and the sum of losses and new risk cannot exceed half the strictest daily loss limit. " : ""}
+              {policy ? `Owner policy always takes precedence in MT5 Demo: daily loss $${policy.max_daily_loss}, loss per order $${policy.max_cash_loss_per_order}, ${policy.max_trades_per_day} entries, ${policy.max_concurrent} positions.` : "No owner policy is installed."}
             </p>
           </div>
         </Disclosure>
 
-        <Disclosure title="5. Pengaturan lanjutan" icon={<SlidersHorizontal size={18} />} problem={hidden("advanced")}
-          summary={`${draft.session_mode === "CUSTOM" ? `${draft.session_start}–${draft.session_end} WIB` : "Jam broker"} · spread ${draft.max_spread} · eksposur ${draft.max_exposure_lots} lot · tutup 24 jam ${draft.close_after_24h ? "aktif" : "mati"}`}>
+        <Disclosure title="5. Advanced settings" icon={<SlidersHorizontal size={18} />} problem={hidden("advanced")}
+          summary={`${draft.session_mode === "CUSTOM" ? `${draft.session_start}–${draft.session_end} WIB` : "Broker hours"} · spread ${draft.max_spread} · exposure ${draft.max_exposure_lots} lot · 24-hour close ${draft.close_after_24h ? "active" : "off"}`}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Select label="Sesi perdagangan" value={draft.session_mode} onChange={(value) => set("session_mode", value)}
-              options={[{ value: "BROKER_HOURS", label: "Jam broker" }, { value: "CUSTOM", label: "Jendela waktu sendiri" }]} />
+            <Select label="Trading session" value={draft.session_mode} onChange={(value) => set("session_mode", value)}
+              options={[{ value: "BROKER_HOURS", label: "Broker hours" }, { value: "CUSTOM", label: "Custom time window" }]} />
             {draft.session_mode === "CUSTOM" && (["session_start", "session_end"] as const).map((key) => (
-              <Field key={key} label={key === "session_start" ? "Mulai sesi (WIB)" : "Akhir sesi (WIB)"} error={errors[key]}>
-                <input type="time" data-field={key} aria-label={key === "session_start" ? "Mulai sesi" : "Akhir sesi"} value={draft[key]}
+              <Field key={key} label={key === "session_start" ? "Session start (WIB)" : "Session end (WIB)"} error={errors[key]}>
+                <input type="time" data-field={key} aria-label={key === "session_start" ? "Session start" : "Session end"} value={draft[key]}
                   className={input} aria-invalid={Boolean(errors[key])} onChange={(event) => set(key, event.target.value)} />
               </Field>
             ))}
-            {number("max_spread", "Batas spread", "0.01")}
-            {number("max_exposure_lots", "Batas eksposur (lot)", "0.01", { warn: policyWarn(draft.max_exposure_lots, policy?.max_exposure_lots) })}
+            {number("max_spread", "Spread limit", "0.01")}
+            {number("max_exposure_lots", "Exposure limit (lots)", "0.01", { warn: policyWarn(draft.max_exposure_lots, policy?.max_exposure_lots) })}
           </div>
           <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-3 text-sm">
             <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={draft.close_after_24h}
               onChange={(event) => set("close_after_24h", event.target.checked)} />
-            <span>Tutup otomatis setelah 24 jam tanpa TP/SL</span>
+            <span>Close automatically after 24 hours without TP/SL</span>
           </label>
           <p className="mt-1 flex items-center gap-2 text-xs text-secondary-foreground">
-            <Clock size={14} aria-hidden="true" className="shrink-0" />Jeda setelah TP: {draft.cooldown_minutes_after_tp} menit (tetap). Batas spread dan entri khusus M15/H1 ada di tab M15/H1.
+            <Clock size={14} aria-hidden="true" className="shrink-0" />Cooldown after TP: {draft.cooldown_minutes_after_tp} minutes (fixed). Timeframe-specific spread and entry limits are on the M15/H1 tabs.
           </p>
           {execution.session_notice && draft.session_mode === "BROKER_HOURS" && <p className="mt-2 text-xs text-secondary-foreground">{text(execution.session_notice)}</p>}
         </Disclosure>
@@ -368,52 +368,52 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
       <Orders execution={execution} />
       {children}
 
-      <div role="group" aria-label="Kontrol eksekusi otomatis"
+      <div role="group" aria-label="Automatic execution controls"
         className="sticky bottom-0 z-10 -mx-4 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-sm lg:mx-0 lg:rounded-t-xl lg:border-x">
-        <p role="status" aria-label="Status formulir" className={`mb-2 text-xs ${invalid ? "text-red-300" : dirty ? "text-warning" : "text-secondary-foreground"}`}>
-          {invalid ? `${Object.keys(errors).length} nilai perlu diperbaiki — ${Object.values(errors)[0]}`
-            : dirty ? `Perubahan belum disimpan.${execution.kill_switch ? " Dapat disimpan sekarang; eksekusi tetap mati." : ""}`
-              : settings.auto_execute ? `Entri otomatis: ${label(state)}. Semua perubahan tersimpan.`
-                : `Semua perubahan tersimpan.${startBlock ? ` Mulai belum tersedia: ${startBlock}` : ""}`}
+        <p role="status" aria-label="Form status" className={`mb-2 text-xs ${invalid ? "text-red-300" : dirty ? "text-warning" : "text-secondary-foreground"}`}>
+          {invalid ? `${Object.keys(errors).length} values need correction — ${Object.values(errors)[0]}`
+            : dirty ? `Unsaved changes.${execution.kill_switch ? " You can save now; execution remains off." : ""}`
+              : settings.auto_execute ? `Automatic entries: ${label(state)}. All changes saved.`
+                : `All changes saved.${startBlock ? ` Start unavailable: ${startBlock}` : ""}`}
         </p>
         {invalid && <button type="button" className={`${secondary} mb-2 !px-3 max-sm:w-full`}
-          onClick={() => reveal(Object.keys(errors)[0])}>Tampilkan &amp; perbaiki</button>}
+          onClick={() => reveal(Object.keys(errors)[0])}>Show &amp; correct</button>}
         <div className="grid grid-cols-6 gap-2 sm:flex sm:flex-wrap">
           <button type="button" className={`${secondary} col-span-3 !px-3 ${dirty ? "" : "max-sm:hidden"}`} disabled={busy || !dirty} onClick={() => { setDraft(settings); setFixing([]); }}
-            title="Kembalikan formulir ke pengaturan tersimpan"><RotateCcw size={16} aria-hidden="true" />Reset</button>
-          <button type="submit" form={formId} className={`${secondary} col-span-3 !px-3 ${dirty ? "" : "max-sm:hidden"}`} aria-label="Simpan pengaturan eksekusi"
-            disabled={busy || !dirty || Boolean(saveBlock)} title={saveBlock || undefined}><Save size={16} aria-hidden="true" />Simpan</button>
+            title="Reset form to saved settings"><RotateCcw size={16} aria-hidden="true" />Reset</button>
+          <button type="submit" form={formId} className={`${secondary} col-span-3 !px-3 ${dirty ? "" : "max-sm:hidden"}`} aria-label="Save execution settings"
+            disabled={busy || !dirty || Boolean(saveBlock)} title={saveBlock || undefined}><Save size={16} aria-hidden="true" />Save</button>
           <button type="button" className={`${gold} col-span-2 !px-2 sm:ml-auto sm:!px-5`} disabled={busy || Boolean(startBlock)}
-            title={startBlock || undefined} onClick={() => setConfirming(true)}><Play size={16} aria-hidden="true" />Mulai</button>
+            title={startBlock || undefined} onClick={() => setConfirming(true)}><Play size={16} aria-hidden="true" />Start</button>
           <button type="button" className={`${secondary} col-span-2 !px-2 sm:!px-4`} disabled={busy || !settings.auto_execute}
-            onClick={() => act("exec-control", { action: "PAUSE" }, "Entri baru dijeda; posisi tetap dipantau.")}>
-            <Pause size={16} aria-hidden="true" />Jeda</button>
+            onClick={() => act("exec-control", { action: "PAUSE" }, "New entries paused; positions remain monitored.")}>
+            <Pause size={16} aria-hidden="true" />Pause</button>
           <button type="button" className={`${danger} col-span-2 !px-2 sm:!px-4`} disabled={busy || settings.mode === "DISABLED"}
-            onClick={() => act("exec-control", { action: "STOP" }, "Entri otomatis dihentikan.")}>
-            <Square size={16} aria-hidden="true" />Hentikan</button>
+            onClick={() => act("exec-control", { action: "STOP" }, "Automatic entries stopped.")}>
+            <Square size={16} aria-hidden="true" />Stop</button>
         </div>
       </div>
 
-      {confirming && <Confirm title={`Mulai entri otomatis ${label(settings.mode)}?`} action="Ya, mulai"
+      {confirming && <Confirm title={`Start automatic entries ${label(settings.mode)}?`} action="Yes, start"
         onCancel={() => setConfirming(false)} onConfirm={() => {
           setConfirming(false);
           // Conditions can change while the dialog is open; the engine checks again either way.
-          if (!startBlock) act("exec-control", { action: "START" }, "Entri otomatis aktif.");
+          if (!startBlock) act("exec-control", { action: "START" }, "Automatic entries active.");
         }}>
         <dl className="grid grid-cols-2 gap-3">
-          <Figure label="Profil" value={label(profileOf(settings))} />
+          <Figure label="Profile" value={label(profileOf(settings))} />
           <Figure label="Timeframe" value={settings.auto_timeframes.join(", ")} />
           {settings.auto_timeframes.map((frame) => {
             const e = effective(settings, frame);
             return <Figure key={frame} label={`${frame} efektif`} value={frameText(e)} />;
           })}
-          <Figure label="Maks. posisi" value={effective(settings, "M15").max_concurrent} />
+          <Figure label="Max. positions" value={effective(settings, "M15").max_concurrent} />
         </dl>
         {settings.mode === "MT5_DEMO" && <p className="mt-4 rounded-md border border-warning/40 bg-warning/10 p-3 text-amber-100">
-          Ini dapat mengirim order ke akun Demo di dalam sesi pemilik yang sudah berlaku. Tombol ini tidak membuat atau memperpanjang izin.
+          This may send orders to the Demo account within the existing owner session. This button does not create or extend authorization.
         </p>}
         <p className="mt-4 text-secondary-foreground">
-          Setiap entri tetap memerlukan sinyal BUY/SELL baru dan semua batas risiko. Hasil tidak dijamin.
+          Every entry still requires a new BUY/SELL signal and all risk limits. Results are not guaranteed.
         </p>
       </Confirm>}
     </div>
@@ -421,7 +421,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
 }
 
 const frameText = (e: ExecSettings) =>
-  `${e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : e.exit_mode === "NONE" ? "TANPA SL/TP" : `TP ${e.tp_distance} | SL ${e.sl_distance}`} | ${lotText(e)} | ${label(e.direction)}`;
+  `${e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : e.exit_mode === "NONE" ? "NO SL/TP" : `TP ${e.tp_distance} | SL ${e.sl_distance}`} | ${lotText(e)} | ${label(e.direction)}`;
 
 function Derived({ label: name, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -436,14 +436,14 @@ function Derived({ label: name, value, note }: { label: string; value: string; n
 function EffectiveSummary({ draft }: { draft: ExecSettings }) {
   return (
     <div className="mt-3 rounded-lg border border-border bg-background p-3">
-      <p className="mb-3 text-sm font-semibold">Nilai efektif M15 / H1</p>
+      <p className="mb-3 text-sm font-semibold">Effective M15 / H1 values</p>
       <div className="grid gap-4 sm:grid-cols-2">
         {TIMEFRAMES.map((frame) => {
           const e = effective(draft, frame);
-          return <dl key={frame} aria-label={`Efektif profil ${frame}`} className="grid grid-cols-3 gap-3">
-            <Figure label={`${frame} SL / TP`} value={e.exit_mode === "MANUAL" ? `${e.sl_distance} / ${e.tp_distance}` : e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : "Tidak ada"} />
+          return <dl key={frame} aria-label={`Effective profile ${frame}`} className="grid grid-cols-3 gap-3">
+            <Figure label={`${frame} SL / TP`} value={e.exit_mode === "MANUAL" ? `${e.sl_distance} / ${e.tp_distance}` : e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : "None"} />
             <Figure label="Risk : Reward" value={e.exit_mode === "MANUAL" ? riskReward(e.sl_distance, e.tp_distance) ?? "—" : "—"} />
-            <Figure label="Ukuran" value={lotText(e)} />
+            <Figure label="Size" value={lotText(e)} />
           </dl>;
         })}
       </div>
@@ -466,15 +466,15 @@ function FrameFields({ frame, draft, errors, onChange }: {
       Object.hasOwn(change, "tp_distance"));
   };
   const e = effective(draft, frame);
-  const summary = <p aria-label={`Efektif ${frame}`} className="rounded-md bg-muted px-3 py-2 text-xs text-secondary-foreground">
+  const summary = <p aria-label={`Effective ${frame}`} className="rounded-md bg-muted px-3 py-2 text-xs text-secondary-foreground">
     Efektif: <span className="font-semibold text-foreground">{frameText(e)}</span>
-    {` | spread ${e.max_spread} | ${!preset && own.max_trades_per_day !== null ? `maks. ${own.max_trades_per_day} entri ${frame}, ` : ""}maks. ${e.max_trades_per_day} entri total`}
+    {` | spread ${e.max_spread} | ${!preset && own.max_trades_per_day !== null ? `max. ${own.max_trades_per_day} entries ${frame}, ` : ""}max. ${e.max_trades_per_day} entries total`}
   </p>;
   if (preset) return <div className="flex flex-col gap-3">
     {summary}
     <p className="text-sm text-secondary-foreground">
-      Parameter {frame} ditetapkan profil {label(profileOf(draft))}.
-      {draft[frameKey(frame)] ? ` Nilai Custom ${frame} Anda tetap tersimpan.` : ""}
+      Parameters for {frame} are set by profile {label(profileOf(draft))}.
+      {draft[frameKey(frame)] ? ` Your Custom ${frame} values remain saved.` : ""}
     </p>
   </div>;
   const shown = FRAME_NUMBERS.filter(({ key }) =>
@@ -487,7 +487,7 @@ function FrameFields({ frame, draft, errors, onChange }: {
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
-          <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={!custom} aria-label={`${frame} gunakan pengaturan umum`}
+          <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={!custom} aria-label={`${frame} use general settings`}
             onChange={(event) => {
               if (event.target.checked) {
                 setStash(draft[frameKey(frame)]);
@@ -498,19 +498,19 @@ function FrameFields({ frame, draft, errors, onChange }: {
                 onChange(stash);
               }
             }} />
-          <span>Gunakan pengaturan umum</span>
+          <span>Use general settings</span>
         </label>
         {summary}
       </div>
       {!custom && <p className="text-sm text-secondary-foreground">
-        {frame} mengikuti semua nilai Umum. Hapus centang untuk mengganti nilai tertentu.
+        {frame} inherits all General values. Uncheck to override individual values.
       </p>}
       {custom && <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-        <Select label={`${frame} arah`} value={own.direction ?? "UMUM"}
-          options={[{ value: "UMUM", label: `Ikuti umum (${label(draft.direction)})` }, ...DIRECTIONS]}
+        <Select label={`${frame} direction`} value={own.direction ?? "UMUM"}
+          options={[{ value: "UMUM", label: `Inherit general (${label(draft.direction)})` }, ...DIRECTIONS]}
           onChange={(value) => put({ direction: value === "UMUM" ? null : value })} />
-        <Select label={`${frame} aturan keluar`} value={own.exit_mode ?? "UMUM"}
-          options={[{ value: "UMUM", label: `Ikuti umum (${label(draft.exit_mode)})` }, ...EXITS]}
+        <Select label={`${frame} exit rule`} value={own.exit_mode ?? "UMUM"}
+          options={[{ value: "UMUM", label: `Inherit general (${label(draft.exit_mode)})` }, ...EXITS]}
           onChange={(value) => put({ exit_mode: value === "UMUM" ? null : value })} />
         {shown.map(({ key, label: name, step }) => {
           const inherited = own[key] === null;
@@ -519,10 +519,10 @@ function FrameFields({ frame, draft, errors, onChange }: {
           return (
             <Field key={key} label={`${frame} ${name}`} error={error}
               hint={<label className="flex min-h-8 cursor-pointer items-center gap-2 text-xs text-secondary-foreground">
-                <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={inherited} aria-label={`${frame} ${name} ikuti umum`}
+                <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={inherited} aria-label={`${frame} ${name} inherit general`}
                   onChange={(event) => put({ [key]: event.target.checked ? null
                     : key === "max_trades_per_day" ? draft.max_trades_per_day : draft[key] })} />
-                {inherited ? `Ikuti umum (${follow(key)}${key === "max_trades_per_day" ? " gabungan" : ""})` : "Ikuti umum"}
+                {inherited ? `Inherit general (${follow(key)}${key === "max_trades_per_day" ? " combined" : ""})` : "Inherit general"}
               </label>}>
               <input type="number" inputMode="decimal" data-field={`${frameKey(frame)}.${key}`} step={step} aria-label={`${frame} ${name}`} disabled={inherited} className={input}
                 aria-invalid={Boolean(error)}
@@ -535,8 +535,8 @@ function FrameFields({ frame, draft, errors, onChange }: {
       </div>}
       {custom && <p className="text-xs text-secondary-foreground">
         {e.exit_mode === "MANUAL" && riskReward(e.sl_distance, e.tp_distance) ? `Risk : Reward ${frame} — ${riskReward(e.sl_distance, e.tp_distance)}. ` : ""}
-        Batas {frame} tidak pernah melonggarkan batas akun.
-        {kept.length > 0 ? ` Tersimpan namun tidak dipakai pada mode ini: ${kept.join(", ")}.` : ""}
+        Limits for {frame} never relax account limits.
+        {kept.length > 0 ? ` Saved but unused in this mode: ${kept.join(", ")}.` : ""}
       </p>}
     </div>
   );
@@ -545,38 +545,38 @@ function FrameFields({ frame, draft, errors, onChange }: {
 function Connection({ dashboard, busy, act }: { dashboard: Dashboard; busy: boolean; act: Act }) {
   const execution = dashboard.execution;
   const session = execution.session;
-  const ready = (value: string) => value === "UNKNOWN" ? "belum diketahui" : label(value).toLowerCase();
+  const ready = (value: string) => value === "UNKNOWN" ? "unknown" : label(value).toLowerCase();
   return (
-    <Disclosure title="Koneksi & otorisasi Demo" icon={<Plug size={18} />}
-      summary={`${execution.connection.kind ? label(execution.connection.kind) : "Belum terhubung"} · sesi Demo ${label(session?.state ?? "OFF").toLowerCase()} · persetujuan ${execution.authorization?.current ? "berlaku" : "tidak ada"}`}>
+    <Disclosure title="Demo connection and authorization" icon={<Plug size={18} />}
+      summary={`${execution.connection.kind ? label(execution.connection.kind) : "Not connected"} · Demo session ${label(session?.state ?? "OFF").toLowerCase()} · approval ${execution.authorization?.current ? "valid" : "none"}`}>
       <div className="flex flex-col gap-3 text-sm">
         <div className="flex flex-wrap gap-2">
           <button type="button" className={secondary} disabled={busy || execution.connection.kind === "SIMULATED"}
-            onClick={() => act("exec-connect", { kind: "SIMULATED" }, "Akun simulasi terhubung.")}>Hubungkan akun simulasi</button>
+            onClick={() => act("exec-connect", { kind: "SIMULATED" }, "Simulation account connected.")}>Connect simulation account</button>
           {!dashboard.synthetic_deployment && <button type="button" className={secondary} disabled={busy || execution.connection.kind === "MT5_LOCAL"}
-            onClick={() => act("exec-connect", { kind: "MT5_LOCAL" }, "Snapshot MT5 Demo tersambung untuk dibaca. Pengiriman order tetap nonaktif.")}>
-            Hubungkan MT5 Demo baca saja</button>}
+            onClick={() => act("exec-connect", { kind: "MT5_LOCAL" }, "MT5 Demo snapshot connected for reading. Order sending remains disabled.")}>
+            Connect read-only MT5 Demo</button>}
           <button type="button" className={secondary} disabled={busy || !execution.connection.kind}
-            onClick={() => act("exec-disconnect", {}, "Koneksi terputus dan otomasi nonaktif.")}>Putuskan</button>
+            onClick={() => act("exec-disconnect", {}, "Connection disconnected and automation disabled.")}>Disconnect</button>
         </div>
         {execution.unavailable_detail && <Note tone="warn">{text(execution.unavailable_detail)}</Note>}
-        {session && <Note aria-label="Sesi eksekusi Demo" role="group">
-          <p><strong className="text-foreground">Sesi eksekusi Demo: {label(session.state)}</strong>
+        {session && <Note aria-label="Demo execution session" role="group">
+          <p><strong className="text-foreground">Demo execution session: {label(session.state)}</strong>
             {session.session_id
-              ? ` · ${session.session_id} · berakhir ${wib(session.valid_until_utc)} WIB · ${session.timeframes.join(", ")} · maks ${session.max_lot} lot, ${session.max_concurrent} posisi`
-              : " · tidak ada sesi aktif"}
-            {session.policy ? ` · kebijakan ${session.policy.review_id} (${session.policy.account_masked}) s.d. ${wib(session.policy.valid_until_utc)} WIB` : ""}
+              ? ` · ${session.session_id} · ends ${wib(session.valid_until_utc)} WIB · ${session.timeframes.join(", ")} · max. ${session.max_lot} lot, ${session.max_concurrent} positions`
+              : " · no active session"}
+            {session.policy ? ` · policy ${session.policy.review_id} (${session.policy.account_masked}) until ${wib(session.policy.valid_until_utc)} WIB` : ""}
           </p>
-          <p className="mt-1">Kesiapan — engine: {ready(session.readiness.engine)}; host: {ready(session.readiness.host)}; EA: {ready(session.readiness.ea)}. Status tidak diketahui tidak pernah berarti terverifikasi.</p>
+          <p className="mt-1">Readiness — engine: {ready(session.readiness.engine)}; host: {ready(session.readiness.host)}; EA: {ready(session.readiness.ea)}. Unknown status never means verified.</p>
           <p className="mt-1">{session.instructions ? text(session.instructions)
-            : "Sesi dimulai, dijeda dan diakhiri hanya dari Victory AI app. Tombol Mulai di halaman ini hanya mengaktifkan entri di dalam sesi yang sudah berlaku."}</p>
+            : "Sessions are started, paused, and ended only in the Victory AI app. Start on this page enables entries only within an existing valid session."}</p>
         </Note>}
-        <p className="text-secondary-foreground" aria-label="Persetujuan Demo">
+        <p className="text-secondary-foreground" aria-label="Demo approval">
           {execution.authorization
-            ? `Persetujuan Demo ${execution.authorization.review_id}: ${execution.authorization.current ? "berlaku" : "tidak berlaku"} s.d. ${wib(execution.authorization.valid_until_utc)} WIB · ${execution.authorization.server} ${execution.authorization.symbol} · maks ${execution.authorization.max_lot} lot`
-            : "Belum ada persetujuan operator untuk Demo. Mode MT5 Demo tetap terkunci."}
+            ? `Demo approval ${execution.authorization.review_id}: ${execution.authorization.current ? "valid" : "invalid"} until ${wib(execution.authorization.valid_until_utc)} WIB · ${execution.authorization.server} ${execution.authorization.symbol} · max. ${execution.authorization.max_lot} lot`
+            : "No operator approval for Demo exists. MT5 Demo mode remains locked."}
         </p>
-        <p className="text-secondary-foreground"><strong className="text-foreground">Pengiriman Demo: {label(execution.live_send.state)}.</strong> {text(execution.live_send.detail)}</p>
+        <p className="text-secondary-foreground"><strong className="text-foreground">Demo sending: {label(execution.live_send.state)}.</strong> {text(execution.live_send.detail)}</p>
       </div>
     </Disclosure>
   );
@@ -593,23 +593,23 @@ function LotPreview({ disabled, post }: { disabled: boolean; post: Post }) {
     try {
       setAnswer(await post<LotPreviewAnswer>("exec-lot-preview", { capital }));
     } catch (failure) {
-      setProblem(failure instanceof Error ? failure.message : "Pratinjau lot tidak tersedia.");
+      setProblem(failure instanceof Error ? failure.message : "Lot preview unavailable.");
     }
   };
   return (
-    <div className="mt-4 rounded-lg border border-border bg-background p-4 text-sm" role="group" aria-label="Pratinjau lot">
-      <Field label="Pratinjau lot dari modal hipotetis (USD) — tidak disimpan, tidak mengubah ukuran order">
+    <div className="mt-4 rounded-lg border border-border bg-background p-4 text-sm" role="group" aria-label="Lot preview">
+      <Field label="Lot preview from hypothetical capital (USD) — not saved; does not change order size">
         <span className="flex flex-wrap gap-2">
-          <input inputMode="decimal" aria-label="Modal untuk pratinjau lot (USD)" value={capital} className={`${input} max-w-48`}
+          <input inputMode="decimal" aria-label="Capital for lot preview (USD)" value={capital} className={`${input} max-w-48`}
             // Enter here previews; it must not submit the settings form around it.
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); if (ready) void preview(); } }}
             onChange={(event) => setCapital(event.target.value)} />
-          <button type="button" className={secondary} disabled={!ready} onClick={() => void preview()}>Pratinjau lot</button>
+          <button type="button" className={secondary} disabled={!ready} onClick={() => void preview()}>Lot preview</button>
         </span>
       </Field>
       {answer && <p className={`mt-2 ${answer.blocked ? "text-amber-200" : ""}`}>
-        {answer.blocked ? "Hipotetis: di bawah lot minimum broker, entri seperti ini akan ditolak; lot tidak dinaikkan otomatis. " : `Hipotetis: lot ${answer.lot}. `}
-        Langkah broker {answer.volume_step}, minimum {answer.volume_min}, maksimum {answer.volume_max}.
+        {answer.blocked ? "Hypothetical: below broker minimum lot; this entry would be rejected. Lot is not raised automatically. " : `Hypothetical: lot ${answer.lot}. `}
+        Broker step {answer.volume_step}, minimum {answer.volume_min}, maximum {answer.volume_max}.
         <span lang="en" className="block text-xs text-secondary-foreground">{answer.detail} {answer.note}</span>
       </p>}
       {problem && <p role="alert" className="mt-2 text-amber-200">{problem}</p>}
@@ -630,37 +630,37 @@ export function Smoke({ connected, busy, preview, onPreview }: {
   connected: boolean; busy: boolean; preview: SmokePreview | null; onPreview: () => void;
 }) {
   return (
-    <Disclosure title="Uji transport Demo — pratinjau saja" icon={<TestTube size={18} />} summary="Tanpa order">
+    <Disclosure title="Demo transport test — preview only" icon={<TestTube size={18} />} summary="No orders">
       <div className="text-sm">
         <p className="text-secondary-foreground">
-          BUY 0,01 lot dipilih pemilik untuk memeriksa jalur terminal. Ini bukan sinyal AI dan
-          tombol ini hanya membaca harga serta gerbang risiko; pengiriman order tetap nonaktif.
+          Owner-selected BUY 0.01 lot checks the terminal path. This is not an AI signal, and
+          this button only reads prices and risk gates; order sending remains disabled.
         </p>
-        <button type="button" className={`${secondary} mt-3`} disabled={busy || !connected} onClick={onPreview}>Lihat pratinjau BUY 0,01 lot</button>
-        {!connected && <p className="mt-2 text-xs text-secondary-foreground">Hubungkan MT5 Demo baca saja untuk melihat pratinjau.</p>}
+        <button type="button" className={`${secondary} mt-3`} disabled={busy || !connected} onClick={onPreview}>Preview BUY 0.01 lot</button>
+        {!connected && <p className="mt-2 text-xs text-secondary-foreground">Connect read-only MT5 Demo to view a preview.</p>}
         {preview && <div className="mt-4 rounded-lg border border-border bg-background p-4" role="status">
-          <p className="font-semibold">Uji transport Demo · {preview.ready ? "Gerbang lulus" : "Diblokir"}</p>
-          <p className="text-xs text-secondary-foreground">Pembanding: {label(preview.reference_status)}. Bukan keputusan AI.</p>
+          <p className="font-semibold">Demo transport test · {preview.ready ? "Gates passed" : "Blocked"}</p>
+          <p className="text-xs text-secondary-foreground">Reference: {label(preview.reference_status)}. Not an AI decision.</p>
           <dl className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Figure label="Akun Demo" value={`${preview.server} · ${preview.account_masked}`} />
-            <Figure label="Simbol / arah" value={`${preview.symbol} · ${preview.side}`} />
+            <Figure label="Demo account" value={`${preview.server} · ${preview.account_masked}`} />
+            <Figure label="Simbol / direction" value={`${preview.symbol} · ${preview.side}`} />
             <Figure label="Lot" value={preview.lot} />
-            <Figure label="Harga masuk broker" value={preview.entry_quote} />
+            <Figure label="Broker entry quote" value={preview.entry_quote} />
             <Figure label="Stop loss / take profit" value={`${preview.sl} / ${preview.tp}`} />
-            <Figure label="Komisi minimum (USD)" value={preview.commission} />
-            <Figure label="Kerugian terencana maksimum (USD)" value={preview.max_cash_loss} />
-            <Figure label="Eksposur nosional (USD)" value={preview.notional_exposure_usd} />
-            <Figure label="Batas lot eksposur" value={preview.max_exposure_lots} />
-            <Figure label="Posisi / order tertunda" value={`${preview.positions_total} / ${preview.pending_orders_total}`} />
-            <Figure label="Batas akhir persetujuan" value={`${wib(preview.approval_expires_no_later_than_utc)} WIB`} />
+            <Figure label="Minimum commission (USD)" value={preview.commission} />
+            <Figure label="Maximum planned loss (USD)" value={preview.max_cash_loss} />
+            <Figure label="Notional exposure (USD)" value={preview.notional_exposure_usd} />
+            <Figure label="Exposure lot limit" value={preview.max_exposure_lots} />
+            <Figure label="Positions / pending orders" value={`${preview.positions_total} / ${preview.pending_orders_total}`} />
+            <Figure label="Approval deadline" value={`${wib(preview.approval_expires_no_later_than_utc)} WIB`} />
           </dl>
-          <p className="mt-4 font-semibold">Gerbang eksekusi dan risiko</p>
+          <p className="mt-4 font-semibold">Execution and risk gates</p>
           <ul className="mt-2 list-none space-y-2 p-0">
             {preview.risk_gates.map((item) => <li key={item.name} className="flex flex-wrap items-center gap-2">
-              <Badge kind={item.state === "PASS" ? "good" : "bad"}>{item.state === "PASS" ? "Lulus" : label(item.state)}</Badge>
+              <Badge kind={item.state === "PASS" ? "good" : "bad"}>{item.state === "PASS" ? "Passed" : label(item.state)}</Badge>
               <span lang="en">{item.name}: {item.detail}</span></li>)}
           </ul>
-          <p className="mt-3 text-xs text-amber-200">Pratinjau hilang saat kedaluwarsa. Order memerlukan persetujuan terpisah atas rincian persis ini.</p>
+          <p className="mt-3 text-xs text-amber-200">Preview expires automatically. An order requires separate approval of these exact details.</p>
         </div>}
       </div>
     </Disclosure>

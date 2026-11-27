@@ -12,9 +12,9 @@ export function Orders({ execution }: { execution: Dashboard["execution"] }) {
   return (
     <Panel title="Aktivitas order" icon={<ListOrdered size={18} />}>
       {execution.orders.length === 0
-        ? <p className="text-sm text-secondary-foreground">Belum ada niat order yang tercatat pada akun ini.</p>
+        ? <p className="text-sm text-secondary-foreground">No order intents have been recorded for this account.</p>
         : <table className="gm-table">
-          <caption className="sr-only">Niat order akun ini</caption>
+          <caption className="sr-only">Order intents for this account</caption>
           <thead><tr>{["Waktu (WIB)", "TF", "Arah", "Lot", "SL / TP", "Status", "Tiket broker", "Net"].map((name) =>
             <th key={name} scope="col">{name}</th>)}</tr></thead>
           <tbody>{execution.orders.slice(0, 15).map((order) => (

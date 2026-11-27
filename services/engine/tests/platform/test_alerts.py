@@ -1099,14 +1099,14 @@ def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(tmp_
     assert row["context"]["evidence"] == "MONITORING_ONLY"
     assert row["context"]["execution_authorized"] is False
     assert row["context"]["expires_utc"] == "2026-01-05T03:30:00+00:00"
-    assert "bukan izin eksekusi" in row["subject"]
+    assert "execution not authorized" in row["subject"]
     # Another broker's server or symbol, or another timeframe, is another event.
     observe(_signal(), policy=SimpleNamespace(server="Other-Demo", symbol="XAUUSD.x"))
     observe(_signal(), policy=SimpleNamespace(server="Any-Demo", symbol="GOLD"))
     observe(_signal(timeframe="H1"), frame="H1")
     assert len(outbox.list(user)) == 4
     text = mobile_message(row["kind"], row["subject"], evidence="MONITORING_ONLY", occurred=now)
-    assert text == ("Victory AI · PEMANTAUAN SAJA · XAUUSD.x M15 BUY teramati, bukan izin eksekusi"
+    assert text == ("Victory AI · MONITORING ONLY · XAUUSD.x M15 BUY observed; execution not authorized"
                     " · 05/01 10:16 WIB")
 
 

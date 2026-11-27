@@ -64,7 +64,7 @@ KINDS: dict[str, str] = {
 # False withdraws it: the kind cannot be opted into, recorded or handed over.
 BROKER_SIGNAL_ALERT_APPROVED = True
 # What the handset shows in place of the kind.
-HANDSET_TITLE = {"BROKER_SIGNAL_OBSERVED": "PEMANTAUAN SAJA"}
+HANDSET_TITLE = {"BROKER_SIGNAL_OBSERVED": "MONITORING ONLY"}
 SIGNAL_KINDS = ("SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED")
 # A test notification is an explicit request, never a preference.
 OPTABLE = tuple(kind for kind in KINDS if kind != "MOBILE_TEST")

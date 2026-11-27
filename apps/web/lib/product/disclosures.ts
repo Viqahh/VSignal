@@ -42,7 +42,7 @@ export const SCANNER_DISCLOSURE =
  * outcomes against a frozen target policy -- and what it is not.
  */
 export const PERFORMANCE_DISCLOSURE =
-  "Angka ini adalah hasil evaluasi dengan aturan target yang dibekukan, bukan prakiraan, hasil profit, atau jaminan kinerja. Bukti historis berasal dari simulasi; bukti forward berasal dari pengamatan dengan sampel yang masih berkembang.";
+  "These figures are evaluations under frozen target rules, not forecasts, profit results, or performance guarantees. Historical evidence comes from simulation; forward evidence comes from observations with a growing sample.";
 
 /**
  * Shown wherever a suppressed rate appears, so the 30-observation
@@ -119,4 +119,4 @@ export const HISTORICAL_POOLED_TIMEFRAME_DISCLOSURE =
  * selection can imply a query it is incapable of making.
  */
 export const PERFORMANCE_SHOWCASE_NOTICE =
-  "Pratinjau tampilan — data analitik publik belum tersedia. Pilihan di halaman ini hanya mengubah penjelasan; tidak ada bukti yang dimuat. Data tidak tersedia berbeda dari hasil nol.";
+  "Display preview — public analytics data is not yet available. Selections on this page only change the explanation; no evidence is loaded. Unavailable data is different from a zero result.";

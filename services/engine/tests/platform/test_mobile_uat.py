@@ -247,7 +247,7 @@ def test_revocation_is_idempotent_and_keeps_the_outcome(uat):
 def test_bad_input_is_never_echoed(uat, capsys):
     assert uat.main(["authorize", "--review", "review-0001", "--start", "now",
                      "--until", "25:99"]) == 2
-    assert json.loads(capsys.readouterr().out) == {"refused": "masukan tidak valid"}
+    assert json.loads(capsys.readouterr().out) == {"refused": "invalid input"}
 
 
 def test_the_end_is_the_owners_own_clock_and_a_late_start_never_extends_it(uat, monkeypatch):

@@ -281,14 +281,14 @@ def closing_kind(kinds: list[str], guarded: bool) -> str:
 
 # Why the EA left a command, in the owner's words. The broker never saw any of these.
 EA_REFUSALS = {
-    "QUOTE_MOVED": "harga bergerak melebihi toleransi sebelum dikirim",
-    "CASH_RISK_LIMIT": "rugi terencana pada harga saat itu melebihi batas per order",
-    "SPREAD_LIMIT": "spread melebihi batas",
-    "TICK_STALE_OR_FUTURE": "harga terminal tidak segar",
-    "SESSION_NOT_CURRENT": "sesi Demo tidak berlaku atau entri dijeda",
-    "PROTECTIVE_EXIT_DISTANCE": "SL/TP terlalu dekat dengan harga",
-    "BROKER_TRADE_DISABLED": "broker menutup perdagangan simbol ini",
-    "COMMAND_EXPIRED": "perintah kedaluwarsa",
+    "QUOTE_MOVED": "price moved beyond tolerance before sending",
+    "CASH_RISK_LIMIT": "planned loss at that price exceeds the per-order limit",
+    "SPREAD_LIMIT": "spread exceeds the limit",
+    "TICK_STALE_OR_FUTURE": "terminal quote is stale",
+    "SESSION_NOT_CURRENT": "Demo session is invalid or entries are paused",
+    "PROTECTIVE_EXIT_DISTANCE": "SL/TP is too close to the price",
+    "BROKER_TRADE_DISABLED": "broker disabled trading for this symbol",
+    "COMMAND_EXPIRED": "command expired",
 }
 
 
@@ -357,17 +357,17 @@ def planned_exposure(policy: DemoExecutionPolicy, orders: list[dict], spec: Symb
 
 
 ENVELOPE_REASONS = {
-    "UNPROTECTED_NOT_ALLOWED": "Sesi ini tidak mengizinkan entri tanpa SL/TP.",
-    "MAX_CASH_LOSS_PER_ORDER": "Rugi terencana melebihi batas rugi per order di izin Demo. "
-                               "Perkecil lot atau jarak SL.",
-    "MAX_CONCURRENT": "Batas jumlah posisi di izin Demo sedang terpakai. Tunggu posisi tertutup.",
-    "MAX_EXPOSURE_LOTS": "Batas total lot di izin Demo akan terlampaui. Perkecil lot atau tunggu "
-                         "posisi tertutup.",
-    "MAX_TRADES_PER_DAY": "Batas entri per hari di izin Demo habis sampai hari berikutnya (WIB).",
-    "UNPRICED_OPEN_RISK": "Ada posisi tanpa SL sehingga risikonya tidak diketahui. Pasang lagi "
-                          "SL-nya di MetaTrader.",
-    "MAX_DAILY_LOSS": "Batas rugi harian di izin Demo akan terlampaui. Perkecil lot atau SL, atau "
-                      "tunggu hari berikutnya (WIB).",
+    "UNPROTECTED_NOT_ALLOWED": "This session does not authorize entries without SL/TP.",
+    "MAX_CASH_LOSS_PER_ORDER": "Planned loss exceeds the Demo authorization’s per-order loss limit. "
+                               "Reduce the lot or SL distance.",
+    "MAX_CONCURRENT": "The Demo authorization’s position limit is in use. Wait for a position to close.",
+    "MAX_EXPOSURE_LOTS": "The Demo authorization’s total lot limit would be exceeded. Reduce the lot or wait for "
+                         "a position to close.",
+    "MAX_TRADES_PER_DAY": "The Demo authorization’s daily entry limit is exhausted until the next day (WIB).",
+    "UNPRICED_OPEN_RISK": "A position has no SL, so its risk is unknown. Restore "
+                          "its SL in MetaTrader.",
+    "MAX_DAILY_LOSS": "The Demo authorization’s daily loss limit would be exceeded. Reduce the lot or SL, or "
+                      "wait until the next day (WIB).",
 }
 
 
@@ -449,7 +449,7 @@ class OwnerEnvelope:
                 _, how = order_loss(abs(plan.reference_price - plan.sl), plan.lot, self.policy,
                                     spec.contract_size, self.point, spec.commission_per_lot)
                 found[f"Owner policy {code}"] += (
-                    f" {timeframe}: {how} > batas {self.policy.max_cash_loss_per_order}.")
+                    f" {timeframe}: {how} > limit {self.policy.max_cash_loss_per_order}.")
         return found
 
 
@@ -1198,18 +1198,18 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 )
                 return OrderEvidence("CLOSED", deal=deal, retcode=confirmed_retcode)
             if never_sent(command, self.now) and self._history_covers(command):
-                return OrderEvidence("ABSENT", detail="Tidak terkirim: perintah kedaluwarsa "
-                                                      "sebelum sampai ke terminal.")
+                return OrderEvidence("ABSENT", detail="Not sent: command expired "
+                                                      "before reaching the terminal.")
             if receipt and receipt["state"] == "REJECTED" and self._history_covers(command):
                 if receipt["retcode_name"] != "NOT_SENT":
                     return OrderEvidence("ABSENT", detail=(
-                        f"Ditolak broker: {receipt['retcode_name']} {receipt['retcode']}"))
+                        f"Rejected by broker: {receipt['retcode_name']} {receipt['retcode']}"))
                 why = (self._data.get("ea_refusals") or {}).get(hashlib.sha256(
                     f"{self.commands.user_id}:{intent_id}".encode()).hexdigest())
                 return OrderEvidence("ABSENT", detail=(
-                    "Tidak terkirim ke broker: EA tidak mengirimnya sebelum kedaluwarsa"
+                    "Not sent to broker: the EA did not send it before expiry"
                     + (f" ({why}: {EA_REFUSALS.get(why, why)})" if why else "")
-                    + ". Broker tidak menerima apa pun."))
+                    + ". The broker received nothing."))
         except (KeyError, TypeError, ValueError, ArithmeticError):
             return OrderEvidence("UNKNOWN", detail="Broker book or deal history malformed")
         return OrderEvidence(

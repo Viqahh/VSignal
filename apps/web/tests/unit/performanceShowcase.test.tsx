@@ -41,9 +41,9 @@ it("keeps OFF, SHOWCASE, and AUTHORIZED distinct", async () => {
 it("renders a useful compact public page without any evidence read or fake result", async () => {
   await page();
   expect(screen.getByRole("heading", { level: 1, name: "Signal Performance" })).toBeInTheDocument();
-  expect(screen.getByText(/data analitik publik belum tersedia/)).toBeInTheDocument();
-  expect(screen.getByText("Membaca hasil sinyal")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Lihat Trading Performance akun" })).toHaveAttribute("href", "/account#kinerja");
+  expect(screen.getByText(/public analytics data is not yet available/)).toBeInTheDocument();
+  expect(screen.getByText("Reading signal results")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "View account Trading Performance" })).toHaveAttribute("href", "/account#kinerja");
   expect(screen.queryByTestId("tp-hit-chart")).not.toBeInTheDocument();
   expect(screen.queryByTestId("historical-breakdown")).not.toBeInTheDocument();
   expect(screen.queryByTestId("metric-tp-vs-sl")).not.toBeInTheDocument();
@@ -57,7 +57,7 @@ it("changes only the selected explanation, never the evidence mode", async () =>
     { mode: "authorized", evidence: "forward" },
   ]) {
     cleanup(); await page(params);
-    expect(screen.getByRole("form", { name: "Pilihan evaluasi" })).toHaveAttribute("action", "/performance");
+    expect(screen.getByRole("form", { name: "Evaluation selection" })).toHaveAttribute("action", "/performance");
     expect(historical).not.toHaveBeenCalled(); expect(forward).not.toHaveBeenCalled();
   }
 });
@@ -67,5 +67,5 @@ it("keeps private source identity and result values out of showcase HTML", async
   const body = document.body.textContent ?? "";
   for (const forbidden of ["6c362468", "bcb7d477", "risk-v0.3", "2022-01-01", "BINANCE", "42.5%"])
     expect(body).not.toContain(forbidden);
-  expect(body).toContain("Data tidak tersedia berbeda dari hasil nol");
+  expect(body).toContain("Unavailable data is different from a zero result");
 });

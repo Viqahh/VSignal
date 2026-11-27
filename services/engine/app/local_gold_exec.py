@@ -1880,8 +1880,8 @@ def correct_exits(*, store: ExecStore, broker: BrokerAdapter) -> list[str]:
         named = evidence.deal.exit_reason if evidence.state == "CLOSED" and evidence.deal else ""
         if named and named not in ("OTHER", "UNKNOWN"):
             store.mark(row["intent_id"], exit_reason=named, refusals=json.dumps([
-                f"Alasan keluar {row['exit_reason']} dikoreksi menjadi {named} dari catatan "
-                "deal broker"]))
+                f"Exit reason {row['exit_reason']} corrected to {named} from broker "
+                "deal record"]))
             notes.append(f"{row['intent_id']} exit {row['exit_reason']} -> {named}")
     return notes
 

@@ -148,7 +148,7 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
     const data = (upstream.json ?? null) as Record<string, unknown> | null;
     if (upstream.httpStatus === 401) {
       if (segments[0] === "login") {
-        return reply({ error: "Email atau kata sandi salah." }, 401);
+        return reply({ error: "Incorrect email or password." }, 401);
       }
       // The session the cookie carried is gone. Clear it rather than leaving
       // the browser to keep presenting something that will never work again.

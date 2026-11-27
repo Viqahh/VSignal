@@ -317,12 +317,12 @@ def test_start_refuses_missing_expired_and_wrong_account_or_host_policies(native
         path.chmod(0o600)
 
     path.unlink()
-    with pytest.raises(ds.Refused, match="belum ada izin Demo"):
+    with pytest.raises(ds.Refused, match="no owner Demo authorization exists"):
         ds.start(30)
     install(policy(native["user"], native["account"].device,
                    valid_from_utc=NOW() - timedelta(days=9),
                    valid_until_utc=NOW() - timedelta(days=2)))
-    with pytest.raises(ds.Refused, match="berakhir"):
+    with pytest.raises(ds.Refused, match="expired"):
         ds.start(30)
     install(policy(native["user"], "device-someone-else-0123"))
     with pytest.raises(ds.Refused, match="another host"):

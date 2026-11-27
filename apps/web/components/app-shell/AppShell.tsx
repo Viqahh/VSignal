@@ -42,7 +42,7 @@ const PERFORMANCE_NAV_ITEM = {
   icon: BarChart3,
 };
 const GOLD_NAV_ITEM = { href: "/gold", label: "Gold Monitor", icon: ShieldCheck };
-const ACCOUNT_NAV_ITEM = { href: "/account", label: "Akun", icon: UserRound };
+const ACCOUNT_NAV_ITEM = { href: "/account", label: "Account", icon: UserRound };
 
 /**
  * Whether a nav destination owns the current route.

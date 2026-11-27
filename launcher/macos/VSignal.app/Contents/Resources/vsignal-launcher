@@ -351,14 +351,14 @@ check_authorized_build() {
   local armed="$1" verdict
   [[ -z "$(print -r -- "$armed" | grep -vE '^[A-Z_]+=True$')" ]] || fail "Versi berizin memuat gerbang lain:\n$armed"
   local -a names=(${(f)"$(print -r -- "$armed" | sed -n 's/=True$//p')"})
-  verdict=$(capability_py ${names} 2>&1) || fail "Versi berizin ini tidak dapat dimulai:\n$verdict"
+  verdict=$(capability_py ${names} 2>&1) || fail "Authorized version cannot start:\n$verdict"
   if [[ "$verdict" == *mobile* ]]; then
-    verdict=$(mobile_py verify-start 2>&1) || fail "Izin notifikasi tidak berlaku:\n$verdict"
+    verdict=$(mobile_py verify-start 2>&1) || fail "Notification authorization invalid:\n$verdict"
   fi
   if [[ "$verdict" == *demo* || "$armed" == *DEMO_SEND* ]]; then
     verdict=$(env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
       "$PY" "$RES/verify_demo_authorization.py" --policy "$STATE/workspaces" \
-      "$VSIGNAL_MT5_DEMO_BINDING" 2>&1) || fail "Izin Demo tidak berlaku:\n$verdict"
+      "$VSIGNAL_MT5_DEMO_BINDING" 2>&1) || fail "Demo authorization invalid:\n$verdict"
   fi
   log "authorized build: $(print -r -- $names); kill switch engaged"
 }
@@ -599,7 +599,7 @@ enroll_agent() {  # one-time, device-bound; the token never goes near the web UI
   [[ -s "$auth" ]] && return 0
   local account
   account=$(guide_py profile | json_field account)
-  if [[ -n "$account" ]] && choose_ok "Hubungkan Mac ini ke $account? Aksesnya hanya untuk akun itu dan dapat dicabut di Akun & Host." "Hubungkan"; then
+  if [[ -n "$account" ]] && choose_ok "Connect this Mac to $account? Access is limited to that account and can be revoked in Accounts & Hosts." "Connect"; then
     code=$(guide_py enrol-code) || code=""
   fi
   if [[ -z "$code" ]]; then
@@ -973,19 +973,19 @@ owner_ok() {  # "text" "yes button": every permission that can order or send. Th
   [[ -n "$1" && -n "$2" ]] || { log "approval refused: nothing to ask"; return 1 }
   log "approval asked $(date -u '+%Y-%m-%dT%H:%M:%SZ'): $2"
   got=$(osascript -e 'on run argv' -e 'tell me to activate' \
-    -e 'set r to display dialog (item 1 of argv) with title "Victory AI" buttons {"Batal", item 2 of argv} default button "Batal" cancel button "Batal" giving up after 120' \
+    -e 'set r to display dialog (item 1 of argv) with title "Victory AI" buttons {"Cancel", item 2 of argv} default button "Cancel" cancel button "Cancel" giving up after 120' \
     -e 'if gave up of r then return "TIMEOUT"' -e 'return "PRESSED " & button returned of r' -e 'end run' "$1" "$2" 2>/dev/null)
   if [[ $? == 0 && "$got" == "PRESSED $2" ]]; then
     log "approval pressed $(date -u '+%Y-%m-%dT%H:%M:%SZ'): $2"; return 0
   fi
   log "approval NOT given $(date -u '+%Y-%m-%dT%H:%M:%SZ'): $2"
-  say "Dibatalkan. Tidak ada izin yang diberikan."
+  say "Cancelled. No authorization was granted."
   return 1
 }
 
 choose_ok() {  # "text" "yes button": true only for that button
   if (( GUI )); then
-    osascript -e "tell me to activate" -e "display dialog \"${1//\"/'}\" with title \"Victory AI\" buttons {\"Batal\", \"$2\"} default button \"Batal\" cancel button \"Batal\"" >/dev/null 2>&1
+    osascript -e "tell me to activate" -e "display dialog \"${1//\"/'}\" with title \"Victory AI\" buttons {\"Cancel\", \"$2\"} default button \"Cancel\" cancel button \"Cancel\"" >/dev/null 2>&1
   else
     local answer; print -nu2 -- "$1 [y/N] "; read -r answer; [[ "$answer" == [yY] ]]
   fi
@@ -997,13 +997,13 @@ use_selected_account() {  # the terminal that serves the account shown on the pa
   wanted=$(print -r -- "$found" | json_field profile)
   account=$(print -r -- "$found" | json_field account)
   if [[ -z "$wanted" ]]; then
-    say "Belum ada terminal broker yang terhubung ke ${account:-akun ini}. Pilih terminal broker terlebih dahulu."
+    say "No broker terminal is connected to ${account:-this account}. Select a broker terminal first."
     return 1
   fi
   [[ "$wanted" == "$VSIGNAL_BROKER_PROFILE" ]] && return 0
   # Already enrolled for this very account: no question. A free terminal: the owner confirms.
   if [[ "$(print -r -- "$found" | json_field enrolled)" != "True" ]]; then
-    choose_ok "Gunakan terminal '$wanted' untuk $account?" "Gunakan" || return 1
+    choose_ok "Use terminal '$wanted' for $account?" "Use" || return 1
   fi
   cmd_profile "$wanted" || return 1
   load_config
@@ -1029,12 +1029,12 @@ mobile_reason() {  # preflight codes in the owner's words; an unknown one is sho
   local code text=""
   for code in ${(s:,:)${1//[\[\]\" ]/}}; do
     case "$code" in
-      PAGE_SHOWS_ANOTHER_ACCOUNT) text+="Terminal aktif bukan milik akun yang dipilih. " ;;
-      EA_NOT_PREPARED) text+="EA notifikasi versi ini tidak ditemukan; perbarui Victory AI. " ;;
-      TERMINAL_FOLDER_MISSING) text+="Folder terminal broker tidak ditemukan. " ;;
-      ALREADY_AUTHORIZED) text+="Izin sebelumnya masih ada; cabut dahulu. " ;;
+      PAGE_SHOWS_ANOTHER_ACCOUNT) text+="Active terminal does not belong to the selected account. " ;;
+      EA_NOT_PREPARED) text+="Notification EA for this version was not found; update Victory AI. " ;;
+      TERMINAL_FOLDER_MISSING) text+="Broker terminal folder not found. " ;;
+      ALREADY_AUTHORIZED) text+="Previous authorization still exists; revoke it first. " ;;
       KILL_OR_MODE_CHANGED) text+="Aktifkan penghentian darurat dan matikan eksekusi. " ;;
-      *ORDER_CAPABILITY*|DEMO_SESSION_PRESENT|EXECUTION_*) text+="Ada izin order yang aktif; akhiri dahulu. " ;;
+      *ORDER_CAPABILITY*|DEMO_SESSION_PRESENT|EXECUTION_*) text+="Order authorization is active; end it first. " ;;
       *) text+="$code " ;;
     esac
   done
@@ -1078,66 +1078,66 @@ cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first miss
   if [[ ! -f "$SUPPORT/mobile-test.json" ]]; then
     demo_session_active || session_py make-safe >/dev/null 2>&1
     out=$(mobile_py preflight 2>&1)
-    [[ "$out" == "[]" ]] || { say "Uji notifikasi belum dapat disiapkan. $(mobile_reason "$out")"; return 1 }
+    [[ "$out" == "[]" ]] || { say "Notification test cannot be prepared. $(mobile_reason "$out")"; return 1 }
     review="${1:-UAT-$(date +%Y%m%d-%H%M)}" until="${2:-}"
     if (( GUI )); then
       now=$(date -v+30M +%H:%M)
-      until=$(osascript -e "tell me to activate" -e "text returned of (display dialog \"Izinkan SATU pesan uji MT5 Mobile. Tidak ada order.\n\nBerakhir pukul (JJ:MM, paling lama 30 menit):\" default answer \"$now\" with title \"Victory AI\" buttons {\"Batal\", \"Izinkan satu pesan\"} default button \"Batal\" cancel button \"Batal\")" 2>/dev/null) || return 1
+      until=$(osascript -e "tell me to activate" -e "text returned of (display dialog \"Authorize ONE MT5 Mobile test message. No orders.\n\nEnd time (HH:MM, at most 30 minutes):\" default answer \"$now\" with title \"Victory AI\" buttons {\"Cancel\", \"Authorize one message\"} default button \"Cancel\" cancel button \"Cancel\")" 2>/dev/null) || return 1
     else
-      owner_ok "Izinkan SATU pesan uji MT5 Mobile sampai $until? Tidak ada order." "Izinkan satu pesan" || return 1
+      owner_ok "Authorize ONE MT5 Mobile test message until $until? No orders." "Authorize one message" || return 1
     fi
-    out=$(mobile_py authorize --review "$review" --start now --until "$until" 2>&1) || { say "Izin tidak diberikan: $(reason "$out")"; return 1 }
+    out=$(mobile_py authorize --review "$review" --start now --until "$until" 2>&1) || { say "Authorization not granted: $(reason "$out")"; return 1 }
     log "mobile guide: authorized $review until $until"
   fi
   while (( tries++ < 40 )); do
     step=$(mobile_py step 2>/dev/null); out=$(print -r -- "$step" | json_field step)
     log "mobile guide: step ${out:-UNKNOWN}"
     case "$out" in
-      WAIT_WINDOW) say "Izin berlaku mulai $(print -r -- "$step" | json_field at). Buka lagi panduan ini saat itu."; return 0 ;;
-      EXPIRED) cmd_mobile_revoke; say "Waktu izin habis. Tidak ada pesan yang dikirim setelah batas."; return 1 ;;
+      WAIT_WINDOW) say "Authorization starts at $(print -r -- "$step" | json_field at). Open this guide again then."; return 0 ;;
+      EXPIRED) cmd_mobile_revoke; say "Authorization expired. No message was sent after the deadline."; return 1 ;;
       BUILD) note "Menyiapkan versi uji sementara…"
-        apply_in_process && { load_config; agent_wanted && start_agent; true; } || { cmd_mobile_revoke; say "Versi uji tidak dapat disiapkan; izin dicabut."; return 1 } ;;
-      SESSION) cmd_session_start || { say "Sesi pemantauan diperlukan. Perbaiki lalu buka lagi panduan ini."; return 1 } ;;
+        apply_in_process && { load_config; agent_wanted && start_agent; true; } || { cmd_mobile_revoke; say "Test version could not be prepared; authorization revoked."; return 1 } ;;
+      SESSION) cmd_session_start || { say "Monitoring session required. Correct it and reopen this guide."; return 1 } ;;
       TERMINAL) sleep 5; (( tries % 4 )) && continue
-        choose_ok "$(print -r -- "$step" | json_field text). Data terminal belum segar. Pastikan terminal broker akun ini terbuka, tersambung, dan EA terpasang." "Periksa lagi" || return 1 ;;
-      EA) sleep 4; (( tries % 10 )) || choose_ok "Komponen notifikasi belum menyala. Pastikan terminal akun ini terbuka dan EA Victory AI terpasang." "Periksa lagi" || return 1 ;;
-      TERMINAL_PUSH) choose_ok "Di terminal itu: Tools > Options > Notifications. Aktifkan push dan isi satu MetaQuotes ID dari ponsel Anda." "Periksa lagi" || return 1 ;;
+        choose_ok "$(print -r -- "$step" | json_field text). Terminal data is stale. Ensure this account’s broker terminal is open, connected, and has the EA attached." "Check again" || return 1 ;;
+      EA) sleep 4; (( tries % 10 )) || choose_ok "Notification component is not running. Ensure this account terminal is open and the Victory AI EA is attached." "Check again" || return 1 ;;
+      TERMINAL_PUSH) choose_ok "In that terminal: Tools > Options > Notifications. Enable push and enter one MetaQuotes ID from your phone." "Check again" || return 1 ;;
       PAIR) open "$WEB_URL$VSIGNAL_WEB_PATH#peringatan"
-        choose_ok "Di Peringatan Pintar: isi MetaQuotes ID yang sama lalu tekan Siapkan ID." "Periksa lagi" || return 1 ;;
+        choose_ok "In Smart Alerts, enter the same MetaQuotes ID and select Save ID." "Check again" || return 1 ;;
       HOST) sleep 5 ;;
       ENTER_ID) out=$(mobile_py feed 2>&1)
         if [[ "$out" != *'"accepted": true'* ]]; then
           case "$(reason "$out")" in  # asked only when no right ID is kept; a host problem is said as one
             *Keychain*|*"bukan lagi"*) cmd_mobile_id || return 1 ;;
-            *) mobile_alert "ID tidak perlu diketik lagi. $(reason "$out")"; return 1 ;;
+            *) mobile_alert "You do not need to enter the ID again. $(reason "$out")"; return 1 ;;
           esac
         fi
         sleep 12 ;;
       READY) if [[ "$(print -r -- "$step" | json_field verified)" == "True" && "$(print -r -- "$step" | json_field test)" == "False" ]]; then
-          note "Pengiriman notifikasi aktif sampai $(print -r -- "$step" | json_field until). Ponsel sudah terbukti; tidak perlu uji lagi."; return 0
+          note "Notification sending active until $(print -r -- "$step" | json_field until). Phone verified; no further test required."; return 0
         fi
         open "$WEB_URL$VSIGNAL_WEB_PATH#peringatan"
-        say "Semua siap sampai $(print -r -- "$step" | json_field until). Di Peringatan Pintar tekan Kirim pesan uji SATU kali. Bila pesan tampil di ponsel, tekan Pesan uji tampil di ponsel saya. "
+        say "All ready until $(print -r -- "$step" | json_field until). In Smart Alerts, select Send test message ONCE. If it appears on your phone, select The test message appeared on my phone. "
         return 0 ;;
-      *) say "Status uji tidak dapat dibaca: ${step//\"/}"; return 1 ;;
+      *) say "Test status cannot be read: ${step//\"/}"; return 1 ;;
     esac
   done
-  say "Panduan berhenti setelah terlalu banyak percobaan. Buka lagi untuk melanjutkan."
+  say "The guide stopped after too many attempts. Reopen it to continue."
   return 1
 }
 
 cmd_mobile_id() {  # hidden input piped straight to the module: no variable, argument or log
   local out
   running agent || start_agent
-  running agent || { mobile_alert "host belum berjalan; mulai pemantauan dahulu"; return 1 }
+  running agent || { mobile_alert "host is not running; start monitoring first"; return 1 }
   if (( GUI )); then
-    out=$(osascript -e 'tell me to activate' -e 'text returned of (display dialog "MetaQuotes ID Anda (dari aplikasi MT5 di ponsel). Disimpan terenkripsi di Keychain Mac ini untuk akun ini saja, agar tidak ditanya lagi. Hapus ID di website menghapus pemakaiannya." default answer "" with hidden answer with title "Victory AI" buttons {"Batal", "Simpan"} default button "Batal" cancel button "Batal")' 2>/dev/null | mobile_py enter-id 2>&1)
+    out=$(osascript -e 'tell me to activate' -e 'text returned of (display dialog "Your MetaQuotes ID (from the MT5 app on your phone). It is saved encrypted in this Mac’s Keychain for this account only, so it need not be requested again. Removing the ID on the website removes its use." default answer "" with hidden answer with title "Victory AI" buttons {"Cancel", "Save"} default button "Cancel" cancel button "Cancel")' 2>/dev/null | mobile_py enter-id 2>&1)
   else
     print -n -- "MetaQuotes ID (hidden): "
     out=$(stty -echo 2>/dev/null; head -n 1 | mobile_py enter-id 2>&1)
     stty echo 2>/dev/null; print
   fi
-  [[ "$out" == *'"accepted": true'* ]] || { mobile_alert "ID belum dipakai: $(reason "$out")"; return 1 }
+  [[ "$out" == *'"accepted": true'* ]] || { mobile_alert "ID not applied: $(reason "$out")"; return 1 }
   note "MetaQuotes ID diterima host."
 }
 
@@ -1147,12 +1147,12 @@ cmd_mobile_revoke() {
   if demo_session_active; then
     # Never restarts the services under a running Demo session. The host drops the ID and the
     # engine refuses every hand-over from this moment; the build follows when the session ends.
-    note "Izin pengiriman dicabut. Sesi Demo tidak terganggu."; return 0
+    note "Send permission revoked. The Demo session is unaffected."; return 0
   fi
-  apply_in_process || { mobile_alert "versi biasa belum pulih; buka Victory AI lagi"; return 1 }
+  apply_in_process || { mobile_alert "normal version has not recovered; reopen Victory AI"; return 1 }
   load_config
   agent_wanted && start_agent
-  note "Izin pengiriman dicabut; versi biasa dipulihkan. ID dan bukti ponsel tetap tersimpan. Pesan yang sudah terkirim tidak dapat ditarik."
+  note "Send permission revoked; normal version restored. ID and phone receipt evidence remain saved. Sent messages cannot be recalled."
 }
 
 demo_unresolved() {  # a session order still needs broker evidence: reconcile after a restart
@@ -1188,55 +1188,55 @@ cmd_demo_authorize() {  # JSON limits: asked with the very numbers that will be 
   local text who
   use_selected_account && enroll_agent || return 1
   who=$(guide_py profile | json_field account)
-  [[ -n "$who" ]] || { say "Akun terpilih tidak dapat dibaca."; return 1 }
+  [[ -n "$who" ]] || { say "Selected account cannot be read."; return 1 }
   text=$(print -r -- "$1" | "$PY" -c 'import json,sys
 d = json.load(sys.stdin)
-print(f"""Beri izin Demo untuk {sys.argv[1]}?
-Lot maks {d["max_lot"]}, total {d["max_exposure_lots"]}, posisi maks {d["max_concurrent"]}, entri per hari {d["max_trades_per_day"]}.
-Rugi per order {d["max_cash_loss_per_order"]}, per hari {d["max_daily_loss"]}. Spread {d["max_spread"]}, toleransi {d["deviation"]}, komisi per lot {d["commission_per_lot"]}.
-{"/".join(d["timeframes"])}. Sesi maks {d["max_session_minutes"]} menit, berlaku {d["valid_days"]} hari.
-Belum ada order; setiap sesi Demo ditanyakan lagi.""" + ("\nTERMASUK entri TANPA SL/TP." if d["allow_unprotected"] else ""))' \
-    "$who" 2>/dev/null) || { say "Pengaturan izin tidak lengkap."; return 1 }
-  owner_ok "$text" "Beri izin" || return 1
+print(f"""Grant Demo authorization for {sys.argv[1]}?
+Max. lot {d["max_lot"]}, total {d["max_exposure_lots"]}, max. positions {d["max_concurrent"]}, entries per day {d["max_trades_per_day"]}.
+Loss per order {d["max_cash_loss_per_order"]}, per day {d["max_daily_loss"]}. Spread {d["max_spread"]}, deviation {d["deviation"]}, commission per lot {d["commission_per_lot"]}.
+{"/".join(d["timeframes"])}. Maximum session {d["max_session_minutes"]} minutes; valid for {d["valid_days"]} days.
+No orders have been sent; each Demo session requires a separate confirmation.""" + ("\nINCLUDES entries WITHOUT SL/TP." if d["allow_unprotected"] else ""))' \
+    "$who" 2>/dev/null) || { say "Authorization settings are incomplete."; return 1 }
+  owner_ok "$text" "Grant authorization" || return 1
   demo_py authorize "$1"
 }
 
 cmd_demo_start() {  # [minutes]: the owner's confirmation, the session, the build, then arming
-  running engine && running web || fail "Mulai Victory AI dahulu."
+  running engine && running web || fail "Start Victory AI first."
   local plan text out minutes="${1:-}"
-  demo_session_active && fail "Sesi Demo sudah berjalan."
+  demo_session_active && fail "Demo session is already active."
   use_selected_account || return 1
   enroll_agent || return 1
-  plan=$(demo_py summary ${minutes:+--minutes} ${minutes:+"$minutes"} 2>&1) || { say "Sesi Demo belum dapat dimulai. $(reason "$plan")"; return 1 }
+  plan=$(demo_py summary ${minutes:+--minutes} ${minutes:+"$minutes"} 2>&1) || { say "Demo session cannot start. $(reason "$plan")"; return 1 }
   text=$(print -r -- "$plan" | json_field confirmation)
-  owner_ok "$text" "Izinkan sesi Demo" || return 1
+  owner_ok "$text" "Authorize Demo session" || return 1
   plan=$(demo_py summary ${minutes:+--minutes} ${minutes:+"$minutes"} 2>/dev/null)
   [[ "$(print -r -- "$plan" | json_field confirmation)" == "$text" ]] \
-    || { say "Akun, izin, atau pengaturan berubah sejak Anda ditanya. Periksa lalu mulai lagi."; return 1 }
+    || { say "The account, authorization, or settings changed after you were asked. Review them and start again."; return 1 }
   # The owner said yes to ending what the text named: nothing had to be switched by hand.
   session_active && session_py end --reason OWNER_SWITCHED_TO_DEMO >/dev/null 2>&1
   [[ -f "$SUPPORT/mobile-test.json" ]] && ! mobile_beside && mobile_py revoke --reason OWNER_SWITCHED_TO_DEMO >/dev/null 2>&1
-  session_py make-safe >/dev/null 2>&1 || fail "Keadaan aman belum dapat dipastikan; sesi tidak dimulai."
-  out=$(demo_py start ${minutes:+--minutes} ${minutes:+"$minutes"} 2>&1) || { apply_in_process >/dev/null 2>&1; load_config; say "Sesi Demo belum dimulai. $(reason "$out")"; return 1 }
+  session_py make-safe >/dev/null 2>&1 || fail "Safe state cannot be verified; session was not started."
+  out=$(demo_py start ${minutes:+--minutes} ${minutes:+"$minutes"} 2>&1) || { apply_in_process >/dev/null 2>&1; load_config; say "Demo session did not start. $(reason "$out")"; return 1 }
   log "demo session: $out"
   stop_one agent
-  apply_in_process || { demo_failed BUILD_FAILED; fail "Versi berizin tidak dapat disiapkan; sesi diakhiri."; }
+  apply_in_process || { demo_failed BUILD_FAILED; fail "Authorized version cannot be prepared; session ended."; }
   load_config
   running agent || start_agent
-  running agent || { demo_failed AGENT_START_FAILED; fail "Host tidak dapat dimulai; sesi Demo diakhiri dan izinnya dihapus."; }
+  running agent || { demo_failed AGENT_START_FAILED; fail "Host could not start; Demo session ended and its permission removed."; }
   mobile_beside && mobile_py feed >/dev/null 2>&1  # the owner's notification grant goes on
-  out=$(demo_py arm 2>&1) || { demo_failed ARM_REFUSED; say "Sesi Demo diakhiri tanpa order. $(reason "$out")"; return 1 }
-  note "Auto Trading Demo aktif: $(demo_line)."
+  out=$(demo_py arm 2>&1) || { demo_failed ARM_REFUSED; say "Demo session ended without orders. $(reason "$out")"; return 1 }
+  note "Demo Auto Trading active: $(demo_line)."
 }
 
 cmd_demo_resume() {  # the owner's own resume: lost services again, the book reconciled, then armed
-  demo_session_active || fail "Tidak ada sesi Demo."
+  demo_session_active || fail "No Demo session is active."
   local out
   if ! { running engine && running web && wait_http "$ENGINE_URL/health" 5 '"ok"'; }; then cmd_start; fi
   running agent || start_agent
-  running agent || fail "Host tidak dapat dimulai; entri tetap dijeda."
-  out=$(demo_py resume 2>&1) || { say "Entri tetap dijeda. $(reason "$out")"; return 1 }
-  note "Entri Demo dilanjutkan setelah rekonsiliasi."
+  running agent || fail "Host could not start; entries remain paused."
+  out=$(demo_py resume 2>&1) || { say "Entries remain paused. $(reason "$out")"; return 1 }
+  note "Demo entries resumed after reconciliation."
 }
 
 cmd_demo_end() {
@@ -1245,7 +1245,7 @@ cmd_demo_end() {
   load_config
   agent_wanted && start_agent  # reconciliation, or the owner's own notification grant
   mobile_beside && running agent && mobile_py feed >/dev/null 2>&1
-  note "Sesi Demo diakhiri: izin dihapus, kill switch ON. Posisi terbuka tidak ditutup dan tetap direkonsiliasi."
+  note "Demo session ended: permission removed, kill switch ON. Open positions were not closed and remain subject to reconciliation."
 }
 
 # --- brokers -----------------------------------------------------------------
@@ -1266,30 +1266,30 @@ terminal_launcher() {  # NAME -> its own isolated launcher, or nothing
 
 cmd_broker_open() {  # the owner opens one isolated terminal; it outlives this panel
   local file
-  file=$(terminal_launcher "$1") || fail "Terminal '$1' tidak ditemukan atau tidak terisolasi."
-  pgrep -f "${file:h:t}.terminal.terminal64.exe" >/dev/null 2>&1 && { note "Terminal sudah terbuka."; return 0 }
+  file=$(terminal_launcher "$1") || fail "Terminal '$1' not found or not isolated."
+  pgrep -f "${file:h:t}.terminal.terminal64.exe" >/dev/null 2>&1 && { note "Terminal is already open."; return 0 }
   if [[ "$1" != default && -f "$SUPPORT/profiles/$1.env" ]]; then
-    onboarding_py startup "$1" >/dev/null || fail "Konfigurasi EA terminal belum dapat dipulihkan."
+    onboarding_py startup "$1" >/dev/null || fail "Terminal EA configuration could not be restored."
   fi
   nohup "$file" >/dev/null 2>&1 </dev/null &!
-  note "Membuka terminal $1. Masuk ke akun Demo Anda di terminal itu."
+  note "Opening terminal $1. Sign in to your Demo account there."
 }
 
 cmd_broker_upgrade() {  # the selected account's terminal moves to the one EA, and restarts
   local out home name="$VSIGNAL_BROKER_PROFILE" file tries
   use_selected_account || return 1
   name="$VSIGNAL_BROKER_PROFILE"
-  file=$(terminal_launcher "$name") || fail "Terminal '$name' tidak ditemukan atau tidak terisolasi."
-  out=$(onboarding_py upgrade 2>&1) || fail "Belum dapat diperbarui. $(print -r -- "$out" | json_field refused)"
+  file=$(terminal_launcher "$name") || fail "Terminal '$name' not found or not isolated."
+  out=$(onboarding_py upgrade 2>&1) || fail "Upgrade is not available. $(print -r -- "$out" | json_field refused)"
   log "upgrade: $out"
-  close_terminal "$file" || fail "Terminal belum tertutup. Tutup jendela MetaTrader akun ini, lalu pilih Buka terminal."
+  close_terminal "$file" || fail "Terminal has not closed. Close this account’s MetaTrader window, then select Open terminal."
   cmd_broker_open "$name" || return 1
   rm -f "$VSIGNAL_MT5_FILES/VSignalHub.json"  # only what the reopened terminal says counts
   for tries in {1..45}; do
     [[ "$(panel_py hub 2>/dev/null)" == "ok" ]] && { note "Terminal memakai satu EA Victory AI."; return 0 }
     sleep 2
   done
-  fail "Terminal terbuka, tetapi EA Victory AI belum melapor. Bila diminta, masuk ke akun Demo Anda; atau seret VSignal (EA Victory AI) dari Navigator ke satu grafik."
+  fail "Terminal is open, but Victory AI EA has not reported. If prompted, sign in to your Demo account; or drag VSignal (Victory AI EA) from Navigator onto one chart."
 }
 
 close_terminal() {  # ask this one isolated terminal to close, through its own prefix only
@@ -1308,15 +1308,15 @@ cmd_broker_finish() {  # NAME SPREAD DAYS: approval, enrolment and connection fo
   local name="$1" out account
   account=$(onboarding_py status | "$PY" -c 'import json,sys
 print(next((t.get("account_id") or "" for t in json.load(sys.stdin)["terminals"] if t["name"] == sys.argv[1]), ""))' "$name")
-  [[ -n "$account" ]] || fail "Terminal ini belum terkait dengan akun."
+  [[ -n "$account" ]] || fail "This terminal is not associated with an account."
   panel_py activate "$account" || return 1
   cmd_profile "$name" || return 1
   load_config
-  out=$(onboarding_py approve --spread "$2" --days "$3" 2>&1) || { say "Pemantauan belum disetujui. $(print -r -- "$out" | json_field refused)"; return 1 }
-  running engine || fail "Mulai Victory AI dahulu."
+  out=$(onboarding_py approve --spread "$2" --days "$3" 2>&1) || { say "Monitoring approval was not granted. $(print -r -- "$out" | json_field refused)"; return 1 }
+  running engine || fail "Start Victory AI first."
   enroll_agent || return 1
   onboarding_py finish || return 1
-  note "Akun tersambung. Belum ada sesi, izin Demo, atau notifikasi yang aktif."
+  note "Account connected. No sessions, Demo authorization, or notifications are active."
 }
 
 session_line() {
@@ -1331,7 +1331,7 @@ cmd_session_start() {
   prepare_start || return 1  # a new broker profile has no host yet; nothing is granted before it
   out=$(session_py start ${1:+--minutes} ${1:+"$1"} 2>&1) || {
     log "session refused: $out"
-    say "Pemantauan belum dimulai: $(reason "$out")"
+    say "Monitoring did not start: $(reason "$out")"
     return 1
   }
   log "session: $out"
@@ -1341,26 +1341,26 @@ cmd_session_start() {
     session_py end --reason AGENT_START_FAILED >/dev/null 2>&1
     fail "The agent did not start, so the session was ended and its permissions removed."
   fi
-  note "Sesi baca saja aktif: $(session_line). Tekan Mulai pemantauan otomatis M15/H1 di halaman Gold."
+  note "Read-only session active: $(session_line). Select Start automatic monitoring for M15/H1 on the Gold page."
 }
 
 cmd_session_end() {
   session_py end --reason OWNER_ENDED >/dev/null 2>&1
-  note "Pemantauan diakhiri: izin dihapus, pemantauan mati, agen berhenti."
+  note "Monitoring ended: authorization removed, monitoring off, agent stopped."
 }
 
 cmd_continuous_start() {  # hours max-hours soak(0|1) timeframe...
-  running engine && running web || fail "Mulai Victory AI dahulu; sesi memerlukan engine dan website."
+  running engine && running web || fail "Start Victory AI first; the session requires the engine and website."
   local out hours="$1" most="$2" soak="$3" t; shift 3
   local -a frames=()
   for t in "$@"; do frames+=(--timeframe "$t"); done
   if demo_session_active; then  # the owner chose the switch in the panel's own question
-    session_py flat >/dev/null 2>&1 || fail "Masih ada posisi atau order Demo. Selesaikan dahulu; pemantauan baca saja memerlukan akun tanpa posisi."
-    cmd_demo_end || fail "Sesi Demo belum dapat diakhiri."
+    session_py flat >/dev/null 2>&1 || fail "Demo positions or orders remain. Resolve them first; read-only monitoring requires a flat account."
+    cmd_demo_end || fail "Demo session could not be ended."
   fi
   prepare_start || return 1
   out=$(continuous_py start --hours "$hours" --max-hours "$most" $frames ${${(M)soak:#1}:+--soak} 2>&1) || {
-    say "Pemantauan belum dimulai: $(reason "$out")"
+    say "Monitoring did not start: $(reason "$out")"
     return 1
   }
   log "continuous: $out"
@@ -1368,10 +1368,10 @@ cmd_continuous_start() {  # hours max-hours soak(0|1) timeframe...
   start_agent
   if ! running agent; then
     session_py end --reason AGENT_START_FAILED >/dev/null 2>&1
-    fail "Host tidak dapat dimulai; sesi diakhiri dan izinnya dihapus."
+    fail "Host could not start; session ended and its authorization removed."
   fi
-  out=$(continuous_py monitor on "$@" 2>&1) || { say "Sesi aktif, pemantauan belum menyala: $(reason "$out")"; return 1 }
-  note "Pemantauan berkelanjutan aktif: $(session_line)."
+  out=$(continuous_py monitor on "$@" 2>&1) || { say "Session active, monitoring not running: $(reason "$out")"; return 1 }
+  note "Continuous monitoring active: $(session_line)."
 }
 
 cmd_recover() {  # called by the session's own launchd job: this session's services only
@@ -1397,10 +1397,10 @@ cmd_emergency() {  # the kill switch everywhere, Demo entries and phone delivery
   ( engage_kill_switch ) || failed=1
   demo_session_active && { demo_py end --reason EMERGENCY_STOP >/dev/null 2>&1 || log "Demo session end reported a problem"; }
   [[ -f "$SUPPORT/mobile-test.json" ]] && { mobile_py revoke --reason EMERGENCY_STOP >/dev/null 2>&1 || log "mobile revocation reported a problem"; }
-  (( failed )) && fail "Kill switch belum dapat dipastikan. Gunakan tombol darurat di website dan hentikan Victory AI."
+  (( failed )) && fail "Kill switch could not be verified. Use the emergency control on the website and stop Victory AI."
   local left
   left=$(panel_py positions 2>/dev/null)
-  note "Penghentian darurat aktif: kill switch ON di semua akun, izin Demo dan notifikasi dicabut. ${left:-Posisi terbuka tidak ditutup.}"
+  note "Emergency stop active: kill switch ON for all accounts; Demo and notification permissions revoked. ${left:-Open positions were not closed.}"
 }
 
 cmd_notify_start() {  # hours messages beside(0|1) kind...: ongoing delivery, its own authorization
@@ -1411,26 +1411,26 @@ cmd_notify_start() {  # hours messages beside(0|1) kind...: ongoing delivery, it
   use_selected_account || return 1
   local resume=0
   if demo_session_active; then
-    [[ "$beside" == 1 ]] || { say "Sesi Demo sedang berjalan: pilih 'Juga saat Auto Trading Demo'."; return 1 }
+    [[ "$beside" == 1 ]] || { say "Demo session is active: select “Also during Demo Auto Trading”."; return 1 }
     [[ "$(demo_py status 2>/dev/null)" == *'"armed": true'* ]] && resume=1
   else
     session_py make-safe >/dev/null 2>&1
   fi
   out=$(mobile_py preflight $with 2>&1)
-  [[ "$out" == "[]" ]] || { say "Pengiriman notifikasi belum dapat disiapkan. $(mobile_reason "$out")"; return 1 }
+  [[ "$out" == "[]" ]] || { say "Notification sending cannot be prepared.$(mobile_reason "$out")"; return 1 }
   local who; who=$(guide_py profile | json_field account)
-  [[ -n "$who" ]] || { say "Akun terpilih tidak dapat dibaca."; return 1 }
-  owner_ok "Izinkan pengiriman notifikasi berkelanjutan ke MT5 Mobile?
+  [[ -n "$who" ]] || { say "Selected account cannot be read."; return 1 }
+  owner_ok "Authorize sending notifikasi berkelanjutan ke MT5 Mobile?
 Akun: $who
-${#@} jenis peringatan, paling banyak $messages pesan (pengulangan dihitung), berakhir otomatis setelah $hours jam.
-Izin ini tidak mengizinkan order.${${(M)beside:#1}:+ Tetap berlaku saat sesi Demo, lewat EA notifikasi terpisah.}
-Ponsel yang belum terbukti dimulai dengan satu pesan uji. Layanan dimulai ulang sebentar${${(M)resume:#1}:+; entri Demo dilanjutkan setelah rekonsiliasi}." "Izinkan pengiriman" || return 1
+${#@} alert types, up to $messages messages (repeats count), ends automatically after $hours hours.
+This authorization does not permit orders.${${(M)beside:#1}:+ Remains valid during a Demo session, through a separate notification EA.}
+An unverified phone starts with one test message. Services briefly restart${${(M)resume:#1}:+; Demo entries resume after reconciliation}." "Authorize sending" || return 1
   out=$(mobile_py authorize --review "ALERTS-$(date +%Y%m%d-%H%M)" --start now --hours "$hours" --messages "$messages" $with $kinds 2>&1) \
-    || { say "Izin tidak diberikan: $(reason "$out")"; return 1 }
+    || { say "Authorization not granted: $(reason "$out")"; return 1 }
   log "notify: authorized"
   cmd_mobile_guide || return 1
   if (( resume )); then  # services restarted for the new grant; the same question said so
-    out=$(demo_py resume 2>&1) || say "Entri Demo dijeda setelah layanan dimulai ulang: $(reason "$out")"
+    out=$(demo_py resume 2>&1) || say "Demo entries paused after services restarted: $(reason "$out")"
   fi
 }
 
@@ -1452,7 +1452,7 @@ acquire_lock() {  # one launcher at a time may start, stop or change a session
 
 cmd_demo_menu() {  # the accepted Demo session controls, unchanged
   local choice
-  choice=$(osascript -e 'tell me to activate' -e 'choose from list {"Start Demo execution session", "Pause Demo entries", "Resume Demo entries", "End Demo execution session", "Show execution session status"} with title "Victory AI" with prompt "Sesi eksekusi Demo (memerlukan kebijakan pemilik)"' 2>/dev/null) || return 1
+  choice=$(osascript -e 'tell me to activate' -e 'choose from list {"Start Demo execution session", "Pause Demo entries", "Resume Demo entries", "End Demo execution session", "Show execution session status"} with title "Victory AI" with prompt "Demo execution session (requires owner policy)"' 2>/dev/null) || return 1
   case "$choice" in
     "Start Demo execution session") cmd_demo_start && open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
     "Pause Demo entries") demo_py pause >/dev/null 2>&1 && note "Demo entries paused; open positions keep their broker SL/TP." ;;
@@ -1470,22 +1470,22 @@ cmd_gui() {  # what double-clicking Victory AI app does (output already in launc
     local choice report action prompt
     report=$(guide_py check)
     action=$(print -r -- "$report" | json_field action)
-    prompt="Terminal: $VSIGNAL_BROKER_PROFILE. Pemantauan: $(session_line). Eksekusi Demo: $(demo_line). Uji ponsel: $(mobile_line).
+    prompt="Terminal: $VSIGNAL_BROKER_PROFILE. Monitoring: $(session_line). Demo execution: $(demo_line). Phone test: $(mobile_line).
 
 $(print -r -- "$report" | json_field lines)"
     log "gui: ${prompt//$'\n'/ | }"
-    choice=$(osascript -e "tell me to activate" -e "choose from list {\"Buka halaman Gold\", \"Mulai pemantauan baca saja\", \"Akhiri pemantauan\", \"Periksa kesiapan\", \"Pilih terminal broker\", \"Uji notifikasi ponsel (terpandu)\", \"Cabut uji notifikasi\", \"Sesi eksekusi Demo…\", \"Hentikan Victory AI\"} with title \"Victory AI\" with prompt \"${prompt//\"/'}\" default items {\"${action:-Buka halaman Gold}\"}" 2>/dev/null) || exit 0
+    choice=$(osascript -e "tell me to activate" -e "choose from list {\"Open Gold page\", \"Start read-only monitoring\", \"End monitoring\", \"Check readiness\", \"Select broker terminal\", \"Guided phone notification test\", \"Revoke notification test\", \"Demo execution session…\", \"Stop Victory AI\"} with title \"Victory AI\" with prompt \"${prompt//\"/'}\" default items {\"${action:-Open Gold page}\"}" 2>/dev/null) || exit 0
     log "gui: chose $choice"
     case "$choice" in
-      "Buka halaman Gold") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
-      "Mulai pemantauan baca saja") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH#monitoring" ;;
-      "Akhiri pemantauan") cmd_session_end ;;
-      "Periksa kesiapan") say "$(guide_py check | json_field lines)" ;;
-      "Pilih terminal broker") cmd_profile ;;
-      "Uji notifikasi ponsel (terpandu)") cmd_mobile_guide ;;
-      "Cabut uji notifikasi") cmd_mobile_revoke ;;
-      "Sesi eksekusi Demo…") cmd_demo_menu ;;
-      "Hentikan Victory AI") cmd_stop ;;
+      "Open Gold page") open "$WEB_URL$VSIGNAL_WEB_PATH" ;;
+      "Start read-only monitoring") cmd_session_start && open "$WEB_URL$VSIGNAL_WEB_PATH#monitoring" ;;
+      "End monitoring") cmd_session_end ;;
+      "Check readiness") say "$(guide_py check | json_field lines)" ;;
+      "Select broker terminal") cmd_profile ;;
+      "Guided phone notification test") cmd_mobile_guide ;;
+      "Revoke notification test") cmd_mobile_revoke ;;
+      "Demo execution session…") cmd_demo_menu ;;
+      "Stop Victory AI") cmd_stop ;;
     esac
     exit 0
   fi
@@ -1520,7 +1520,7 @@ case "${1:-start}" in
   monitor)          continuous_py monitor "${@:2}" ;;
   evidence)         continuous_py report ${2:+"$2"} ;;
   recover)          cmd_recover ;;
-  scheduler-recover) running agent && fail "Host sedang berjalan; tidak ada yang perlu dipulihkan."
+  scheduler-recover) running agent && fail "Host is running; nothing needs recovery."
     env $SCRUB -C "$RUNTIME" PYTHONPATH="$RUNTIME/services/engine:$RUNTIME" \
       "$PY" -m mt5.local_gold_scheduler recover --state "$AGENT_DIR/agent-state.json" --confirm ;;
   emergency)        cmd_emergency ;;

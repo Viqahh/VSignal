@@ -127,9 +127,9 @@ def policy_for(user: str, device: str, now):
     ws = workspace_of(user)
     policy = ws.demo_execution_policy()
     if policy is None:
-        raise Refused("belum ada izin Demo dari pemilik untuk akun ini")
+        raise Refused("no owner Demo authorization exists for this account")
     if not policy.current(now):
-        raise Refused("izin Demo pemilik sudah berakhir")
+        raise Refused("owner Demo authorization has expired")
     if policy.device_id != device:
         raise Refused("the Demo execution policy is bound to another host")
     if policy.account_binding != os.environ.get("VSIGNAL_MT5_DEMO_BINDING"):
@@ -174,13 +174,13 @@ def eligibility(book: dict | None) -> list[str]:
     return found
 
 
-FIELD = {"max_lot": "lot maksimum (lebih dari 0 sampai 10)",
-         "max_spread": "spread maksimum (lebih dari 0)", "max_concurrent": "posisi bersamaan (1-2)",
-         "max_session_minutes": "durasi sesi (1-1440 menit)",
-         "max_trades_per_day": "entri per hari (1-50)",
-         "max_exposure_lots": "total lot (lebih dari 0 sampai 100)",
-         "max_cash_loss_per_order": "rugi per order (lebih dari 0)",
-         "max_daily_loss": "rugi harian (lebih dari 0)", "timeframes": "timeframe"}
+FIELD = {"max_lot": "maximum lot (greater than 0, up to 10)",
+         "max_spread": "maximum spread (greater than 0)", "max_concurrent": "concurrent positions (1–2)",
+         "max_session_minutes": "session duration (1–1440 minutes)",
+         "max_trades_per_day": "entries per day (1–50)",
+         "max_exposure_lots": "total lots (greater than 0, up to 100)",
+         "max_cash_loss_per_order": "loss per order (greater than 0)",
+         "max_daily_loss": "daily loss (greater than 0)", "timeframes": "timeframe"}
 
 
 def authorize(request: dict) -> dict:
@@ -192,37 +192,37 @@ def authorize(request: dict) -> dict:
                "max_exposure_lots", "commission_per_lot")
     integers = ("max_concurrent", "max_session_minutes", "max_trades_per_day", "valid_days")
     if set(request) != {*numbers, *integers, "timeframes", "allow_unprotected"}:
-        raise Refused("pengaturan izin tidak lengkap")
+        raise Refused("authorization settings are incomplete")
     try:
         value = {name: Decimal(str(request[name])) for name in numbers}
         whole = {name: int(request[name]) for name in integers}
     except (InvalidOperation, ValueError, TypeError):
-        raise Refused("ada angka yang tidak valid") from None
+        raise Refused("one or more numbers are invalid") from None
     if not all(item.is_finite() for item in value.values()) or not (
             0 <= value["commission_per_lot"] <= 1000) or value["deviation"] < 0:
-        raise Refused("ada angka yang tidak valid")
+        raise Refused("one or more numbers are invalid")
     if not 1 <= whole["valid_days"] <= POLICY_MAX_DAYS:
-        raise Refused(f"masa izin 1-{POLICY_MAX_DAYS} hari")
+        raise Refused(f"authorization term 1–{POLICY_MAX_DAYS} days")
     if not 1 <= whole["max_session_minutes"] <= SESSION_MAX_MINUTES:
-        raise Refused("durasi sesi 1 menit sampai 24 jam")
+        raise Refused("session duration must be 1 minute to 24 hours")
     with session_lock():
         if record_path().exists() or plist_path().exists():
-            raise Refused("akhiri sesi Demo yang berjalan dahulu")
+            raise Refused("end the active Demo session first")
         user, device = rs.bound_user()
         now = rs.now_utc().replace(microsecond=0)
         book = book_of(now)
         lacking = eligibility(book)
         if lacking:
-            raise Refused("akun belum memenuhi syarat: " + ", ".join(lacking))
+            raise Refused("account requirements not met: " + ", ".join(lacking))
         if book["margin_mode"] != 2 and whole["max_concurrent"] > 1:
-            raise Refused("akun netting: paling banyak satu posisi")
+            raise Refused("netting account: at most one position")
         spec = book["symbol_spec"]
         step, least = Decimal(spec["volume_step"]), Decimal(spec["volume_min"])
         if value["max_lot"] < least or value["max_lot"] % step != 0:
-            raise Refused(f"lot maksimum harus kelipatan {step} dan paling kecil {least}")
+            raise Refused(f"maximum lot must be a multiple of {step} and at least {least}")
         points = value["deviation"] / Decimal(spec["point"])
         if points != points.to_integral_value() or points > 1000:
-            raise Refused(f"toleransi harga harus kelipatan {spec['point']}, paling besar "
+            raise Refused(f"price tolerance must be a multiple of {spec['point']}, at most "
                           f"{1000 * Decimal(spec['point'])}")
         server, symbol = rs.identity()
         try:
@@ -240,8 +240,8 @@ def authorize(request: dict) -> dict:
                 max_exposure_lots=value["max_exposure_lots"],
                 allow_unprotected=request["allow_unprotected"] is True, **whole)
         except ValueError as failure:
-            raise Refused("batas tidak valid: " + ", ".join(sorted(
-                {FIELD.get(str(item["loc"][0]) if item["loc"] else "", "masa atau timeframe")
+            raise Refused("invalid limits: " + ", ".join(sorted(
+                {FIELD.get(str(item["loc"][0]) if item["loc"] else "", "term or timeframe")
                  for item in failure.errors()}))) from None
         ws = workspace_of(user)
         remember(ws, "REPLACED")
@@ -274,12 +274,12 @@ def remember(ws, event: str) -> None:
 def revoke_policy() -> dict:
     with session_lock():
         if record_path().exists():
-            raise Refused("akhiri sesi Demo yang berjalan dahulu")
+            raise Refused("end the active Demo session first")
         ws = workspace_of(rs.bound_user()[0])
         # The policy is what lets the host report what happened to these after a session.
         if any(row["status"] in ("RESERVED", "UNCERTAIN", "OPEN")
                and row["account_mode"] == "MT5_DEMO" for row in ws.store().orders(500)):
-            raise Refused("masih ada posisi atau hasil Demo yang belum selesai direkonsiliasi")
+            raise Refused("positions or Demo outcomes remain unreconciled")
         remember(ws, "REVOKED")
         ws.demo_execution_policy_path().unlink(missing_ok=True)
     return {"revoked": True}
@@ -288,7 +288,7 @@ def revoke_policy() -> dict:
 def wanted_frames(ws, policy) -> tuple[str, ...]:
     frames = tuple(tf for tf in ws.store().settings().auto_timeframes if tf in policy.timeframes)
     if not frames:
-        raise Refused("timeframe yang dipilih tidak ada dalam izin pemilik")
+        raise Refused("selected timeframe is not included in owner authorization")
     return frames
 
 
@@ -329,9 +329,9 @@ def book_problem(ws, book: dict) -> str:
     return "" if seen == set(known) else "LEDGER_POSITION_MISSING"
 
 
-SETTING = {"timeframes": "timeframe", "max_concurrent": "batas posisi bersamaan",
-           "max_trades_per_day": "batas entri per hari", "max_exposure_lots": "batas eksposur",
-           "manual_lot": "lot manual", "exit_mode": "entri tanpa SL/TP"}
+SETTING = {"timeframes": "timeframe", "max_concurrent": "concurrent position limit",
+           "max_trades_per_day": "entries per day limit", "max_exposure_lots": "exposure limit",
+           "manual_lot": "manual lot", "exit_mode": "entries without SL/TP"}
 
 
 def settings_problem(ws, policy) -> str:
@@ -342,8 +342,8 @@ def settings_problem(ws, policy) -> str:
     body = ws.store().settings().model_copy(update={"auto_timeframes": frames})
     beyond = settings_beyond(body, policy, policy)
     if beyond:
-        return ("pengaturan di website melebihi izin Demo: " + ", ".join(SETTING[n] for n in beyond)
-                + ". Kurangi di Auto Trading, lalu simpan")
+        return ("website settings exceed Demo authorization: " + ", ".join(SETTING[n] for n in beyond)
+                + ". Reduce them in Auto Trading, then save")
     return loss_problem(ws, policy, frames)
 
 
@@ -374,10 +374,10 @@ def loss_problem(ws, policy, frames) -> str:
         total, how = order_loss(Decimal(str(plan.sl_distance)), plan.manual_lot, policy,
                                 contract, point, commission)
         if total > policy.max_cash_loss_per_order:
-            found.append(f"{frame} diblokir: rugi terencana {how} > batas per order "
+            found.append(f"{frame} blocked: planned loss {how} > per-order limit "
                          f"{policy.max_cash_loss_per_order}")
-    return "" if not found else ("; ".join(found) + ". Perkecil SL atau lot timeframe itu di "
-                                 "website, atau ubah izin Demo")
+    return "" if not found else ("; ".join(found) + ". Reduce the SL or lot for that timeframe on the "
+                                 "website, or change Demo authorization")
 
 
 def summary(minutes: int | None = None) -> dict:
@@ -394,27 +394,27 @@ def summary(minutes: int | None = None) -> dict:
         raise Refused(problem)
     plans = [settings.effective(frame) for frame in frames]
     bare = any(plan.exit_mode == "NONE" for plan in plans)
-    lot = {"MANUAL": f"manual {settings.manual_lot}", "RISK_PCT": "persen risiko"}.get(
-        settings.lot_mode, f"otomatis modal/{settings.equity_divisor}")
+    lot = {"MANUAL": f"manual {settings.manual_lot}", "RISK_PCT": "risk percentage"}.get(
+        settings.lot_mode, f"automatic capital/{settings.equity_divisor}")
     text = (
-        f"Akun {policy.account_masked} · {policy.server} · {policy.symbol} (DEMO).\n"
-        f"Victory AI boleh mengirim order Demo untuk sinyal {', '.join(frames)} yang memenuhi syarat.\n"
-        f"Lot {lot}, paling besar {policy.max_lot}. Posisi paling banyak "
-        f"{min(policy.max_concurrent, settings.max_concurrent)}. "
-        f"Rugi per order paling besar {policy.max_cash_loss_per_order}, per hari "
-        f"{policy.max_daily_loss}. Spread paling besar {policy.max_spread}.\n"
-        f"Re-entry setelah SL: {settings.reentry_mode}. Jeda 60 menit setelah TP. "
-        f"Tutup setelah 24 jam: {'ya' if settings.close_after_24h else 'tidak'}.\n"
-        + ("PERINGATAN: TANPA SL/TP. Broker tidak membatasi kerugian. VSignal hanya menutup pada "
-           "batas rugi selama Mac, host, dan terminal menyala.\n" if bare else "")
-        + f"Berakhir otomatis setelah {minutes} menit; tidak diperpanjang sendiri. Saat berakhir, "
-        "posisi terbuka TIDAK ditutup. Hasil tidak dijamin. Tidak ada order uang sungguhan.")
-    ending = {"MONITORING": "Sesi pemantauan baca saja diakhiri (M15/H1 tetap diamati oleh sesi Demo).",
-              "NOTIFICATIONS": "Izin notifikasi yang tidak mencakup Auto Trading diakhiri; ID dan "
-                               "bukti ponsel tetap tersimpan."}
+        f"Account {policy.account_masked} · {policy.server} · {policy.symbol} (DEMO).\n"
+        f"Victory AI may send Demo orders for eligible {', '.join(frames)} signals.\n"
+        f"Lot {lot}, at most {policy.max_lot}. At most "
+        f"{min(policy.max_concurrent, settings.max_concurrent)} concurrent positions. "
+        f"Per-order loss at most {policy.max_cash_loss_per_order}, per day "
+        f"{policy.max_daily_loss}. Spread at most {policy.max_spread}.\n"
+        f"Re-entry after SL: {settings.reentry_mode}. 60-minute cooldown after TP. "
+        f"Close after 24 hours: {'yes' if settings.close_after_24h else 'no'}.\n"
+        + ("WARNING: NO SL/TP. The broker does not limit losses. Victory AI closes positions at the "
+           "loss limit only while the Mac, host, and terminal are running.\n" if bare else "")
+        + f"Ends automatically after {minutes} minutes; no automatic extension. On expiry, "
+        "open positions are NOT closed. Results are not guaranteed. No real-money orders are sent.")
+    ending = {"MONITORING": "Read-only monitoring session ended (M15/H1 remain observed by the Demo session).",
+              "NOTIFICATIONS": "Notification permission that excludes Auto Trading ended; the ID and "
+                               "phone receipt evidence remain saved."}
     first = [ending[item] for item in transition()]
     if first:
-        text = "Sebelum mulai: " + " ".join(first) + "\n" + text
+        text = "Before starting: " + " ".join(first) + "\n" + text
     return {"confirmation": text, "account": policy.account_masked, "server": policy.server,
             "symbol": policy.symbol, "timeframes": list(frames), "max_lot": str(policy.max_lot),
             "max_concurrent": policy.max_concurrent, "max_spread": str(policy.max_spread),
@@ -536,7 +536,7 @@ def _prepare(minutes: int | None) -> dict:
     settings = ws.store().settings()
     bare = any(settings.effective(frame).exit_mode == "NONE" for frame in frames)
     if bare and not policy.allow_unprotected:
-        raise Refused("pengaturan tanpa SL/TP tidak ada dalam izin pemilik")
+        raise Refused("settings without SL/TP are not included in owner authorization")
     for path in grant_files(ws):
         if path.exists():
             raise Refused(f"{path.name} already present; end the old session first")
@@ -625,21 +625,21 @@ def arm(wait: int = 90) -> dict:
     grant = ws.demo_session_grant()
     reason = unsafe(entry)
     if reason or grant is None or grant.entries_paused:
-        raise Refused(reason or "entri sedang dijeda")
+        raise Refused(reason or "entries are paused")
     store, who = principal_of(entry["user_id"])
     ledger = ws.store()
     if ledger.connection().get("kind") != "MT5_LOCAL":
         ledger.set_connection({"kind": "MT5_LOCAL", "connected_utc": rs.now_utc().isoformat()})
-    problem = "host belum mengirim buku akun"
+    problem = "host has not sent an account book"
     for _ in range(wait):
         try:
             now = rs.now_utc()
             approval = ws.demo_approval()
             if approval is None or not record_path().exists():
-                problem = "sesi diakhiri saat dimulai"
+                problem = "session ended during startup"
                 break
             if not store.agent_bound(who.user_id, approval.device_id, now):
-                raise Refused("host belum melapor")
+                raise Refused("host has not reported")
             observed = Mt5DemoBroker(ws.demo_state_path(),
                                      DemoCommands(store.open, who.user_id), approval,
                                      approval.device_id, now)
@@ -650,7 +650,7 @@ def arm(wait: int = 90) -> dict:
             break
         time.sleep(1)
     if problem:
-        raise Refused(f"akun belum dapat direkonsiliasi: {problem}")
+        raise Refused(f"account cannot yet be reconciled: {problem}")
     with session_lock():
         current = json.loads(record_path().read_text()) if record_path().exists() else {}
         if current.get("session_id") != entry["session_id"]:
@@ -662,7 +662,7 @@ def arm(wait: int = 90) -> dict:
                 "auto_timeframes": tuple(grant.timeframes)}))
         except HTTPException as refusal:
             _disarm(ledger)
-            raise Refused(f"pengaturan ditolak: {refusal.detail}") from None
+            raise Refused(f"settings refused: {refusal.detail}") from None
         except BaseException:
             _disarm(ledger)
             raise
@@ -706,11 +706,11 @@ def resolve(intent: str) -> dict:
     ws, now = workspace_of(user), rs.now_utc()
     row = next((r for r in ws.store().orders(500) if r["intent_id"] == intent), None)
     if row is None or row["status"] != "UNCERTAIN" or row["account_mode"] != "MT5_DEMO":
-        raise Refused("tidak ada hasil yang belum pasti dengan nama itu")
+        raise Refused("no uncertain outcome exists with that identifier")
     command = DemoCommands(Store(rs.state_dir() / "platform.db").open, user).for_intent(intent)
     made = datetime.fromisoformat((command or {}).get("created_utc") or row["created"])
     if now - made < UNKNOWN_FOR:
-        raise Refused("tunggu 15 menit sejak perintah dibuat; riwayat broker dapat terlambat")
+        raise Refused("wait 15 minutes after the command was created; broker history may be delayed")
     # A command the EA claimed and never answered stays in the folder. It is expired and
     # claimed, so it can never be sent again; it is set aside under a name the EA never opens.
     pending = Path(os.environ["VSIGNAL_MT5_FILES"]) / "VSignalDemoCommand.txt"
@@ -721,11 +721,11 @@ def resolve(intent: str) -> dict:
     book = book_of(now)
     comment = intent_comment(intent)
     if not book["history_complete"] or datetime.fromisoformat(book["history_from_utc"]) > made:
-        raise Refused("riwayat broker tidak mencakup waktu order")
+        raise Refused("broker history does not cover the order time")
     if any(item["intent_comment"] == comment for item in book["positions"] + book["closed_deals"]):
-        raise Refused("broker mencatat order ini; tunggu rekonsiliasi otomatis")
+        raise Refused("broker recorded this order; wait for automatic reconciliation")
     if any(item["magic"] == 26092023 and not item["intent_comment"] for item in book["positions"]):
-        raise Refused("ada posisi VSignal tanpa identitas; periksa di MetaTrader")
+        raise Refused("a Victory AI position has no identity; check MetaTrader")
     ws.store().mark(intent, status="NOT_PLACED", retcode="OWNER_RESOLVED", refusals=json.dumps(
         ["The owner checked MetaTrader; the broker's complete history holds no such order."]))
     append_ledger({"event": "OWNER_RESOLVED", "intent_id": intent, "at_utc": now.isoformat()})
@@ -907,8 +907,8 @@ def status() -> dict:
                           and settings.mode == "MT5_DEMO" and settings.auto_execute), "session_id": record["session_id"],
             "deadline_utc": record["deadline_utc"],
             "minutes_left": left, "entries_paused": paused,
-            "line": f"sampai {deadline.astimezone():%d/%m %H:%M} ({left} menit lagi)"
-                    f"{', entri dijeda' if paused else ''}"}
+            "line": f"until {deadline.astimezone():%d/%m %H:%M} ({left} minutes left)"
+                    f"{', entries paused' if paused else ''}"}
 
 
 def unresolved() -> bool:
@@ -962,7 +962,7 @@ def main(argv: list[str] | None = None) -> int:
         print(rs.refusal(failure))
         return 2
     except json.JSONDecodeError:
-        print(json.dumps({"refused": "data sesi tidak dapat dibaca"}))
+        print(json.dumps({"refused": "session data cannot be read"}))
         return 2
     return 0
 

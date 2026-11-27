@@ -1,4 +1,4 @@
-"""What the owner should do next, in Indonesian. Reads only, except `enrol-code`.
+"""What the owner should do next, in English. Reads only, except `enrol-code`.
 
     guide.py check | profile | enrol-code
 
@@ -57,7 +57,7 @@ def owner_and_active() -> tuple[str, str, str] | None:
             active = store.active_account(owner)
             name = next(item["label"] for item in store.broker_accounts(owner)
                         if item["id"] == active)
-            return owner, active, name or "akun pertama"
+            return owner, active, name or "first account"
     return None
 
 
@@ -95,7 +95,7 @@ def enrol_code() -> str:
     if found is None:
         raise rs.Refused("no earlier enrolment on this Mac; use a code from the page")
     return Store(rs.state_dir() / "platform.db").create_enrollment(
-        found[1], "Mac ini", datetime.now(UTC))
+        found[1], "This Mac", datetime.now(UTC))
 
 
 def differs() -> bool | None:
@@ -118,33 +118,33 @@ def book() -> dict | None:
 
 
 def check() -> dict:
-    lines, action = [], "Buka halaman Gold"
+    lines, action = [], "Open Gold page"
 
     def found(text: str, todo: str | None = None) -> None:
         nonlocal action
         lines.append(text)
-        if todo and action == "Buka halaman Gold":
+        if todo and action == "Open Gold page":
             action = todo
 
     if differs():
-        found("Aplikasi Victory AI tidak sama dengan runtime terpasang. Perbarui sebelum memulai sesi.")
+        found("Victory AI app differs from the installed runtime. Update it before starting a session.")
     wanted = profile()
     current = os.environ.get("VSIGNAL_BROKER_PROFILE") or "default"
-    account = wanted["account"] or "akun pertama"
+    account = wanted["account"] or "first account"
     if wanted["profile"] is None:
-        found(f"Belum ada terminal broker untuk {account}.", "Pilih terminal broker")
+        found(f"No broker terminal exists for {account}.", "Select broker terminal")
     elif not wanted["enrolled"]:
-        found(f"Mac ini belum terhubung ke {account}; akan ditanyakan saat sesi dimulai.",
-              "Mulai pemantauan baca saja")
+        found(f"This Mac is not connected to {account}; you will be asked when starting a session.",
+              "Start read-only monitoring")
     elif wanted["profile"] != current:
-        found(f"Halaman menampilkan {account}; terminal akan dipilih otomatis saat sesi dimulai.",
-              "Mulai pemantauan baca saja")
+        found(f"The page displays {account}; the terminal will be selected automatically when the session starts.",
+              "Start read-only monitoring")
     server, symbol = rs.identity()
     data = book()
     now = datetime.now(UTC)
     if data is None:
-        found(f"Terminal {server} belum mengirim data. Buka terminal dan pasang EA VSignal (Victory AI) "
-              f"pada grafik {symbol}.")
+        found(f"Terminal {server} has not reported data. Open the terminal and attach the Victory AI EA "
+              f"on the {symbol}.")
     else:
         try:
             age = abs(now - datetime.fromisoformat(data["read_at_utc"]))
@@ -153,29 +153,29 @@ def check() -> dict:
             age = tick = timedelta(days=1)
         if data.get("account_binding") != os.environ.get("VSIGNAL_MT5_DEMO_BINDING") or (
                 data.get("server") != server or data.get("symbol_spec", {}).get("symbol") != symbol):
-            found(f"Terminal yang aktif bukan akun {server} {symbol} yang terdaftar.")
+            found(f"The active terminal is not the registered account {server} {symbol} .")
         elif age > timedelta(seconds=30):
-            found(f"Data terminal {server} berhenti. Pastikan terminal terbuka dan EA masih terpasang.")
+            found(f"Terminal data for {server} stopped. Ensure the terminal is open and the EA remains attached.")
         elif tick > timedelta(seconds=30):
-            found(f"Harga {symbol} tidak bergerak: pasar tutup atau koneksi broker terputus.")
+            found(f"Price for {symbol} is not moving: the market is closed or the broker connection is down.")
         ea = data.get("ea")
         if ea is None:
-            found("EA di terminal ini versi lama dan tidak melaporkan isinya. Pasang versi terbaru.")
+            found("The terminal EA is outdated and does not report its contents. Install the latest version.")
         elif ea.get("order_code"):
-            found("EA lama yang dapat mengirim order masih terpasang. Pilih Perbarui ke satu EA.")
+            found("A legacy EA capable of sending orders is still attached. Select Upgrade to one EA.")
         if data.get("positions_total") or data.get("pending_orders_total"):
-            found("Ada posisi atau order tertunda; sesi pemantauan tidak dapat dimulai.")
+            found("A position or pending order exists; monitoring cannot start.")
     try:
         rs.owner_template()
     except rs.Refused as refusal:
-        found("Kebijakan pemantauan pemilik kedaluwarsa." if "expired" in str(refusal)
-              else "Kebijakan pemantauan pemilik belum siap untuk terminal ini.")
+        found("Owner monitoring policy has expired." if "expired" in str(refusal)
+              else "Owner monitoring policy is not ready for this terminal.")
     if rs.session_path().exists():
-        action = "Buka halaman Gold"
-        lines.insert(0, "Sesi pemantauan sedang berjalan.")
+        action = "Open Gold page"
+        lines.insert(0, "A monitoring session is active.")
     elif not lines:
-        lines.append("Siap memulai pemantauan baca saja.")
-        action = "Mulai pemantauan baca saja"
+        lines.append("Ready to start read-only monitoring.")
+        action = "Start read-only monitoring"
     return {"lines": lines, "action": action}
 
 

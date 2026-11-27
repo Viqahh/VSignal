@@ -57,7 +57,7 @@ export const dynamic = "force-dynamic";
 export const metadata = {
   title: "Signal Performance — Victory AI",
   description:
-    "Hasil evaluasi sinyal historis dan forward, dengan batas data yang jelas.",
+    "Historical and forward signal evaluations with clear data limits.",
 };
 
 /** One query parameter value, ignoring a repeated parameter's extras. */
@@ -154,21 +154,21 @@ export default async function PerformancePage({
             */}
             <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary">
               {mode === "local_historical_preview"
-              ? "Pratinjau lokal"
+              ? "Local preview"
                 : mode === "public_historical_release" && released
-                  ? "Rilis historis"
+                  ? "Historical release"
                   : mode === "showcase" || releaseMode
-                    ? "Pratinjau publik"
-                    : "Akses terbatas"}
+                    ? "Public preview"
+                    : "Restricted access"}
             </span>
           </div>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-secondary-foreground">
-            Lihat hasil evaluasi target sinyal, ukuran sampelnya, dan perbandingan
-            yang tersedia. Historis dan forward ditampilkan terpisah.
+            View signal target evaluations, sample sizes, and comparisons
+            of available results. Historical and forward results are shown separately.
           </p>
         </div>
         <span className="shrink-0 self-start rounded-md border border-border bg-secondary/40 px-3 py-1.5 text-xs text-secondary-foreground">
-          Hanya baca
+          Read only
         </span>
       </div>
 

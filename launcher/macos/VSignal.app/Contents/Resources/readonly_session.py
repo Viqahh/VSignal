@@ -229,59 +229,59 @@ def make_safe(user: str) -> dict:
 
 # The owner reads these. A code or sentence with no entry is shown as it is.
 WORDS = (
-    ("KILL_OR_MODE_CHANGED", "penghentian darurat tidak aktif atau mode eksekusi tidak mati"),
-    ("DEMO_SESSION_PRESENT", "sesi Demo sedang berjalan; akhiri dahulu di Auto Trading Demo"),
-    ("ORDER_CAPABILITY_PRESENT", "ada izin order; pilih 'juga saat Auto Trading Demo'"),
-    ("EXECUTION_GRANT_PRESENT", "izin eksekusi masih ada; akhiri sesi Demo dahulu"),
-    ("EXECUTION_AUTHORIZATION_CONFIGURED", "konfigurasi eksekusi lama masih aktif"),
-    ("UNRESOLVED_ORDER", "ada hasil order yang belum pasti; selesaikan di Auto Trading Demo"),
-    ("FOREIGN_POSITION", "ada posisi yang bukan milik VSignal; tutup sendiri di MetaTrader"),
-    ("LEDGER_POSITION_MISSING", "menunggu riwayat broker untuk posisi yang sudah tertutup; "
-                                "coba lagi dalam satu menit"),
-    ("TRADER_NOT_UP", "komponen trading belum menyala di terminal; pastikan terminal terbuka "
-                      "dan EA VSignal terpasang"),
-    ("HUB_MISSING", "EA VSignal belum terpasang di terminal ini"),
-    ("HUB_OUTDATED", "EA di terminal versi lama; pilih Perbarui ke satu EA di Broker & Akun"),
-    ("HUB_NOT_READY", "EA VSignal belum terdaftar untuk akun ini; buka Broker & Akun"),
-    ("HUB_WRONG_ACCOUNT", "terminal masuk ke akun lain atau bukan akun Demo"),
-    ("TERMINAL_OFFLINE", "terminal tidak tersambung ke broker"),
-    ("ALGO_TRADING_OFF", "nyalakan tombol Algo Trading di MetaTrader"),
-    ("SYMBOL_NOT_TRADABLE", "simbol tidak dapat diperdagangkan atau komisi belum diisi"),
-    ("PAGE_SHOWS_ANOTHER_ACCOUNT", "terminal aktif bukan milik akun yang dipilih"),
-    ("EA_NOT_PREPARED", "EA notifikasi versi ini tidak ditemukan; perbarui VSignal"),
-    ("TERMINAL_FOLDER_MISSING", "folder terminal broker tidak ditemukan"),
-    ("ALREADY_AUTHORIZED", "izin notifikasi sebelumnya masih berlaku; cabut dahulu"),
+    ("KILL_OR_MODE_CHANGED", "emergency stop is off or execution mode is not disabled"),
+    ("DEMO_SESSION_PRESENT", "Demo session is active; end it in Demo Auto Trading first"),
+    ("ORDER_CAPABILITY_PRESENT", "order permission exists; select 'also during Demo Auto Trading'"),
+    ("EXECUTION_GRANT_PRESENT", "execution permission exists; end the Demo session first"),
+    ("EXECUTION_AUTHORIZATION_CONFIGURED", "legacy execution configuration is still active"),
+    ("UNRESOLVED_ORDER", "an order outcome is uncertain; resolve it in Demo Auto Trading"),
+    ("FOREIGN_POSITION", "a position not owned by Victory AI exists; close it yourself in MetaTrader"),
+    ("LEDGER_POSITION_MISSING", "waiting for broker history for a closed position; "
+                                "try again in one minute"),
+    ("TRADER_NOT_UP", "the trading component is not running in the terminal; ensure the terminal is open "
+                      "and the Victory AI EA is attached"),
+    ("HUB_MISSING", "Victory AI EA is not attached in this terminal"),
+    ("HUB_OUTDATED", "Terminal EA is outdated; select Upgrade to one EA in Broker & Accounts"),
+    ("HUB_NOT_READY", "Victory AI EA is not registered for this account; open Broker & Accounts"),
+    ("HUB_WRONG_ACCOUNT", "terminal is signed in to another account or is not Demo"),
+    ("TERMINAL_OFFLINE", "terminal is not connected to broker"),
+    ("ALGO_TRADING_OFF", "enable Algo Trading in MetaTrader"),
+    ("SYMBOL_NOT_TRADABLE", "symbol cannot be traded or commission is missing"),
+    ("PAGE_SHOWS_ANOTHER_ACCOUNT", "active terminal does not belong to the selected account"),
+    ("EA_NOT_PREPARED", "notification EA for this version was not found; update Victory AI"),
+    ("TERMINAL_FOLDER_MISSING", "broker terminal folder was not found"),
+    ("ALREADY_AUTHORIZED", "previous notification permission remains active; revoke it first"),
     ("a session or cutoff job already exists; end it first",
-     "pemantauan sudah berjalan; akhiri dahulu"),
+     "monitoring is already active; end it first"),
     ("a Demo execution session or its cutoff already exists; end it first",
-     "sesi Demo sudah berjalan"),
+     "Demo session is already active"),
     ("a read-only monitoring session is active; end it first",
-     "pemantauan baca saja masih berjalan; akhiri dahulu"),
+     "read-only monitoring is active; end it first"),
     ("a mobile test authorization already exists; revoke it first",
-     "izin notifikasi sebelumnya masih berlaku; cabut dahulu"),
+     "previous notification permission remains active; revoke it first"),
     ("a pending command or stale challenge exists in the terminal folder",
-     "perintah lama masih di folder terminal; tunggu satu menit lalu coba lagi"),
-    ("is not a fresh, flat, bound", "belum segar, belum tanpa posisi, atau bukan akun terdaftar:"),
-    ("is not a fresh, bound", "belum segar atau bukan akun terdaftar:"),
-    ("the isolated terminal book", "data terminal"),
-    ("this Mac is not enrolled for this broker account", "Mac ini belum terhubung ke akun ini"),
-    ("this device is not bound to exactly one account", "Mac ini belum terikat ke satu akun"),
-    ("no owner-placed policy template", "pemantauan akun ini belum disetujui; pilih Perbarui "
-                                        "persetujuan di Broker & Akun"),
-    ("the owner's policy template has expired", "persetujuan pemantauan berakhir; pilih Perbarui "
-                                                "persetujuan di Broker & Akun"),
-    ("monitoring must be OFF before a new session", "pemantauan lama masih menyala; hentikan "
-                                                    "dahulu di website"),
-    ("the Demo execution policy is bound to another host", "izin Demo milik Mac lain"),
-    ("the Demo execution policy is bound to another account", "izin Demo milik akun lain"),
-    ("no Demo execution session is active", "tidak ada sesi Demo"),
-    ("the host did not take the ID", "host belum mengambil ID; ID Anda sudah benar dan tersimpan, tidak perlu diketik lagi"),
-    ("this ID differs from the one prepared on the page", "ID berbeda dari yang disiapkan di "
-                                                          "Peringatan Pintar"),
-    ("prepare the ID on the Peringatan Pintar page first", "siapkan MetaQuotes ID di Peringatan "
-                                                           "Pintar dahulu"),
-    ("the mobile test window is not open", "izin notifikasi belum atau tidak lagi berlaku"),
-    ("invalid input", "masukan tidak valid"),
+     "an old command remains in the terminal folder; wait one minute and try again"),
+    ("is not a fresh, flat, bound", "stale, not flat, or not the registered account:"),
+    ("is not a fresh, bound", "stale or not the registered account:"),
+    ("the isolated terminal book", "terminal data"),
+    ("this Mac is not enrolled for this broker account", "this Mac is not connected to this account"),
+    ("this device is not bound to exactly one account", "this Mac is not bound to one account"),
+    ("no owner-placed policy template", "monitoring for this account is not approved; select Renew "
+                                        "approval in Broker & Accounts"),
+    ("the owner's policy template has expired", "monitoring approval expired; select Renew "
+                                                "approval in Broker & Accounts"),
+    ("monitoring must be OFF before a new session", "prior monitoring remains active; stop it "
+                                                    "on the website first"),
+    ("the Demo execution policy is bound to another host", "Demo authorization belongs to another Mac"),
+    ("the Demo execution policy is bound to another account", "Demo authorization belongs to another account"),
+    ("no Demo execution session is active", "no Demo session"),
+    ("the host did not take the ID", "host has not taken the ID; your ID is correct and saved, so do not enter it again"),
+    ("this ID differs from the one prepared on the page", "ID differs from the one prepared on "
+                                                          "Smart Alerts"),
+    ("prepare the ID on the Smart Alerts page first", "prepare MetaQuotes ID in Smart "
+                                                           "Alerts first"),
+    ("the mobile test window is not open", "notification permission is not yet active or has expired"),
+    ("invalid input", "invalid input"),
 )
 
 
@@ -586,7 +586,7 @@ def status() -> dict:
     left = max(0, int((deadline - now_utc()).total_seconds() // 60))
     local = deadline.astimezone().strftime("%H:%M")
     return {"active": True, "deadline_utc": record["deadline_utc"], "minutes_left": left,
-            "line": f"aktif sampai {deadline.astimezone():%d/%m} {local}"}
+            "line": f"active until {deadline.astimezone():%d/%m} {local}"}
 
 
 def main(argv: list[str] | None = None) -> int:

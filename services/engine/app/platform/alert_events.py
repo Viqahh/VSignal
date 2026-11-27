@@ -274,12 +274,12 @@ def _switches(platform, workspace, ledger, outbox, settings, now, emit) -> None:
     armed = live.mode == "MT5_DEMO" and live.auto_execute and not killed
     _, changed = moved("demo:armed", "ON" if armed else "OFF")
     if changed:
-        kind, word = (("AUTO_TRADING_STARTED", "aktif") if armed
-                      else ("AUTO_TRADING_STOPPED", "berhenti"))
+        kind, word = (("AUTO_TRADING_STARTED", "active") if armed
+                      else ("AUTO_TRADING_STOPPED", "stopped"))
         emit(kind=kind, dedupe_key=f"armed:{now.isoformat()}", evidence="BROKER_DEMO",
              subject=f"Auto Trading Demo {word}",
-             detail="Entri otomatis Demo aktif dalam sesi pemilik." if armed else
-             "Tidak ada entri otomatis baru. Posisi terbuka tidak ditutup oleh perubahan ini.")
+             detail="Demo automatic entries are active within the owner session." if armed else
+             "No new automatic entries. This change does not close open positions.")
     host = next((agent for agent in platform.agents(user_id, now) if agent["state"] == "LIVE"),
                 None)
     report = alerting.host_report(settings, host["agent_id"], now) if host else {}
@@ -290,9 +290,9 @@ def _switches(platform, workspace, ledger, outbox, settings, now, emit) -> None:
         if changed:
             emit(kind="TERMINAL_DISCONNECTED" if lost else "TERMINAL_RECOVERED",
                  dedupe_key=f"terminal:{now.isoformat()}",
-                 subject="Terminal MT5 terputus" if lost else "Terminal MT5 tersambung lagi",
-                 detail="Host tidak lagi membaca buku terminal." if lost else
-                 "Host membaca buku terminal lagi.")
+                 subject="MT5 terminal disconnected" if lost else "MT5 terminal reconnected",
+                 detail="The host is no longer reading the terminal book." if lost else
+                 "The host is reading the terminal book again.")
     for timeframe in TIMEFRAMES:
         enabled = monitoring_enabled(settings, timeframe)
         _, changed = moved(f"monitor:{timeframe}", "ON" if enabled else "OFF")
@@ -408,10 +408,10 @@ def broker_signal(signal, policy, timeframe: str, now: datetime, emit) -> None:
         return
     emit(kind="BROKER_SIGNAL_OBSERVED", timeframe=timeframe, evidence="MONITORING_ONLY",
          dedupe_key=f"broker-signal:{policy.server}:{policy.symbol}:{timeframe}:{bar.isoformat()}",
-         subject=f"{policy.symbol} {timeframe} {signal.direction} teramati, bukan izin eksekusi",
-         detail=f"Keputusan {signal.direction} untuk candle {timeframe} yang selesai "
-                f"({bar.isoformat()}) terverifikasi dari data broker. Pemantauan saja: "
-                "bukan izin eksekusi dan tidak mengubah kelayakan order.",
+         subject=f"{policy.symbol} {timeframe} {signal.direction} observed; execution not authorized",
+         detail=f"The {signal.direction} decision for completed {timeframe} candle "
+                f"({bar.isoformat()}) was verified from broker data. Monitoring only: "
+                "it does not authorize execution or change order eligibility.",
          context={"bar_open_utc": bar.isoformat(), "direction": signal.direction,
                   "server": policy.server, "symbol": policy.symbol,
                   "execution_authorized": False},

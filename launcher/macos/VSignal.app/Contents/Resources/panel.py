@@ -63,13 +63,13 @@ def demo(who) -> dict:
               "readiness": [], "transition": []}
     try:
         if rs.bound_user()[0] != who.user_id:
-            raise rs.Refused("terminal yang aktif bukan milik akun ini")
+            raise rs.Refused("active terminal does not belong to this account")
         answer["readiness"] = demo_session.readiness()
         answer["transition"] = demo_session.transition()
         answer["summary"] = demo_session.summary()
     except Exception as failure:  # noqa: BLE001 - a refusal is the answer
         answer["refusal"] = (rs.explain(str(failure)) if isinstance(failure, rs.Refused)
-                             else f"status tidak dapat dibaca ({type(failure).__name__})")
+                             else f"status cannot be read ({type(failure).__name__})")
     return answer
 
 
@@ -181,11 +181,11 @@ def status() -> dict:
             local = None
     execution = page["execution"]
     answer |= {
-        "account": {"id": who.user_id, "label": shown["label"] or "Akun pertama",
+        "account": {"id": who.user_id, "label": shown["label"] or "First account",
                     "connection": shown["connection"], "terminal": shown["terminal"],
                     "local": local, "observation_only": page["observation_only"],
                     "broker": execution["connection"].get("kind")},
-        "accounts": [{"id": item["id"], "label": item["label"] or "Akun pertama",
+        "accounts": [{"id": item["id"], "label": item["label"] or "First account",
                       "server": (item["terminal"] or {}).get("server"),
                       "login_masked": (item["terminal"] or {}).get("login_masked"),
                       "active": item["active"], "first": item["id"] == who.owner,
@@ -243,11 +243,11 @@ def positions() -> str:
     opened = [row for row in rows if row["status"] == "OPEN"]
     bare = sum(row["risk"] is not None for row in opened)
     if not rows:
-        return "Tidak ada posisi Demo milik Victory AI."
-    return (f"{len(opened)} posisi Demo tetap terbuka dan TIDAK ditutup"
-            + (f" ({bare} TANPA SL/TP; tutup sendiri di MetaTrader bila perlu)" if bare else
-               "; SL/TP tetap di broker" if opened else "")
-            + (f"; {len(rows) - len(opened)} hasil belum pasti." if len(rows) > len(opened) else "."))
+        return "No Victory AI Demo positions exist."
+    return (f"{len(opened)} Demo positions remain open and are NOT closed"
+            + (f" ({bare} WITHOUT SL/TP; close them yourself in MetaTrader if needed)" if bare else
+               "; SL/TP remains with the broker" if opened else "")
+            + (f"; {len(rows) - len(opened)} outcomes remain uncertain." if len(rows) > len(opened) else "."))
 
 
 def activate(account: str) -> dict:
@@ -255,19 +255,19 @@ def activate(account: str) -> dict:
     from app.platform.workspace import Workspace
 
     if rs.session_path().exists() or (rs.support() / "demo-session.json").exists():
-        raise rs.Refused("akhiri sesi yang berjalan sebelum mengganti akun")
+        raise rs.Refused("end the active session before changing accounts")
     store, who = principal()
     accounts = {item["id"]: item for item in store.broker_accounts(who.owner)} if who else {}
     if account not in accounts:
-        raise rs.Refused("akun tidak dikenal")
+        raise rs.Refused("unknown account")
     if account != who.user_id:
         now = datetime.now(UTC)
         blockers = api._switch_blockers(
             store, Workspace.of(who), api._account_view(who, accounts[who.user_id], now), now)
         if blockers:
-            raise rs.Refused("akun tidak dapat diganti: " + ", ".join(blockers))
+            raise rs.Refused("account cannot be changed: " + ", ".join(blockers))
         store.set_setting(who.owner, "broker:active", account)
-    return {"active": account, "label": accounts[account]["label"] or "Akun pertama"}
+    return {"active": account, "label": accounts[account]["label"] or "First account"}
 
 
 def main(argv: list[str]) -> int:
