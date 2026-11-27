@@ -76,6 +76,7 @@ async function reconcile(page, evidence, row) {
   const warnings = await page.getByTestId("historical-breakdown").locator('tr[data-selected="true"] [data-warning]').evaluateAll((items) => items.map((item) => item.getAttribute("data-warning")));
   check(JSON.stringify(warnings) === JSON.stringify(row.warnings), `${code}-warnings`);
   check((await page.getByTestId("row-warnings").count()) === (row.warnings.length ? 1 : 0), `${code}-warning-state`);
+  await page.getByText("Metode, asal data, dan catatan", { exact: true }).click();
   for (const [label, value] of [["Evidence class", evidence.evidence_class], ["Population", evidence.population], ["Window start", evidence.window.start], ["Window end", evidence.window.end], ["Report hash", evidence.provenance.report_hash], ["Report file SHA-256", evidence.provenance.report_file_sha256], ["Dataset version", evidence.provenance.dataset_version], ["Aggregation contract", evidence.provenance.aggregation_contract_version], ["Outcome policy", evidence.provenance.outcome_policy_version]]) {
     check((await page.getByText(label, { exact: true }).locator("..").locator("dd").textContent())?.trim() === value, `${code}-${label}-provenance`);
   }
@@ -109,6 +110,7 @@ async function run() {
       for (const [key, value] of Object.entries({ evidence: "historical", target: "CRYPTO_TP1", dimension, row: row.key })) view.searchParams.set(key, value);
       const pageResponse = await page.goto(view.href);
       check(pageResponse?.status() === 200, `${dimension}-page-status`);
+      await page.getByText("Metode, asal data, dan catatan", { exact: true }).click();
       await page.getByRole("heading", { name: "Evidence provenance" }).waitFor();
       check(await page.getByRole("heading", { name: "Historical simulated evidence" }).count() === 1, `${dimension}-historical-heading`);
       check(await page.getByRole("heading", { name: "Forward observed evidence" }).count() === 0, `${dimension}-forward-isolation`);

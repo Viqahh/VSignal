@@ -113,6 +113,12 @@ export function ForwardEvidenceSection({
         </Notice>
       )}
 
+      <dl className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-3" aria-label="Jumlah hasil forward">
+        <div><dt className="text-secondary-foreground">Target selesai</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.settled}</dd></div>
+        <div><dt className="text-secondary-foreground">TP tercapai</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.tp_hit}</dd></div>
+        <div><dt className="text-secondary-foreground">SL tercapai</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.sl_hit}</dd></div>
+      </dl>
+
       <TargetMetricGroup
         metrics={response.metrics}
         coverage={response.metrics.signal_coverage}
@@ -209,6 +215,8 @@ export function ForwardEvidenceSection({
         }
       />
 
+      <details className="rounded-xl border border-border bg-card p-4">
+        <summary className="cursor-pointer font-semibold text-foreground">Metode, asal data, dan catatan</summary>
       <TwoColumn
         left={
           <Panel title="Evidence provenance">
@@ -241,6 +249,7 @@ export function ForwardEvidenceSection({
           </Panel>
         }
       />
+      </details>
     </section>
   );
 }

@@ -153,6 +153,13 @@ describe("evidence separation", () => {
 });
 
 describe("metric presentation", () => {
+  it("shows only source-backed outcome counts in the summary", async () => {
+    await renderPage();
+    const counts = document.querySelector('dl[aria-label="Jumlah hasil historis"]');
+    expect(counts).toBeInTheDocument();
+    expect(within(counts as HTMLElement).getByText(String(HISTORICAL.breakdowns[0].target_counts?.tp_hit))).toBeInTheDocument();
+  });
+
   it("links chart bars and table rows to the same published slice", async () => {
     await renderPage({ target: "CRYPTO_TP2", dimension: "requested_strategy" });
     const href = "/performance?evidence=historical&target=CRYPTO_TP2&dimension=requested_strategy&row=MEAN_REVERSION";
@@ -510,7 +517,7 @@ describe("warnings and provenance", () => {
   it("carries the mandatory disclosure and the sample-threshold note", async () => {
     await renderPage();
     expect(
-      screen.getByText(/not a forecast, not a profitability result/),
+      screen.getByText(/bukan prakiraan, hasil profit/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/display convention, not statistical significance/),
@@ -734,7 +741,7 @@ describe("the breakdown table", () => {
 
   it("labels the row selector readably while submitting the exact key", async () => {
     await renderPage({ dimension: "requested_strategy" });
-    const select = screen.getByLabelText("View Details") as HTMLSelectElement;
+    const select = screen.getByLabelText("Lihat detail") as HTMLSelectElement;
     expect(
       Array.from(select.options).map((option) => [
         option.value,
@@ -751,7 +758,7 @@ describe("the breakdown table", () => {
     // An instrument symbol and a canonical timeframe are identifiers,
     // not phrases: "Btcusdt" would be wrong and unsearchable.
     await renderPage({ dimension: "instrument" });
-    const select = screen.getByLabelText("View Details") as HTMLSelectElement;
+    const select = screen.getByLabelText("Lihat detail") as HTMLSelectElement;
     for (const option of Array.from(select.options)) {
       expect(option.textContent).toBe(option.value);
     }
