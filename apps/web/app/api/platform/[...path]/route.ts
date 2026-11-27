@@ -127,6 +127,7 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
   // The broker account the page is showing; the engine refuses a write for another.
   const account = request.headers.get("x-vsignal-account");
   if (account !== null && !/^[0-9a-f]{32}$/.test(account)) return reply({ error: "invalid account" }, 400);
+  if (segments[0] === "shadow" && !account) return reply({ error: "account required" }, 409);
 
   try {
     const timeframe = new URL(request.url).searchParams.get("timeframe");

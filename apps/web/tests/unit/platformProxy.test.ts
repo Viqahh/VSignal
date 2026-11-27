@@ -9,11 +9,12 @@ const SESSION = "s".repeat(40);
 function request(
   action: string,
   method: "GET" | "POST",
-  options: { cookie?: string; origin?: string; body?: unknown; host?: string } = {},
+  options: { cookie?: string; origin?: string; body?: unknown; host?: string; account?: string } = {},
 ) {
   const host = options.host ?? "localhost";
   const headers: Record<string, string> = {};
   if (options.cookie !== undefined) headers.cookie = options.cookie;
+  if (options.account !== undefined) headers["X-VSignal-Account"] = options.account;
   if (method === "POST") headers.origin = options.origin ?? `http://${host}`;
   return new Request(`http://${host}/api/platform/${action}`, {
     method,
@@ -90,12 +91,15 @@ describe("platform BFF", () => {
 
   it("keeps shadow on the signed-in local browser only", async () => {
     const cookie = `${SESSION_COOKIE}=${SESSION}`;
+    const account = "a".repeat(32);
     expect((await GET(request("shadow", "GET", { cookie, host: "public.example" }), context(["shadow"]))).status).toBe(403);
     expect((await GET(request("shadow", "GET"), context(["shadow"]))).status).toBe(401);
+    expect((await GET(request("shadow", "GET", { cookie }), context(["shadow"]))).status).toBe(409);
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockReturnValue(engineAnswer({ state: "UNAVAILABLE" }));
-    expect((await GET(request("shadow", "GET", { cookie }), context(["shadow"]))).status).toBe(200);
+    expect((await GET(request("shadow", "GET", { cookie, account }), context(["shadow"]))).status).toBe(200);
     expect(fetchMock.mock.calls[0][0]).toContain("/api/platform/shadow");
+    expect(fetchMock.mock.calls[0][1].headers["X-VSignal-Account"]).toBe(account);
   });
 
   it("forwards authenticated broker Check Now with a validated timeframe", async () => {

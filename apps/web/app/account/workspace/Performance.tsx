@@ -9,7 +9,6 @@ import { wib } from "./labels";
 import { Disclosure, Figure, Note, Panel, Select, Tabs, signed } from "./parts";
 
 type PerformanceData = Dashboard["performance"];
-type Act = (action: string, body?: unknown, message?: string) => void;
 const SECTIONS = [{ id: "trading", label: "Trading Performance" }, { id: "research", label: "Strategy Research" }] as const;
 const MODES = [{ value: "MT5_DEMO", label: "MT5 Demo" }, { value: "SIMULATED", label: "Simulasi internal" }];
 const FRAMES = [{ value: "ALL", label: "Semua timeframe" }, ...TIMEFRAMES.map((value) => ({ value, label: value }))];
@@ -30,38 +29,37 @@ function Curve({ points, title, unit }: { points: number[]; title: string; unit:
   </div>;
 }
 
-export function Performance({ dashboard, busy, act }: { dashboard: Dashboard; busy: boolean; act: Act }) {
+export function Performance({ dashboard }: { dashboard: Dashboard }) {
   const [section, setSection] = useState<(typeof SECTIONS)[number]["id"]>("trading");
   const [mode, setMode] = useState("MT5_DEMO");
   const [frame, setFrame] = useState("ALL");
   const [period, setPeriod] = useState("ALL");
-  const [shadow, setShadow] = useState<Shadow | null>(null);
+  const [shadow, setShadow] = useState<{ accountId: string | undefined; data: Shadow } | null>(null);
   const [shadowLoading, setShadowLoading] = useState(false);
   const performance = dashboard.performance;
   const active = dashboard.broker_accounts?.find((item) => item.active);
-  const blockers = dashboard.switch_blockers ?? [];
+  const visibleShadow = dashboard.account_id && shadow?.accountId === dashboard.account_id ? shadow.data : null;
 
   useEffect(() => {
-    if (section !== "research") return;
+    const accountId = dashboard.account_id;
+    if (section !== "research" || !accountId) return;
     let cancelled = false;
+    setShadow(null);
     void (async () => {
       setShadowLoading(true);
       try {
-        const response = await fetch("/api/platform/shadow", { cache: "no-store" });
+        const response = await fetch("/api/platform/shadow", { cache: "no-store", headers: { "X-VSignal-Account": accountId } });
         const data = response.ok ? await response.json() as Shadow : { state: "UNAVAILABLE", integrity: "UNAVAILABLE", backup: "UNAVAILABLE" } as Shadow;
-        if (!cancelled) setShadow(data);
+        if (!cancelled) setShadow({ accountId, data });
       } catch {
-        if (!cancelled) setShadow({ state: "UNAVAILABLE", integrity: "UNAVAILABLE", backup: "UNAVAILABLE" });
+        if (!cancelled) setShadow(null);
       } finally { if (!cancelled) setShadowLoading(false); }
     })();
     return () => { cancelled = true; };
   }, [section, dashboard.account_id]);
 
   const select = <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-    {active && <Select label="Broker / akun" value={active.id}
-      options={dashboard.broker_accounts!.map((item) => ({ value: item.id, label: accountName(item), disabled: item.id !== active.id && (busy || blockers.length > 0) }))}
-      onChange={(id) => { if (id !== active.id) act("accounts-activate", { account_id: id }, "Akun broker diganti; hasil tiap akun tetap terpisah."); }}
-      warn={blockers.length > 0 ? "Ganti akun tersedia setelah aktivitas akun selesai." : undefined} />}
+    <div><p className="text-xs text-secondary-foreground">Broker / akun aktif</p><p className="mt-2 text-sm">{active ? accountName(active) : "Belum tersedia"}</p></div>
     <Select label="Jenis bukti" value={mode} options={MODES} onChange={setMode} />
     <Select label="Timeframe" value={frame} options={FRAMES} onChange={setFrame} />
     <Select label="Periode" value={period} options={PERIODS} onChange={setPeriod} />
@@ -118,7 +116,7 @@ export function Performance({ dashboard, busy, act }: { dashboard: Dashboard; bu
     </div>
     <div role="tabpanel" id="performance-panel-research" aria-labelledby="performance-tab-research" hidden={section !== "research"} className={section === "research" ? "grid min-w-0 gap-4" : "hidden"}>
       <Historical performance={performance} />
-      <Forward shadow={shadow} loading={shadowLoading} />
+      <Forward shadow={visibleShadow} loading={shadowLoading || (shadow !== null && shadow.accountId !== dashboard.account_id)} />
     </div>
   </div>;
 }

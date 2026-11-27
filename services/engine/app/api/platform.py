@@ -2362,6 +2362,8 @@ def account_performance(request: Request) -> dict:
 @router.get("/shadow")
 def account_shadow(request: Request) -> dict:
     _, principal = _session(request)
+    if request.headers.get(ACCOUNT_HEADER) != principal.user_id:
+        raise HTTPException(409, "another broker account is selected; reload this page")
     # The collector is one owner's local Monex research, never a shared account feed.
     if (config.synthetic() or os.environ.get(LOOPBACK_ENV, "true") != "true"
             or request.client is None

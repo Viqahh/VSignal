@@ -40,6 +40,7 @@ def _view(root: Path, now: datetime) -> dict:
         if status.get("state") in ("REVISED", "ERROR"):
             raise run.Revised("collector reported an integrity failure")
         observed = {}
+        loaded = {}
         backup = status.get("backup")
         backup_state = "UNAVAILABLE"
         for spec in specs:
@@ -52,9 +53,27 @@ def _view(root: Path, now: datetime) -> dict:
             if any(row.get("candidate") != cid or row.get("candidate_sha256") != spec["candidate_sha256"]
                    for row in rows):
                 raise run.Revised("frozen candidate identity differs")
-            trades = [row["record"] for row in rows if row["class"] == run.CLASS
-                      and row["record"]["outcome"] == "TRADE"]
-            closed = engine.trades(trades)
+            loaded[spec["role"].lower()] = (rows, sealed)
+        final = loaded["candidate"][1]
+        stop = None
+        if final:
+            window = final.get("window_utc")
+            if (final.get("candidate") != specs[1]["id"] or final.get("control") != specs[0]["id"]
+                    or final.get("candidate_sha256") != specs[1]["candidate_sha256"]
+                    or final.get("control_sha256") != specs[0]["candidate_sha256"]
+                    or not isinstance(window, list) or len(window) != 2
+                    or window[0] != sim.ts(specs[1]["forward_from"])
+                    or window[0] != sim.ts(specs[0]["forward_from"])
+                    or type(window[1]) is not int
+                    or not window[0] <= window[1] <= run.terminal_utc(specs[1])):
+                raise run.Revised("sealed comparison window differs from frozen candidates")
+            stop = window[1]
+        for spec in specs:
+            rows, sealed = loaded[spec["role"].lower()]
+            records = [row["record"] for row in rows if row["class"] == run.CLASS
+                       and (stop is None or row["record"]["signal_utc"] < stop)]
+            trades = [record for record in records if record["outcome"] == "TRADE"]
+            closed = run.observed(trades, stop) if stop is not None else engine.trades(trades)
             stats = sim.stats(closed, ci=False)
             curve, total = [], 0.0
             for trade in closed:
@@ -65,7 +84,7 @@ def _view(root: Path, now: datetime) -> dict:
                        if key in ("win_rate", "exp_r", "pf", "max_dd_r", "net_r")
                        and isinstance(value, (int, float)) and math.isfinite(value)}
             observed[spec["role"].lower()] = {
-                "id": cid, "records": len(rows) - (1 if sealed else 0),
+                "id": spec["id"], "records": len(records),
                 "closed_trades": stats["n"], "metrics": metrics, "curve": curve,
                 "verdict": {"decision": sealed["decision"], "decided_at_utc": sealed["decided_at_utc"]}
                 if sealed else None,
