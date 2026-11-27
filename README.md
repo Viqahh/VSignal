@@ -1,6 +1,8 @@
-# VSignal
+# Victory AI
 
-VSignal is a research-first trading-signal platform.
+Victory AI is the user-facing name of the VSignal project. Existing app paths, account data, EA filenames, API contracts, and historical evidence retain their VSignal identifiers for compatibility.
+
+Victory AI is a research-first trading-signal platform.
 
 The project is intentionally built in phases. The first objective is not to produce a flashy AI trading UI; it is to create a reproducible market-data, signal, risk, outcome-tracking, and backtesting foundation before predictive ML or LLM features are introduced.
 

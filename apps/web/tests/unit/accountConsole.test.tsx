@@ -191,7 +191,7 @@ describe("account console", () => {
         : answer(dashboard()),
     );
     render(<AccountConsole accountOnly />);
-    await screen.findByText("Akun VSignal");
+    await screen.findByText("Akun Victory AI");
     fireEvent.click(screen.getByRole("button", { name: "Daftarkan host" }));
 
     expect(
@@ -451,7 +451,7 @@ describe("account console", () => {
   });
 
   it.each([
-    ["the native session is missing", { session: "OFF" as const, state: "READY" as const }, "Mulai sesi Demo dari VSignal.app"],
+    ["the native session is missing", { session: "OFF" as const, state: "READY" as const }, "Mulai sesi Demo dari Victory AI app"],
     ["the engine blocks execution", { session: "READY" as const, state: "BLOCKED" as const }, "Demo sending lacks"],
   ])("does not offer Start in Demo when %s", async (_name, { session, state }, why) => {
     const board = ready();
@@ -539,7 +539,7 @@ describe("account console", () => {
     expect(panel).toContain("20261124T010000Z-0a1b2c3d");
     expect(panel).toContain("host: belum diketahui");
     expect(panel).toContain("EA: belum diketahui");
-    expect(panel).toContain("hanya dari VSignal.app");
+    expect(panel).toContain("hanya dari Victory AI app");
   });
 
   it("explains a missing Demo policy instead of offering a session", async () => {
@@ -659,6 +659,22 @@ describe("account console", () => {
     expect(sent).toEqual({ ...board.execution.settings, strategy_profile: "CONSERVATIVE" });
     pick("Profil strategi", "Custom");
     expect(screen.getByLabelText("Jarak stop loss")).toHaveValue(3);
+  });
+
+  it("keeps legacy targets until an owner chooses RR and saves that account's choice", async () => {
+    const board = ready();
+    await loaded(board);
+    expect(screen.getByLabelText("Efektif profil M15").textContent).toContain("3.0 / 5.0");
+    fireEvent.click(group("Risk : Reward").getByRole("button", { name: "1:2" }));
+    expect(screen.getByLabelText("Efektif profil M15").textContent).toContain("3.0 / 6");
+    expect(screen.getByLabelText("Efektif profil H1").textContent).toContain("3.0 / 6");
+    pick("Profil strategi", "Balanced");
+    expect(screen.getByLabelText("Efektif profil M15").textContent).toContain("8 / 16");
+    expect(screen.getByLabelText("Efektif profil H1").textContent).toContain("16 / 32");
+    expect(await saveForm()).toMatchObject({ strategy_profile: "BALANCED", rr_ratio: "2", tp_distance: "5.0" });
+    pick("Profil strategi", "Custom");
+    fireEvent.click(group("Risk : Reward").getByRole("button", { name: "TP manual" }));
+    expect(screen.getByLabelText("Efektif profil M15").textContent).toContain("3.0 / 5.0");
   });
 
   it("keeps unsaved edits through tabs and a poll, and refuses Start until they are saved", async () => {

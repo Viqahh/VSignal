@@ -425,6 +425,7 @@ def test_default_build_capabilities_stay_off():
     ({"lot_mode": "AUTO_COMPOUND"}, "BUY", {"volume": "0.10"}),  # 10000 / 100000
     ({"sl_distance": "3", "tp_distance": "6"}, "BUY", {"sl": "2697.20", "tp": "2706.20"}),
     ({"sl_distance": "3", "tp_distance": "6"}, "SELL", {"sl": "2703.00", "tp": "2694.00"}),
+    ({"sl_distance": "3", "rr_ratio": "1"}, "BUY", {"sl": "2697.20", "tp": "2703.20"}),
     # The saved spread limit is the entry gate: the fixture quote spread is 0.20.
     ({"max_spread": "0.15"}, "BUY", None),
     ({"direction": "BUY_ONLY"}, "SELL", None),

@@ -528,7 +528,7 @@ test.describe("A9C supervisor Signal AI demo", () => {
     ]);
 
     await expect(page.getByTestId("signal-ai-disclosure")).toContainText(
-      "VSignal is a decision-support system.",
+      "Victory AI is a decision-support system.",
     );
   });
 

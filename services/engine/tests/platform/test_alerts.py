@@ -175,7 +175,7 @@ def test_mobile_preparation_deduplicates_and_limits_without_sending(outbox: Outb
     queue = MobileOutbox(outbox._connect)
     now = datetime.now(UTC)
     assert mobile_message("SIGNAL_ELIGIBLE", "M15 BUY verified\n") == (
-        "VSignal · SIGNAL ELIGIBLE · M15 BUY verified"
+        "Victory AI · SIGNAL ELIGIBLE · M15 BUY verified"
     )
     assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "HELD"
     assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "ALREADY_PREPARED"
@@ -450,7 +450,7 @@ def _paired_and_verified(account, monkeypatch) -> dict:
     _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 200
     test = _pending(account)["alerts"][0]
-    assert test["message"].startswith("VSignal · MOBILE TEST · TEST · Notification test")
+    assert test["message"].startswith("Victory AI · MOBILE TEST · TEST · Notification test")
     assert account.post("/alerts/mobile/confirm",
                         {"alert_id": test["alert_id"]}).status_code == 409
     accepted = _answer(account, test, True).json()
@@ -1106,7 +1106,7 @@ def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(tmp_
     observe(_signal(timeframe="H1"), frame="H1")
     assert len(outbox.list(user)) == 4
     text = mobile_message(row["kind"], row["subject"], evidence="MONITORING_ONLY", occurred=now)
-    assert text == ("VSignal · PEMANTAUAN SAJA · XAUUSD.x M15 BUY teramati, bukan izin eksekusi"
+    assert text == ("Victory AI · PEMANTAUAN SAJA · XAUUSD.x M15 BUY teramati, bukan izin eksekusi"
                     " · 05/01 10:16 WIB")
 
 

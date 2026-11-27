@@ -55,7 +55,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Performance — VSignal",
+  title: "Performance — Victory AI",
   description:
     "Recorded evaluation outcomes for historical simulated and forward observed evidence, reported separately.",
 };

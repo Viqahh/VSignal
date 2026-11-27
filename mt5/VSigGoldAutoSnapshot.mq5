@@ -1,4 +1,5 @@
 #property strict
+#property description "Victory AI candle observer"
 
 // Automatic per-candle observation of the configured Gold symbol on M15 or H1
 // for the account's device-bound agent. One instance per timeframe, each on its own chart of that
@@ -211,7 +212,7 @@ int OnInit()
    SNAPSHOT_PERIOD = _Period;
    if(SNAPSHOT_PERIOD != PERIOD_M15 && SNAPSHOT_PERIOD != PERIOD_H1)
    {
-      Print("VSignal auto snapshot refused: only M15 or H1 is monitored");
+      Print("Victory AI auto snapshot refused: only M15 or H1 is monitored");
       return INIT_FAILED;
    }
    if(SNAPSHOT_PERIOD == PERIOD_H1)
@@ -226,21 +227,21 @@ int OnInit()
    }
    if(_Symbol != SYMBOL_NAME)
    {
-      Print("VSignal auto snapshot refused: wrong chart symbol");
+      Print("Victory AI auto snapshot refused: wrong chart symbol");
       return INIT_FAILED;
    }
    if(MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_OPTIMIZATION)
       || MQLInfoInteger(MQL_VISUAL_MODE))
    {
-      Print("VSignal auto snapshot refused: this observer never runs in the tester");
+      Print("Victory AI auto snapshot refused: this observer never runs in the tester");
       return INIT_FAILED;
    }
    if(!EventSetMillisecondTimer(TIMER_MILLISECONDS))
    {
-      Print("VSignal auto snapshot refused: timer could not be set");
+      Print("Victory AI auto snapshot refused: timer could not be set");
       return INIT_FAILED;
    }
-   Print("VSignal auto snapshot observing ", SYMBOL_NAME, " ", TIMEFRAME_LABEL, " every ", TIMER_MILLISECONDS, " ms");
+   Print("Victory AI auto snapshot observing ", SYMBOL_NAME, " ", TIMEFRAME_LABEL, " every ", TIMER_MILLISECONDS, " ms");
    return INIT_SUCCEEDED;
 }
 
@@ -262,7 +263,7 @@ void OnTimer()
       static datetime last_identity_refusal = 0;
       if(TimeLocal() - last_identity_refusal >= 60)
       {
-         Print("VSignal auto snapshot refused: demo server, symbol, chart period, or connection check failed");
+         Print("Victory AI auto snapshot refused: demo server, symbol, chart period, or connection check failed");
          last_identity_refusal = TimeLocal();
       }
       return;
@@ -309,7 +310,7 @@ void OnTimer()
       || StringLen(profit_currency) != 3
       || (chart_mode != SYMBOL_CHART_MODE_BID && chart_mode != SYMBOL_CHART_MODE_LAST))
    {
-      Print("VSignal auto snapshot refused: invalid or missing symbol specification");
+      Print("Victory AI auto snapshot refused: invalid or missing symbol specification");
       return;
    }
    for(int i = 0; i < 3; i++)
@@ -317,7 +318,7 @@ void OnTimer()
       const ushort letter = StringGetCharacter(profit_currency, i);
       if(letter < 'A' || letter > 'Z')
       {
-         Print("VSignal auto snapshot refused: invalid profit currency");
+         Print("Victory AI auto snapshot refused: invalid profit currency");
          return;
       }
    }
@@ -340,7 +341,7 @@ void OnTimer()
    long claimed;
    if(!ReadClaim(claimed))
    {
-      Print("VSignal auto snapshot refused: malformed or unreadable bar claim");
+      Print("Victory AI auto snapshot refused: malformed or unreadable bar claim");
       return;
    }
    if(claimed == (long)bar.time)
@@ -352,14 +353,14 @@ void OnTimer()
    {
       // The chart series moved backwards. Bars only ever move forward, so this
       // is not an older bar to catch up on; it is a reason to stop.
-      Print("VSignal auto snapshot refused: completed bar precedes the claimed bar");
+      Print("Victory AI auto snapshot refused: completed bar precedes the claimed bar");
       return;
    }
 
    string challenge;
    if(!ReadChallenge(challenge))
    {
-      Print("VSignal auto snapshot refused: malformed or unreadable capture challenge");
+      Print("Victory AI auto snapshot refused: malformed or unreadable capture challenge");
       return;
    }
    if(challenge == "")
@@ -371,7 +372,7 @@ void OnTimer()
       static datetime unrequested_bar = 0;
       if(unrequested_bar != bar.time)
       {
-         Print("VSignal auto snapshot refused: no capture challenge to echo");
+         Print("Victory AI auto snapshot refused: no capture challenge to echo");
          unrequested_bar = bar.time;
       }
       return;
@@ -382,12 +383,12 @@ void OnTimer()
       || !MathIsValidNumber(tick.bid) || !MathIsValidNumber(tick.ask)
       || tick.bid <= 0 || tick.ask < tick.bid)
    {
-      Print("VSignal auto snapshot refused: invalid or missing Bid/Ask tick");
+      Print("Victory AI auto snapshot refused: invalid or missing Bid/Ask tick");
       return;
    }
    if(!(tick.time >= bar_running && tick.time < bar_running + PeriodSeconds(SNAPSHOT_PERIOD)))
    {
-      Print("VSignal auto snapshot refused: tick outside the running candle");
+      Print("Victory AI auto snapshot refused: tick outside the running candle");
       return;
    }
    // A timer may read the last quote just before the nonce arrived; wait for a new broker tick.
@@ -416,13 +417,13 @@ void OnTimer()
       }
       if(index == 32)
       {
-         Print("VSignal auto snapshot refused: too many trading sessions");
+         Print("Victory AI auto snapshot refused: too many trading sessions");
          return;
       }
    }
    if(session_count == 0)
    {
-      Print("VSignal auto snapshot refused: no trading sessions available");
+      Print("Victory AI auto snapshot refused: no trading sessions available");
       return;
    }
 
@@ -457,12 +458,12 @@ void OnTimer()
    if(FileIsExist(filename))
    {
       // Never overwrite a file the bridge may not have consumed yet.
-      Print("VSignal auto snapshot refused: output file already exists");
+      Print("Victory AI auto snapshot refused: output file already exists");
       return;
    }
    if(!PublishClosedBars((int)digits))
    {
-      Print("VSignal auto snapshot refused: completed history unavailable");
+      Print("Victory AI auto snapshot refused: completed history unavailable");
       return;
    }
    // Claim the bar before writing it. A crash after this point costs one
@@ -470,13 +471,13 @@ void OnTimer()
    // the same bar would write a second file for that bar.
    if(!ClaimBar(bar.time))
    {
-      Print("VSignal auto snapshot refused: bar claim could not be written");
+      Print("Victory AI auto snapshot refused: bar claim could not be written");
       return;
    }
    const int file = FileOpen(SNAPSHOT_PART_FILE, FILE_WRITE|FILE_TXT|FILE_ANSI, 0, CP_UTF8);
    if(file == INVALID_HANDLE)
    {
-      Print("VSignal auto snapshot refused: local file could not be opened");
+      Print("Victory AI auto snapshot refused: local file could not be opened");
       return;
    }
    const uint written = FileWriteString(file, snapshot);
@@ -484,7 +485,7 @@ void OnTimer()
    if(written != StringLen(snapshot))
    {
       FileDelete(SNAPSHOT_PART_FILE);
-      Print("VSignal auto snapshot refused: incomplete local file write");
+      Print("Victory AI auto snapshot refused: incomplete local file write");
       return;
    }
    // Published only now, under the name the bridge watches, so the bridge
@@ -492,10 +493,10 @@ void OnTimer()
    if(!FileMove(SNAPSHOT_PART_FILE, 0, filename, 0))
    {
       FileDelete(SNAPSHOT_PART_FILE);
-      Print("VSignal auto snapshot refused: snapshot could not be published");
+      Print("Victory AI auto snapshot refused: snapshot could not be published");
       return;
    }
-   Print("VSignal auto snapshot saved in terminal-local MQL5/Files: ", filename);
+   Print("Victory AI auto snapshot saved in terminal-local MQL5/Files: ", filename);
    ARMED_CHALLENGE = "";
 }
 

@@ -427,6 +427,21 @@
   transition: filter 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
 }
 
+.gm .gm-gold-selected {
+  background: var(--gold-metallic);
+  border-color: color-mix(in srgb, var(--gold-light) 64%, transparent);
+  color: var(--accent-text);
+  box-shadow: var(--gold-depth);
+}
+
+.gm .gm-gold-selected .text-secondary-foreground {
+  color: color-mix(in srgb, var(--accent-text) 78%, transparent);
+}
+
+.gm .gm-gold-selected .text-primary {
+  color: var(--accent-text);
+}
+
 .vs-button:not(:disabled):not(.vs-button--secondary):not(.vs-button--ghost):hover {
   filter: brightness(1.08);
   box-shadow: inset 0 1px 0 rgba(255, 240, 163, 0.72),

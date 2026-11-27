@@ -126,23 +126,23 @@ void ManageWorkers()
       if(!ours || Field(wanted,WORKER_KEYS[i]) != "1") continue;
       if(TimeLocal()-opened[i] < 30) continue;   // one attempt at a time, never a stream of charts
       string file = "VSignalWorker_"+WORKER_KEYS[i]+".tpl";
-      if(!FileIsExist(file)) { Print("VSignal worker template missing: ", file); continue; }
+      if(!FileIsExist(file)) { Print("Victory AI worker template missing: ", file); continue; }
       // ChartApplyTemplate only queues the load. Retry on our same chart instead of leaking charts.
       if(pending[i] != 0 && ChartSymbol(pending[i]) == SYMBOL_NAME
          && ChartGetString(pending[i], CHART_EXPERT_NAME) == "")
       {
          opened[i] = TimeLocal();
          if(!ChartApplyTemplate(pending[i], "\\Files\\"+file))
-            Print("VSignal worker template failed: ", WORKER_KEYS[i], " ", GetLastError());
+            Print("Victory AI worker template failed: ", WORKER_KEYS[i], " ", GetLastError());
          continue;
       }
       pending[i] = 0;
       opened[i] = TimeLocal();
       long chart = ChartOpen(SYMBOL_NAME, WORKER_PERIODS[i]);
-      if(chart == 0) { Print("VSignal worker chart failed: ", WORKER_KEYS[i], " ", GetLastError()); continue; }
+      if(chart == 0) { Print("Victory AI worker chart failed: ", WORKER_KEYS[i], " ", GetLastError()); continue; }
       pending[i] = chart;
       if(!ChartApplyTemplate(chart, "\\Files\\"+file))
-      { Print("VSignal worker template failed: ", WORKER_KEYS[i], " ", GetLastError()); ChartClose(chart); pending[i] = 0; }
+      { Print("Victory AI worker template failed: ", WORKER_KEYS[i], " ", GetLastError()); ChartClose(chart); pending[i] = 0; }
    }
 }
 
@@ -164,8 +164,8 @@ void HubTimer()
       +",\"connected\":"+(TerminalInfoInteger(TERMINAL_CONNECTED) ? "true" : "false")
       +",\"measured_offset\":"+IntegerToString((long)TimeTradeServer()-(long)TimeGMT())
       +",\"workers\":\""+WORKERS+"\",\"read_at_utc\":\""+UtcText(TimeGMT())+"\"}");
-   Comment(ok ? "VSignal terhubung. Kendalikan dari aplikasi VSignal." : bound
-           ? "VSignal: akun ini bukan akun Demo yang terdaftar, atau terminal belum tersambung."
-           : "VSignal: lanjutkan pendaftaran di aplikasi VSignal.");
+   Comment(ok ? "Victory AI terhubung. Kendalikan dari aplikasi Victory AI." : bound
+           ? "Victory AI: akun ini bukan akun Demo yang terdaftar, atau terminal belum tersambung."
+           : "Victory AI: lanjutkan pendaftaran di aplikasi Victory AI.");
    if(ok) DrawMarks();   // last, and only when something changed
 }

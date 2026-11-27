@@ -16,10 +16,10 @@ const OPERATION: Record<string, [string, string]> = {
   MARKET_CLOSED: ["Pasar tutup", "Jadwal broker sedang tutup. Tidak ada candle yang jatuh tempo."],
   DATA_STALE: ["Data pasar tidak segar", "Terminal hidup, harga tidak bergerak. Tidak ada keputusan dari data lama."],
   TERMINAL_DISCONNECTED: ["Terminal terputus", "Terminal tidak menulis data. Buka terminal dan periksa EA."],
-  HOST_UNAVAILABLE: ["Host tidak tersedia", "Host tidak melapor. Selama sesi berkelanjutan aktif, VSignal mencoba memulihkan."],
+  HOST_UNAVAILABLE: ["Host tidak tersedia", "Host tidak melapor. Selama sesi berkelanjutan aktif, Victory AI mencoba memulihkan."],
   PAUSED: ["Pemantauan dijeda", "Izin masih berlaku, kedua timeframe dimatikan."],
-  AUTHORIZATION_EXPIRED: ["Izin berakhir", "Mulai sesi baru dari VSignal.app. Tidak ada perpanjangan otomatis."],
-  NOT_AUTHORIZED: ["Belum diizinkan", "Mulai pemantauan dari VSignal.app."],
+  AUTHORIZATION_EXPIRED: ["Izin berakhir", "Mulai sesi baru dari Victory AI app. Tidak ada perpanjangan otomatis."],
+  NOT_AUTHORIZED: ["Belum diizinkan", "Mulai pemantauan dari Victory AI app."],
   CANDLE_MISSED: ["Candle terlewat", "Candle yang terlewat tidak dianalisis mundur. Candle berikutnya tetap diproses."],
 };
 const RECOVERY: Record<string, string> = { NONE: "tidak ada gangguan", RECOVERED: "pulih", RECOVERING: "sedang memulihkan",
@@ -66,7 +66,7 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
               {!ok ? <Note tone="warn">
                 <strong>Otorisasi {frame} diperlukan; pemantauan tidak aktif.</strong>{" "}
                 {dashboard.synthetic_deployment ? "Pasang persetujuan sintetis untuk mencoba."
-                  : "Mulai sesi pemantauan dari VSignal.app. Halaman ini tidak dapat membuat izin."}
+                  : "Mulai sesi pemantauan dari Victory AI app. Halaman ini tidak dapat membuat izin."}
               </Note> : <p className="text-sm text-secondary-foreground">{text(item.detail)}</p>}
               {item.state === "DEGRADED" && <div className="mt-3"><Note tone="warn" role="status">
                 {item.capture

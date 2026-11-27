@@ -319,7 +319,7 @@ def _switches(platform, workspace, ledger, outbox, settings, now, emit) -> None:
             emit(kind="SESSION_EXPIRED", dedupe_key=f"session:{name}:{before}",
                  subject=f"The native {name} session is over",
                  detail=f"Its authorization is no longer in force (deadline {before}). "
-                        "It was ended or it expired; a new one is started from VSignal.app.")
+                        "It was ended or it expired; a new one is started from Victory AI app.")
     if any(monitoring_enabled(settings, frame) for frame in TIMEFRAMES):
         for agent in platform.agents(user_id, now):
             if agent["state"] == "NOT_REPORTING" and agent["last_seen_utc"]:

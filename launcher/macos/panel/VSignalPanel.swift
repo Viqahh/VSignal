@@ -1,4 +1,4 @@
-// VSignal control panel. One window over the existing launcher: it holds no state, setting or
+// Victory AI control panel. One window over the existing launcher: it holds no state, setting or
 // authorization of its own. Every figure comes from `vsignal-launcher panel-status`, every
 // action is a launcher command. Closing the window ends nothing.
 
@@ -63,7 +63,7 @@ let words: [String: String] = [
     "OPEN_POSITION": "ada posisi terbuka", "UNRESOLVED_ORDER": "ada order belum pasti",
     "UNRESOLVED_COMMAND": "ada perintah belum pasti", "MONITORING_ON": "pemantauan masih menyala",
     "SESSION_OPEN": "sesi masih berjalan", "EXECUTION_NOT_OFF": "eksekusi belum mati",
-    "DEADLINE": "batas waktu", "OWNER_ENDED": "diakhiri pemilik", "STOP_VSIGNAL": "VSignal dihentikan",
+    "DEADLINE": "batas waktu", "OWNER_ENDED": "diakhiri pemilik", "STOP_VSIGNAL": "Victory AI dihentikan",
     "RECOVERY_LIMIT": "batas pemulihan tercapai", "SCHEDULER_HALTED": "penjadwal berhenti",
     "CLOCK_DRIFT": "jam Mac menyimpang", "OWNER_POLICY_ENDED": "kebijakan pemilik berakhir",
     "KILL_OR_MODE_CHANGED": "kill switch atau mode berubah", "OK": "OK",
@@ -71,15 +71,15 @@ let words: [String: String] = [
     "OWNER_CONFIRMED": "dikonfirmasi tampil di ponsel", "REVOKED": "ditarik", "HELD": "menunggu",
     "HOST_ENROLLED": "Mac ini terhubung ke akun", "TERMINAL_FRESH": "Terminal akun Demo tersambung dan segar",
     "CAPABLE": "Spesifikasi broker mendukung", "POLICY": "Izin Demo pemilik berlaku", "SETTINGS": "Pengaturan dalam batas izin",
-    "MONITORING_APPROVAL": "Persetujuan pemantauan berlaku", "EA": "EA VSignal siap",
+    "MONITORING_APPROVAL": "Persetujuan pemantauan berlaku", "EA": "EA Victory AI siap",
     "RECONCILED": "Posisi broker cocok dengan catatan", "NO_READ_ONLY_SESSION": "Tidak ada sesi baca saja",
-    "TRADER_NOT_UP": "komponen trading belum menyala", "HUB_MISSING": "EA VSignal belum terpasang; pilih Perbarui ke satu EA di Broker & Akun",
-    "HUB_NOT_READY": "EA VSignal belum terdaftar untuk akun ini", "HUB_WRONG_ACCOUNT": "terminal masuk ke akun lain atau bukan Demo",
+    "TRADER_NOT_UP": "komponen trading belum menyala", "HUB_MISSING": "EA Victory AI belum terpasang; pilih Perbarui ke satu EA di Broker & Akun",
+    "HUB_NOT_READY": "EA Victory AI belum terdaftar untuk akun ini", "HUB_WRONG_ACCOUNT": "terminal masuk ke akun lain atau bukan Demo",
     "HUB_OUTDATED": "versi lama; dapat diperbarui", "TERMINAL_OFFLINE": "terminal tidak tersambung ke broker",
     "ALGO_TRADING_OFF": "nyalakan tombol Algo Trading di toolbar MT5",
     "UPGRADE": "Perbarui ke satu EA", "WAIT_DATA": "Menunggu data terminal",
     "SYMBOL_NOT_TRADABLE": "simbol tidak dapat diperdagangkan atau komisi belum diisi",
-    "FOREIGN_POSITION": "ada posisi yang bukan milik VSignal; tutup atau pindahkan sendiri",
+    "FOREIGN_POSITION": "ada posisi yang bukan milik Victory AI; tutup atau pindahkan sendiri",
     "LEDGER_POSITION_MISSING": "menunggu riwayat broker untuk posisi yang sudah tertutup",
     "TERMINAL_NOT_FRESH": "terminal belum segar", "NOT_DEMO": "terminal melaporkan akun ini BUKAN Demo",
     "REAL_ACCOUNT": "akun ini bukan Demo; akun uang sungguhan ditolak", "BOOK_INVALID": "laporan terminal tidak valid",
@@ -92,7 +92,7 @@ let words: [String: String] = [
     "RESUME_REFUSED": "belum dapat dilanjutkan", "REJECTED": "ditolak", "UNCERTAIN": "belum pasti", "NOT_PLACED": "tidak terkirim",
     "REFUSED_BY_ADAPTER": "ditolak sebelum dikirim", "ATTEMPTED": "dicoba", "RESERVED": "dipesan",
     "OPEN_TERMINAL": "Buka terminal", "LOGIN_AND_DISCOVER": "Masuk ke akun Demo", "CHOOSE_SYMBOL": "Pilih simbol emas",
-    "ATTACH_EA": "Pasang EA VSignal", "APPROVE_MONITORING": "Setujui pemantauan", "FINISH": "Hubungkan akun",
+    "ATTACH_EA": "Pasang EA Victory AI", "APPROVE_MONITORING": "Setujui pemantauan", "FINISH": "Hubungkan akun",
     "DEMO_POLICY_PRESENT": "izin Demo masih ada", "ACCOUNT_SELECTED": "akun sedang dipilih",
     "ORDER_CAPABILITY_PRESENT": "ada izin order; pilih 'juga saat Auto Trading'",
     "OWNER_SWITCHED_TO_DEMO": "beralih ke Auto Trading Demo",
@@ -166,7 +166,7 @@ final class Model: ObservableObject {
             let services = self.doc["services"]
             if !self.triedStart {
                 self.triedStart = true
-                if !services["engine"].on || !services["web"].on { self.act("Memulai VSignal", ["start"]) }
+                if !services["engine"].on || !services["web"].on { self.act("Memulai Victory AI", ["start"]) }
             }
         }
     }
@@ -325,7 +325,7 @@ struct Content: View {
     var header: some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("VSignal").font(.title2.bold()).foregroundColor(gold)
+                Text("Victory AI").font(.title2.bold()).foregroundColor(gold)
                 Text(name.isEmpty ? "Membaca status…" : name).font(.callout).foregroundColor(dim)
             }
             Spacer()
@@ -381,7 +381,7 @@ struct Content: View {
                         Button("Ganti nama…") { newName = item["label"].text ?? ""; naming = item["id"].text }
                         if !item["active"].on && !item["first"].on {
                             Button("Hapus dari daftar…") {
-                                model.confirm("Hapus \(item["label"].text ?? "akun ini")?", "Akun dan koneksi terminalnya dilepas dari VSignal. Riwayat, catatan order, dan folder terminal tetap tersimpan di Mac ini. Ditolak bila masih ada posisi, order belum pasti, sesi, atau izin Demo.",
+                                model.confirm("Hapus \(item["label"].text ?? "akun ini")?", "Akun dan koneksi terminalnya dilepas dari Victory AI. Riwayat, catatan order, dan folder terminal tetap tersimpan di Mac ini. Ditolak bila masih ada posisi, order belum pasti, sesi, atau izin Demo.",
                                               "Hapus dari daftar") { model.act("Menghapus akun", ["broker-remove", item["id"].text ?? ""]) }
                             }
                         }
@@ -432,16 +432,16 @@ struct Content: View {
             Row(name: "Persetujuan pemantauan", value: doc["monitoring_policy_until"].exists ? "sampai \(doc["monitoring_policy_until"].wib)" : "—")
             if account["local"]["fresh"].on {
                 Button("Perbarui persetujuan 7 hari…") {
-                    model.confirm("Setujui pemantauan baca saja 7 hari?", "Akun: \(name)\nVSignal boleh membaca candle M15/H1 yang selesai dari terminal ini dalam sesi yang Anda mulai sendiri. Batas spread pengamatan 0.50. Jam server diukur ulang dari harga yang bergerak. Tidak memulai sesi dan tidak mengizinkan order.",
+                    model.confirm("Setujui pemantauan baca saja 7 hari?", "Akun: \(name)\nVictory AI boleh membaca candle M15/H1 yang selesai dari terminal ini dalam sesi yang Anda mulai sendiri. Batas spread pengamatan 0.50. Jam server diukur ulang dari harga yang bergerak. Tidak memulai sesi dan tidak mengizinkan order.",
                                   "Setujui") { model.act("Menyetujui pemantauan", ["monitoring-approve", "0.50", "7"]) }
                 }.buttonStyle(Press()).disabled(!idle || sessionOn)
             }
             Row(name: "Terminal broker", value: doc["profile"].text ?? "—")
-            Row(name: "EA VSignal", value: (doc["hub"]["problem"].text ?? "").isEmpty ? "satu EA aktif" : say(doc["hub"]["problem"].text),
+            Row(name: "EA Victory AI", value: (doc["hub"]["problem"].text ?? "").isEmpty ? "satu EA aktif" : say(doc["hub"]["problem"].text),
                 color: (doc["hub"]["problem"].text ?? "").isEmpty ? .white : gold)
             if ["HUB_MISSING", "HUB_OUTDATED"].contains(doc["hub"]["problem"].text ?? ""), account["local"]["fresh"].on {
                 Button("Perbarui ke satu EA…") {
-                    model.confirm("Perbarui terminal ini ke satu EA?", "\(name). EA lama (baca, trader, notifikasi, candle) diganti satu EA VSignal yang mengatur semuanya sendiri. Terminal akun ini dimulai ulang; akun lain tidak tersentuh. File, preset, dan grafik lama dicadangkan. Tidak ada order dan tidak ada sesi yang dimulai. Algo Trading tetap dapat Anda matikan di MetaTrader.",
+                    model.confirm("Perbarui terminal ini ke satu EA?", "\(name). EA lama (baca, trader, notifikasi, candle) diganti satu EA Victory AI yang mengatur semuanya sendiri. Terminal akun ini dimulai ulang; akun lain tidak tersentuh. File, preset, dan grafik lama dicadangkan. Tidak ada order dan tidak ada sesi yang dimulai. Algo Trading tetap dapat Anda matikan di MetaTrader.",
                                   "Perbarui") { model.act("Memperbarui terminal", ["broker-upgrade"]) }
                 }.buttonStyle(Press(strong: true)).disabled(!idle || sessionOn)
             }
@@ -559,7 +559,7 @@ struct Content: View {
             Diizinkan: membaca dan menganalisis candle \(frames.joined(separator: "/")) yang selesai. Tanpa order, tanpa notifikasi keluar; kill switch tetap ON.
             Berakhir otomatis: \(out.string(from: end)). Perpanjangan hanya oleh Anda, paling lama \(max(most, hours)) jam sejak mulai.
             Berjalan walau jendela dan browser ditutup; Mac dijaga tidak tidur saat diam. Gangguan layanan dipulihkan otomatis dalam batas.
-            Hentikan: Akhiri pemantauan atau Hentikan VSignal.
+            Hentikan: Akhiri pemantauan atau Hentikan Victory AI.
             """, "Izinkan \(hours) jam") {
             model.act("Memulai pemantauan", ["continuous-start", "\(hours)", "\(max(most, hours))", soak ? "1" : "0"] + frames)
         }
@@ -598,7 +598,7 @@ struct Content: View {
                 Row(name: "Posisi \(row["direction"].text ?? "") \(row["lot"].text ?? "")", value: "entry \(row["entry"].text ?? "—") · SL \(row["sl"].text ?? "—") · TP \(row["tp"].text ?? "—")")
             }
             if !active, (item["managed_open"].int ?? 0) > 0 {
-                Label("Posisi VSignal terbuka di luar sesi: SL/TP tetap di broker dan hasilnya dicatat, tetapi penutupan 24 jam dan penjagaan tanpa SL/TP menunggu sesi berikutnya.", systemImage: "exclamationmark.triangle").font(.caption).foregroundColor(gold)
+                Label("Posisi Victory AI terbuka di luar sesi: SL/TP tetap di broker dan hasilnya dicatat, tetapi penutupan 24 jam dan penjagaan tanpa SL/TP menunggu sesi berikutnya.", systemImage: "exclamationmark.triangle").font(.caption).foregroundColor(gold)
                     .fixedSize(horizontal: false, vertical: true)
             }
             let latest = item["latest"]
@@ -613,7 +613,7 @@ struct Content: View {
                     Label("Hasil belum pasti: \(row["timeframe"].text ?? "") \(row["direction"].text ?? "") \(row["lot"].text ?? "") · \(row["created"].wib)", systemImage: "questionmark.circle").font(.caption).foregroundColor(bad)
                     Spacer()
                     Button("Selesaikan…") {
-                        model.confirm("Order ini tidak ada di MetaTrader?", "Periksa tab Trade dan History di MetaTrader. Lanjutkan HANYA bila tidak ada posisi atau deal untuk order ini. VSignal memeriksa ulang riwayat broker dan menolak bila menemukannya. Tidak ada order yang dikirim ulang.",
+                        model.confirm("Order ini tidak ada di MetaTrader?", "Periksa tab Trade dan History di MetaTrader. Lanjutkan HANYA bila tidak ada posisi atau deal untuk order ini. Victory AI memeriksa ulang riwayat broker dan menolak bila menemukannya. Tidak ada order yang dikirim ulang.",
                                       "Sudah saya periksa") { model.act("Menyelesaikan hasil", ["demo-resolve", row["intent_id"].text ?? ""]) }
                     }.buttonStyle(Press()).disabled(!idle)
                 }
@@ -645,13 +645,13 @@ struct Content: View {
                     Button(session["entries_paused"].on || !session["armed"].on ? "Lanjutkan" : "Jeda") {
                         let go = session["entries_paused"].on || !session["armed"].on
                         model.confirm(go ? "Lanjutkan entri Demo?" : "Jeda entri Demo?",
-                                      go ? "\(name). VSignal merekonsiliasi posisi dengan broker dahulu. Entri baru hanya untuk sinyal yang memenuhi syarat sampai \(session["deadline_utc"].wib)."
+                                      go ? "\(name). Victory AI merekonsiliasi posisi dengan broker dahulu. Entri baru hanya untuk sinyal yang memenuhi syarat sampai \(session["deadline_utc"].wib)."
                                          : "\(name). Tidak ada entri baru. Posisi terbuka tetap dikelola.", go ? "Lanjutkan" : "Jeda") {
                             model.act("Sesi Demo", [go ? "demo-resume" : "demo-pause"])
                         }
                     }.buttonStyle(Press(strong: true))
                     Button("Akhiri sesi") {
-                        model.confirm("Akhiri sesi Demo?", "Izin dihapus dan kill switch ON. Posisi terbuka TIDAK ditutup: SL/TP tetap di broker\(settings["exit_mode"].text == "NONE" ? ", tetapi posisi tanpa SL/TP tidak lagi dijaga VSignal" : ""). Layanan dimulai ulang.",
+                        model.confirm("Akhiri sesi Demo?", "Izin dihapus dan kill switch ON. Posisi terbuka TIDAK ditutup: SL/TP tetap di broker\(settings["exit_mode"].text == "NONE" ? ", tetapi posisi tanpa SL/TP tidak lagi dijaga Victory AI" : ""). Layanan dimulai ulang.",
                                       "Akhiri") { model.act("Mengakhiri sesi Demo", ["demo-end"]) }
                     }.buttonStyle(Press(danger: true))
                 } else {
@@ -663,7 +663,7 @@ struct Content: View {
                         .buttonStyle(Press()).disabled(!up || !account["local"]["fresh"].on)
                     if policy.exists {
                         Button("Cabut izin") {
-                            model.confirm("Cabut izin Demo?", "\(name). Tidak ada sesi Demo baru sampai Anda memberi izin lagi. EA VSignal tetap terpasang sebagai pembaca.",
+                            model.confirm("Cabut izin Demo?", "\(name). Tidak ada sesi Demo baru sampai Anda memberi izin lagi. EA Victory AI tetap terpasang sebagai pembaca.",
                                           "Cabut") { model.act("Mencabut izin Demo", ["demo-revoke"]) }
                         }.buttonStyle(Press(danger: true))
                     }
@@ -761,10 +761,10 @@ struct Content: View {
                 }.buttonStyle(Press()).disabled(!idle || sessionOn)
             }
             HStack {
-                Button(up ? "Periksa ulang layanan" : "Mulai VSignal") { model.act("Memulai VSignal", ["start"]) }.buttonStyle(Press(strong: !up))
-                Button("Hentikan VSignal") {
-                    model.confirm("Hentikan VSignal?", "Mengakhiri sesi berkelanjutan, sesi Demo, dan izin notifikasi yang terbuka, lalu menghentikan layanan. Posisi terbuka tidak ditutup; terminal MT5 tetap berjalan.",
-                                  "Hentikan") { model.act("Menghentikan VSignal", ["stop"]) }
+                Button(up ? "Periksa ulang layanan" : "Mulai Victory AI") { model.act("Memulai Victory AI", ["start"]) }.buttonStyle(Press(strong: !up))
+                Button("Hentikan Victory AI") {
+                    model.confirm("Hentikan Victory AI?", "Mengakhiri sesi berkelanjutan, sesi Demo, dan izin notifikasi yang terbuka, lalu menghentikan layanan. Posisi terbuka tidak ditutup; terminal MT5 tetap berjalan.",
+                                  "Hentikan") { model.act("Menghentikan Victory AI", ["stop"]) }
                 }.buttonStyle(Press()).disabled(!up)
             }.disabled(!idle)
         }
@@ -787,7 +787,7 @@ struct AddBroker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Tambah akun broker Demo").font(.title3.bold()).foregroundColor(gold)
-            Text("Setiap akun memakai terminal MT5 terpisah. Anda masuk sendiri di terminal itu; kata sandi tidak pernah sampai ke VSignal. Akun baru mulai kosong, mati, dan tanpa izin.")
+            Text("Setiap akun memakai terminal MT5 terpisah. Anda masuk sendiri di terminal itu; kata sandi tidak pernah sampai ke Victory AI. Akun baru mulai kosong, mati, dan tanpa izin.")
                 .font(.callout).foregroundColor(dim).fixedSize(horizontal: false, vertical: true)
             HStack {
                 TextField("Nama akun, misalnya Broker Baru Demo", text: $label).textFieldStyle(.roundedBorder)
@@ -841,14 +841,14 @@ struct AddBroker: View {
                 Text("Buka terminal terpisah akun ini.").font(.callout)
                 open(name)
             case "LOGIN_AND_DISCOVER":
-                Text("1. Di terminal: File > Login to Trade Account, masuk ke akun DEMO Anda.\n2. EA VSignal menyala sendiri. Bila belum ada wajah biru VSignal di grafik: Navigator > Expert Advisors, tarik VSignal ke satu grafik. Cukup sekali.\n3. Hasilnya muncul di sini dalam beberapa detik.")
+                Text("1. Di terminal: File > Login to Trade Account, masuk ke akun DEMO Anda.\n2. EA Victory AI menyala sendiri. Bila belum ada wajah biru Victory AI di grafik: Navigator > Expert Advisors, tarik VSignal (EA Victory AI) ke satu grafik. Cukup sekali.\n3. Hasilnya muncul di sini dalam beberapa detik.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             case "ATTACH_EA":
-                Text("Di terminal: Navigator > Expert Advisors, tarik VSignal ke satu grafik. Cukup sekali, tanpa file pengaturan. Status berubah sendiri saat data masuk.")
+                Text("Di terminal: Navigator > Expert Advisors, tarik VSignal (EA Victory AI) ke satu grafik. Cukup sekali, tanpa file pengaturan. Status berubah sendiri saat data masuk.")
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 open(name)
             case "WAIT_DATA":
-                Text("EA VSignal sudah aktif; menunggu data akun pertama. Pastikan terminal masuk ke akun Demo yang didaftarkan.").font(.callout).fixedSize(horizontal: false, vertical: true)
+                Text("EA Victory AI sudah aktif; menunggu data akun pertama. Pastikan terminal masuk ke akun Demo yang didaftarkan.").font(.callout).fixedSize(horizontal: false, vertical: true)
             case "UPGRADE":
                 Text("Terminal ini masih memakai EA lama. Pilih akunnya, lalu Perbarui ke satu EA di Broker & Akun.").font(.callout).fixedSize(horizontal: false, vertical: true)
             case "APPROVE_MONITORING", "FINISH":
@@ -863,7 +863,7 @@ struct AddBroker: View {
                 Text("\(item["server"].text ?? "") \(item["symbol"].text ?? "") siap dipantau.").font(.callout).foregroundColor(dim)
             }
             if step != "READY" && step != "OPEN_TERMINAL" {
-                Button("Salin ulang EA VSignal") { model.act("Memperbarui EA", ["broker-experts", name]) }.buttonStyle(Press()).disabled(!idle)
+                Button("Salin ulang EA Victory AI") { model.act("Memperbarui EA", ["broker-experts", name]) }.buttonStyle(Press()).disabled(!idle)
             }
         }
     }
@@ -917,7 +917,7 @@ struct Authorize: View {
             HStack(spacing: 18) { Toggle("M15", isOn: $m15); Toggle("H1", isOn: $h1) }.font(.callout)
             Toggle("Izinkan entri TANPA SL/TP", isOn: $bare).font(.callout).foregroundColor(bare ? bad : .white)
             if bare {
-                Text("Broker tidak membatasi kerugian. VSignal hanya menutup posisi pada batas rugi selama Mac, host, dan terminal menyala; kerugian dapat melewati batas.").font(.caption).foregroundColor(bad)
+                Text("Broker tidak membatasi kerugian. Victory AI hanya menutup posisi pada batas rugi selama Mac, host, dan terminal menyala; kerugian dapat melewati batas.").font(.caption).foregroundColor(bad)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
@@ -963,8 +963,8 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if Bundle.main.bundleURL.resolvingSymlinksInPath().path != installed.resolvingSymlinksInPath().path
             && ProcessInfo.processInfo.environment["VSIGNAL_PANEL_DEV"] != "1" {
             let alert = NSAlert()
-            alert.messageText = "Ini bukan VSignal yang terpasang"
-            alert.informativeText = "Buka VSignal dari folder Applications di folder pengguna Anda."
+            alert.messageText = "Ini bukan Victory AI yang terpasang"
+            alert.informativeText = "Buka Victory AI dari folder Applications di folder pengguna Anda."
             alert.runModal()
             NSApp.terminate(nil)
             return
@@ -980,7 +980,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 800),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "VSignal"
+        window.title = "Victory AI"
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: Content().environmentObject(model))
@@ -998,7 +998,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func menu() {
         let main = NSMenu(), app = NSMenuItem(), sub = NSMenu()
-        sub.addItem(withTitle: "Tampilkan VSignal", action: #selector(reopen), keyEquivalent: "0").target = self
+        sub.addItem(withTitle: "Tampilkan Victory AI", action: #selector(reopen), keyEquivalent: "0").target = self
         sub.addItem(withTitle: "Tutup jendela", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         sub.addItem(withTitle: "Minimalkan", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         sub.addItem(.separator())

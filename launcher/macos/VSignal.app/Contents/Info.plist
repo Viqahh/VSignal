@@ -3,9 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>VSignal</string>
+	<string>Victory AI</string>
 	<key>CFBundleDisplayName</key>
-	<string>VSignal</string>
+	<string>Victory AI</string>
+	<key>CFBundleIconFile</key>
+	<string>VictoryAI</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.vsignal.launcher</string>
 	<key>CFBundleVersion</key>
@@ -34,9 +36,9 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>VSignal needs access to its existing local web and engine in Documents.</string>
+	<string>Victory AI needs access to its existing local web and engine in Documents.</string>
 	<key>NSFileProviderDomainUsageDescription</key>
-	<string>VSignal needs access to its existing local runtime files.</string>
+	<string>Victory AI needs access to its existing local runtime files.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

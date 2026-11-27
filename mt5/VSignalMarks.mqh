@@ -65,7 +65,7 @@ void DrawSignals(const long chart, const string &rows[])
          || (part[1] != "M15" && part[1] != "H1")) continue;
       Arrow(chart, "S"+part[1]+part[0], (datetime)(opened+BrokerUtcOffsetSeconds), price,
             buy ? 233 : 234, buy ? clrLime : clrRed, buy, part[1],
-            "SINYAL "+part[1]+" "+part[2]+" (bukan order)");
+            "Victory AI · SINYAL "+part[1]+" "+part[2]+" (bukan order)");
    }
 }
 
@@ -88,7 +88,7 @@ void DrawTrades(const long chart, const int digits)
          : "EXIT "+(reason == DEAL_REASON_TP ? "TP" : reason == DEAL_REASON_SL ? "SL" : "");
       Arrow(chart, "T"+IntegerToString((long)deal), (datetime)HistoryDealGetInteger(deal, DEAL_TIME), price,
             entry ? 108 : 251, clrGold, buy, what,
-            "ORDER TERKONFIRMASI BROKER: "+what+" @ "+DoubleToString(price, digits)+" #"+IntegerToString(position));
+            "Victory AI · ORDER TERKONFIRMASI BROKER: "+what+" @ "+DoubleToString(price, digits)+" #"+IntegerToString(position));
    }
    for(int i=0; i<PositionsTotal(); i++)
    {
@@ -96,9 +96,9 @@ void DrawTrades(const long chart, const int digits)
       if(ticket == 0 || PositionGetString(POSITION_SYMBOL) != SYMBOL_NAME
          || PositionGetInteger(POSITION_MAGIC) != VSIGNAL_MAGIC) continue;
       string id = IntegerToString((long)ticket);
-      Level(chart, "E"+id, PositionGetDouble(POSITION_PRICE_OPEN), clrGold, "ENTRY #"+id);
-      Level(chart, "P"+id, PositionGetDouble(POSITION_TP), clrLime, "TP #"+id);
-      Level(chart, "L"+id, PositionGetDouble(POSITION_SL), clrRed, "SL #"+id);
+      Level(chart, "E"+id, PositionGetDouble(POSITION_PRICE_OPEN), clrGold, "Victory AI ENTRY #"+id);
+      Level(chart, "P"+id, PositionGetDouble(POSITION_TP), clrLime, "Victory AI TP #"+id);
+      Level(chart, "L"+id, PositionGetDouble(POSITION_SL), clrRed, "Victory AI SL #"+id);
    }
 }
 

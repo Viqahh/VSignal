@@ -20,7 +20,7 @@ const BLOCKER: Record<string, string> = {
   OPEN_POSITION: "Ada posisi atau order tertunda pada akun broker ini.",
   UNRESOLVED_COMMAND: "Ada perintah yang belum dijawab terminal.",
   MONITORING_ON: "Hentikan pemantauan M15 dan H1.",
-  SESSION_OPEN: "Akhiri sesi dari VSignal.app.",
+  SESSION_OPEN: "Akhiri sesi dari Victory AI app.",
 };
 const SPEC: Record<string, string> = {
   digits: "Digit harga", tick_size: "Ukuran tick", tick_value: "Nilai tick (mata uang akun)", contract_size: "Ukuran kontrak",
@@ -36,11 +36,11 @@ const CASH: Record<string, string> = {
 };
 type Step = NonNullable<Dashboard["journey"]>[number];
 const STATE = { OK: ["good", "Terpenuhi"], TODO: ["warn", "Belum"], WARN: ["bad", "Periksa"], UNKNOWN: ["flat", "Belum diketahui"] } as const;
-const APP = "Buka VSignal di folder Applications Anda, lalu pilih Mulai pemantauan baca saja.";
+const APP = "Buka Victory AI di folder Applications Anda, lalu pilih Mulai pemantauan baca saja.";
 const FAULT: [RegExp, string][] = [
   [/binding|identity|login/i, "Terminal yang terbuka bukan akun yang terdaftar. Masuk ke akun Demo yang benar di terminal terisolasi."],
   [/tick_at|stale|future/i, "Harga broker tidak bergerak: pasar tutup atau koneksi terputus. Data akan pulih sendiri setelah tersambung."],
-  [/No such file|unsafe|missing|FileNotFound/i, "EA belum mengirim data. Pasang EA VSignal di terminal akun ini."],
+  [/No such file|unsafe|missing|FileNotFound/i, "EA belum mengirim data. Pasang EA Victory AI di terminal akun ini."],
   [/422|403/, "Data terminal ditolak: akun, simbol, atau izinnya tidak cocok dengan sesi ini."],
 ];
 const STEP: Record<string, (item: Step) => { title: string; todo: string }> = {
@@ -49,9 +49,9 @@ const STEP: Record<string, (item: Step) => { title: string; todo: string }> = {
     ? `Izin berakhir${item.until ? ` ${wib(item.until)} WIB` : ""}. ${APP}` : APP }),
   HOST_REPORTING: () => ({ title: "Host melapor", todo: "Sesi sudah ada tetapi agen belum melapor. Tunggu satu menit; bila tetap, akhiri lalu mulai lagi sesinya." }),
   TERMINAL: (item) => ({ title: "Data terminal segar", todo: FAULT.find(([test]) => test.test(item.fault ?? ""))?.[1]
-    ?? "Buka terminal terisolasi untuk akun ini, pastikan tersambung dan EA VSignal terpasang." }),
+    ?? "Buka terminal terisolasi untuk akun ini, pastikan tersambung dan EA Victory AI terpasang." }),
   EA_BUILD: (item) => ({ title: "EA terminal melapor", todo: item.order_code
-    ? "EA trader terpasang: dapat mengirim order Demo, hanya dalam sesi yang Anda izinkan di VSignal.app."
+    ? "EA trader terpasang: dapat mengirim order Demo, hanya dalam sesi yang Anda izinkan di Victory AI app."
     : "Isi EA belum dilaporkan; terlihat setelah terminal mengirim data dari versi terbaru." }),
   BROKER_CONNECTED: () => ({ title: "MT5 baca saja dihubungkan", todo: "Di Auto Trading, pilih Hubungkan MT5 (baca saja)." }),
   MONITORING: () => ({ title: "Pemantauan M15/H1 dinyalakan", todo: "Di Monitoring, tekan Mulai pemantauan otomatis." }),
@@ -107,7 +107,7 @@ export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard;
             <Badge kind={STATE[item.state][0]}>{STATE[item.state][1]}</Badge></li>)}
         </ul>
         {dashboard.observation_only && <p className="mt-3 text-xs text-secondary-foreground">
-          Akun ini baru untuk pengamatan. Order Demo tersedia setelah Anda memberi izin Demo untuk akun ini di VSignal.app.</p>}
+          Akun ini baru untuk pengamatan. Order Demo tersedia setelah Anda memberi izin Demo untuk akun ini di Victory AI app.</p>}
       </div>}
       <div className="mt-4 grid gap-3">
         {terminal && <Disclosure title="Spesifikasi dari broker"
@@ -124,10 +124,10 @@ export function BrokerAccounts({ dashboard, busy, act }: { dashboard: Dashboard;
           <button type="button" className={`${secondary} mt-3`} disabled={busy || !LABEL.test(rename)}
             onClick={() => { act("accounts-rename", { account_id: active.id, label: rename.trim() }, "Nama akun diganti."); setRename(""); }}>
             Simpan nama</button>
-          <p className="mt-3 text-xs text-secondary-foreground">Putuskan atau hapus akun dari VSignal.app, Broker & Akun.</p>
+          <p className="mt-3 text-xs text-secondary-foreground">Putuskan atau hapus akun dari Victory AI app, Broker & Akun.</p>
         </Disclosure>
         <Disclosure title="Tambah akun broker" summary="mulai kosong dan nonaktif">
-          <p className="mb-3 text-sm text-secondary-foreground">Cara termudah: VSignal.app, Broker & Akun, Tambah akun broker. Di sana terminal MT5 terpisah disiapkan dan setiap langkah dipandu. Akun yang ditambahkan di sini dapat dilanjutkan di sana dengan nama yang sama.</p>
+          <p className="mb-3 text-sm text-secondary-foreground">Cara termudah: Victory AI app, Broker & Akun, Tambah akun broker. Di sana terminal MT5 terpisah disiapkan dan setiap langkah dipandu. Akun yang ditambahkan di sini dapat dilanjutkan di sana dengan nama yang sama.</p>
           <Field label="Nama akun" hint={<p className="text-xs text-secondary-foreground">Huruf, angka, spasi, titik, atau strip. Izin, pengaturan, dan riwayat akun lain tidak disalin.</p>}>
             <input value={name} maxLength={40} className={input} onChange={(event) => setName(event.target.value)} />
           </Field>

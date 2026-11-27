@@ -196,7 +196,7 @@ def mobile_message(kind: str, subject: str, *, evidence: str | None = None,
         raise ValueError("invalid mobile alert subject")
     # Which account this is about: broker, masked login and symbol, never a full login.
     tag = f"{account} · " if account else ""
-    head = f"VSignal · {tag}{HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
+    head = f"Victory AI · {tag}{HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
     if evidence and kind not in HANDSET_TITLE:
         head += f" · {evidence.replace('_', ' ')}"
     tail = f" · {occurred.astimezone(JAKARTA):%d/%m %H:%M} WIB" if occurred else ""

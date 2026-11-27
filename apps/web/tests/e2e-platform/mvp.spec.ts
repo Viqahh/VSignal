@@ -20,7 +20,7 @@ async function register(page: Page, email: string) {
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole("button", { name: "Buat akun" }).click();
-  await expect(page.getByRole("heading", { name: "Akun VSignal" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Akun Victory AI" })).toBeVisible();
   await expect(page.getByText(`Masuk sebagai ${email}. Kelola akses host di sini.`)).toBeVisible();
   await page.goto("/gold");
   await expect(page.getByRole("heading", { name: "Gold Monitor" })).toBeVisible();
@@ -31,7 +31,7 @@ async function signIn(page: Page, email: string) {
   await page.locator('input[type="email"]').fill(email);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole("button", { name: "Masuk", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Akun VSignal" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Akun Victory AI" })).toBeVisible();
   await page.goto("/gold");
   await expect(page.getByRole("heading", { name: "Gold Monitor" })).toBeVisible();
 }
@@ -247,7 +247,7 @@ test("registration, a session that survives a refresh, sign-out and sign-in", as
   await register(page, email);
   await expect(page.getByRole("link", { name: "Akun & Host" })).toBeVisible();
   await page.goto("/account");
-  await expect(page.getByRole("heading", { name: "Akun VSignal" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Akun Victory AI" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Mulai pemantauan otomatis" })).toHaveCount(0);
   await page.goto("/gold");
   await expect(page.getByRole("button", { name: "Daftarkan host" })).toHaveCount(0);

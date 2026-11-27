@@ -24,7 +24,7 @@ export const CHART_REVIEW_DISCLOSURE =
  * supervisor demo can never be read as a validated performance claim.
  */
 export const SIGNAL_AI_DISCLOSURE =
-  "VSignal is a decision-support system. Signals and Signal Strength are not profit guarantees or win probabilities. Historical accuracy and win-rate evaluation remain separate from live analysis.";
+  "Victory AI is a decision-support system. Signals and Signal Strength are not profit guarantees or win probabilities. Historical accuracy and win-rate evaluation remain separate from live analysis.";
 
 /**
  * A9C (D128): shown wherever Signal Strength itself is rendered, so the

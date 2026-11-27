@@ -25,15 +25,15 @@ const GROUPS: { id: string; title: string; kinds: readonly Kind[] }[] = [
 const GATES: Record<string, { title: string; blocked: string }> = {
   ENGINE_AUTHORIZED: { title: "Otorisasi kirim pada engine",
     blocked: "Nonaktif. Pengiriman memerlukan UAT terkontrol yang disetujui pemilik secara terpisah." },
-  NATIVE_GRANT: { title: "Izin pengiriman dari VSignal.app",
-    blocked: "Belum berlaku untuk akun ini. Hanya pemilik di Mac ini yang dapat memberikannya di VSignal, Smart Alerts." },
+  NATIVE_GRANT: { title: "Izin pengiriman dari Victory AI app",
+    blocked: "Belum berlaku untuk akun ini. Hanya pemilik di Mac ini yang dapat memberikannya di Victory AI, Smart Alerts." },
   DEVICE_PAIRED: { title: "MetaQuotes ID disiapkan", blocked: "Masukkan MetaQuotes ID dari aplikasi MT5 di ponsel Anda." },
   HOST_BOUND: { title: "Host terikat", blocked: "Daftarkan satu host di Akun & Host, lalu siapkan ID lagi." },
   HOST_REPORTING: { title: "Host melapor", blocked: "Host yang terikat sedang tidak melapor." },
   HANDSET_VERIFIED: { title: "Penerimaan di ponsel", blocked: "Belum terbukti. Hanya pesan uji yang boleh dikirim lebih dulu." },
-  HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Belum dilaporkan atau nonaktif. Disiapkan oleh panduan di VSignal." },
-  HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Diserahkan oleh VSignal.app saat izin pengiriman berlaku. Tombol uji terbuka setelah host melapor." },
-  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "Menyala sendiri lewat EA VSignal saat izin pengiriman berlaku; push di terminal (Tools, Options, Notifications) harus aktif." },
+  HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Belum dilaporkan atau nonaktif. Disiapkan oleh panduan di Victory AI." },
+  HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Diserahkan oleh Victory AI app saat izin pengiriman berlaku. Tombol uji terbuka setelah host melapor." },
+  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "Menyala sendiri lewat EA Victory AI saat izin pengiriman berlaku; push di terminal (Tools, Options, Notifications) harus aktif." },
 };
 
 const PAGE = 20;
@@ -155,7 +155,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           </ul>
           <p className="mt-3 text-sm">Izin pengiriman: {alerts.authorization?.current
             ? `${alerts.authorization.scope === "MOBILE_ALERTS_BOUNDED" ? `paling banyak ${alerts.authorization.max_messages} peringatan` : "satu pesan uji"}, sampai ${wib(alerts.authorization.valid_until_utc)} WIB`
-            : "tidak ada. Izin hanya diberikan dari VSignal.app"}.</p>
+            : "tidak ada. Izin hanya diberikan dari Victory AI app"}.</p>
           {test && <p className="mt-3 text-sm">Uji terakhir {wib(test.created_utc)} WIB: {label(test.state)}{test.current_pairing ? "" : " (perangkat sebelumnya)"}.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || !readiness.can_test} aria-describedby="mobile-test-note"
@@ -167,7 +167,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           <p id="mobile-test-note" className="mt-2 text-xs text-secondary-foreground">
             {readiness.can_test
               ? "Pesan uji tidak memuat data akun atau order. Diterima terminal belum berarti sampai di ponsel."
-              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini, dan izin satu pesan tidak terpakai. Buka VSignal.app, Smart Alerts."}
+              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini, dan izin satu pesan tidak terpakai. Buka Victory AI app, Smart Alerts."}
           </p>
         </Panel>}
       </div>

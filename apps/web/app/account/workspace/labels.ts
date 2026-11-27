@@ -13,7 +13,7 @@ const LABELS: Record<string, string> = {
   MT5_LOCAL: "MT5 Demo (baca saja)",
   BOTH: "Buy & Sell", BUY_ONLY: "Buy saja", SELL_ONLY: "Sell saja",
   MANUAL: "Manual", AUTO_COMPOUND: "Auto Compound", RISK_PCT: "Berbasis risiko (%)",
-  DYNAMIC: "Dinamis (ATR)", NONE: "Tanpa SL/TP", NOT_SENT: "Tidak terkirim", LOSS_GUARD: "Ditutup VSignal di batas rugi", LIMITED: "Terbatas", RISK_LIMITED: "Dibatasi risiko",
+  DYNAMIC: "Dinamis (ATR)", NONE: "Tanpa SL/TP", NOT_SENT: "Tidak terkirim", LOSS_GUARD: "Ditutup Victory AI di batas rugi", LIMITED: "Terbatas", RISK_LIMITED: "Dibatasi risiko",
   BROKER_HOURS: "Jam broker", CUSTOM: "Custom", CONSERVATIVE: "Conservative", BALANCED: "Balanced",
   // orders
   OPEN: "Terbuka", CLOSED: "Selesai", REJECTED: "Ditolak", UNCERTAIN: "Belum pasti",
@@ -77,8 +77,8 @@ const TEXTS: Record<string, string> = {
     "Pengiriman order Demo tetap nonaktif sampai ada persetujuan operator, host terikat, dan buku terminal terverifikasi.",
   "Demo execution has current operator and device approval. Each entry still requires the risk gates and terminal validation.":
     "Eksekusi Demo memiliki persetujuan operator dan perangkat yang berlaku. Setiap entri tetap memerlukan gerbang risiko dan validasi terminal.",
-  "No owner-approved Demo execution policy is provisioned. Start a Demo execution session from VSignal.app only after the policy is installed.":
-    "Belum ada izin Demo untuk akun ini. Beri izin di VSignal.app, Auto Trading Demo.",
+  "No owner-approved Demo execution policy is provisioned. Start a Demo execution session from Victory AI app only after the policy is installed.":
+    "Belum ada izin Demo untuk akun ini. Beri izin di Victory AI app, Auto Trading Demo.",
   "Broker-hours mode. No verified session calendar is available offline, so only the weekend close is enforced; holidays and session breaks are not known.":
     "Mode jam broker. Kalender sesi terverifikasi tidak tersedia, jadi hanya penutupan akhir pekan yang diterapkan; hari libur dan jeda sesi tidak diketahui.",
   "Alerts are recorded in this account's outbox. No push, email or webhook delivery is enabled on this deployment.":
@@ -127,7 +127,7 @@ const GATES: Record<string, string> = {
   "Maximum exposure": "Batas eksposur lot tercapai",
   Margin: "Margin tidak cukup",
   "Direction filter": "Arah dibatasi",
-  "Demo session": "Sesi Demo tidak berlaku; mulai atau lanjutkan dari VSignal.app",
+  "Demo session": "Sesi Demo tidak berlaku; mulai atau lanjutkan dari Victory AI app",
   "Owner policy timeframe": "Timeframe di luar kebijakan pemilik",
   "Owner policy lot": "Lot melebihi kebijakan pemilik",
   "Owner policy MAX_CASH_LOSS_PER_ORDER": "Rugi per order melebihi kebijakan pemilik",

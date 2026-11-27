@@ -134,6 +134,7 @@ class ExecSettings(BaseModel):
     # Adaptive MVP. Every default below is the behavior that existed before it, so a
     # settings row saved by an earlier build means exactly what it meant then.
     strategy_profile: Literal["CUSTOM", "CONSERVATIVE", "BALANCED"] = "CUSTOM"
+    rr_ratio: Literal["1", "2"] | None = None
     risk_per_trade_pct: Decimal = Field(default=Decimal("0.5"), gt=0, le=2)
     reentry_mode: Literal["LIMITED", "RISK_LIMITED", "OFF"] = "LIMITED"
     daily_limit_unit: Literal["PCT", "USD"] = "PCT"
@@ -166,12 +167,15 @@ class ExecSettings(BaseModel):
                     del changes[name]
             if self.reentry_mode == "OFF":
                 changes["reentry_mode"] = "OFF"
-            return self.model_copy(update=changes)
-        own = self.override(timeframe)
-        if own is None:
-            return self
-        changes = own.model_dump(exclude_none=True, exclude={"max_trades_per_day"})
-        return self.model_copy(update=changes)
+            effective = self.model_copy(update=changes)
+        else:
+            own = self.override(timeframe)
+            effective = self.model_copy(update=own.model_dump(
+                exclude_none=True, exclude={"max_trades_per_day"}) if own else {})
+        if self.rr_ratio is not None and effective.exit_mode == "MANUAL":
+            effective = effective.model_copy(update={
+                "tp_distance": effective.sl_distance * Decimal(self.rr_ratio)})
+        return effective
 
     def override(self, timeframe: str) -> TimeframeSettings | None:
         if self.strategy_profile != "CUSTOM":
@@ -210,13 +214,16 @@ class ExecSettings(BaseModel):
             raise ValueError("custom session must span a non-zero window")
         # A protective stop is mandatory, so a stop that is not tighter than
         # the target would make every trade a guaranteed loss on noise.
-        if self.sl_distance >= self.tp_distance * 5:
+        if self.rr_ratio is None and self.sl_distance >= self.tp_distance * 5:
             raise ValueError("stop distance is implausibly wide against the target")
         for frame in (self.m15, self.h1):
-            if frame and (frame.sl_distance or self.sl_distance) >= (
+            if self.rr_ratio is None and frame and (frame.sl_distance or self.sl_distance) >= (
                 frame.tp_distance or self.tp_distance
             ) * 5:
                 raise ValueError("stop distance is implausibly wide against the target")
+        for timeframe in ("M15", "H1"):
+            if self.effective(timeframe).tp_distance > 500:
+                raise ValueError(f"{timeframe} target distance exceeds 500")
         if not self.auto_timeframes or len(set(self.auto_timeframes)) != len(
             self.auto_timeframes
         ):

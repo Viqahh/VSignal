@@ -94,6 +94,7 @@ export type ExecSettings = {
   auto_execute: boolean;
   auto_timeframes: Timeframe[];
   strategy_profile: "CUSTOM" | "CONSERVATIVE" | "BALANCED";
+  rr_ratio?: "1" | "2" | null;
   risk_per_trade_pct: string;
   reentry_mode: "LIMITED" | "RISK_LIMITED" | "OFF";
   daily_limit_unit: "PCT" | "USD";

@@ -641,7 +641,7 @@ def test_a_message_names_the_account_and_never_the_full_login(other):
     tag = account_tag(other["user"])
     text = alerts.mobile_message("EXECUTION_FILLED", "M15 BUY position opened", account=tag,
                                  occurred=NOW())
-    assert tag == "EGlobalTrade-Demo ****123 XAUUSD" and tag in text and text.startswith("VSignal")
+    assert tag == "EGlobalTrade-Demo ****123 XAUUSD" and tag in text and text.startswith("Victory AI")
     assert LOGIN not in text and len(text) <= 160
 
 

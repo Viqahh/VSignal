@@ -1831,7 +1831,7 @@ class Journal:
                 return value.isoformat().replace("+00:00", "Z")
 
             message = (
-                f"VSignal decision support {decision.direction.value} XAU/USD {decision.timeframe} "
+                f"Victory AI decision support {decision.direction.value} XAU/USD {decision.timeframe} "
                 f"{decision.provider} bar={decision.latest_observation} "
                 f"gen={short_time(decision.generated_at)} broker={policy.server}/{policy.symbol} "
                 f"VERIFIED bid={broker.bid} ask={broker.ask} "

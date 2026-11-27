@@ -243,7 +243,7 @@ def positions() -> str:
     opened = [row for row in rows if row["status"] == "OPEN"]
     bare = sum(row["risk"] is not None for row in opened)
     if not rows:
-        return "Tidak ada posisi Demo milik VSignal."
+        return "Tidak ada posisi Demo milik Victory AI."
     return (f"{len(opened)} posisi Demo tetap terbuka dan TIDAK ditutup"
             + (f" ({bare} TANPA SL/TP; tutup sendiri di MetaTrader bila perlu)" if bare else
                "; SL/TP tetap di broker" if opened else "")

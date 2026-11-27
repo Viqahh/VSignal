@@ -9,10 +9,10 @@ import { test, expect } from "@playwright/test";
  * misconfigured or reused server would fail these assertions rather
  * than passing against the wrong app.
  */
-test("the launched server is VSignal, not an unrelated local app", async ({ page }) => {
+test("the launched server is Victory AI, not an unrelated local app", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page).toHaveTitle("VSignal — Trading Decision Support");
+  await expect(page).toHaveTitle("Victory AI — Trading Decision Support");
   await expect(page.getByRole("button", { name: "Run Analysis" })).toBeVisible();
   await expect(page.getByText(/smartin/i)).toHaveCount(0);
 });

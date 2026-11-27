@@ -243,7 +243,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   return (
     <div className="gm flex min-w-0 flex-col gap-4 [&>:first-child]:mb-0 lg:[&>:first-child]:mb-2">
       <PageHeader
-        title={accountOnly ? "Akun VSignal" : "Gold Monitor"}
+        title={accountOnly ? "Akun Victory AI" : "Gold Monitor"}
         lead={accountOnly ? `Masuk sebagai ${dashboard.email}. Kelola akses host di sini.`
           : ["XAU/USD · M15 dan H1", ...(shown ? [accountName(shown)] : [])].join(" · ")}
         action={<div className="flex flex-wrap items-center gap-2">
@@ -332,7 +332,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
         </div>
         {enrollment && (
           <div className="mt-3 rounded-md border border-border bg-muted p-3 text-sm">
-            <p className="font-semibold">Biasanya tidak diperlukan: VSignal menghubungkan Mac ini saat sesi pertama dimulai. Untuk host lain:</p>
+            <p className="font-semibold">Biasanya tidak diperlukan: Victory AI menghubungkan Mac ini saat sesi pertama dimulai. Untuk host lain:</p>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all text-xs">
 {`python -m mt5.vsignal_agent enroll --code ${enrollment}`}
             </pre>
@@ -407,7 +407,7 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
   return (
     <div className="gm mx-auto max-w-md p-4">
       <PageHeader
-        title="VSignal"
+        title="Victory AI"
         lead="Masuk ke akun, host, pengaturan, dan jurnal Anda."
       />
       {error && (

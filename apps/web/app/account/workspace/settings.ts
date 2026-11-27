@@ -4,6 +4,16 @@ export type Profile = ExecSettings["strategy_profile"];
 export const profileOf = (s: ExecSettings): Profile => s.strategy_profile ?? "CUSTOM";
 export const frameKey = (frame: Timeframe) => (frame === "M15" ? "m15" : "h1");
 
+const targetFor = (stop: string, ratio: "1" | "2") => {
+  const parts = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(stop);
+  if (!parts) return ""; // validation reports malformed distances
+  const places = (parts[2]?.length ?? 0) - Number(parts[3] ?? 0);
+  if (!Number.isSafeInteger(places) || Math.abs(places) > 1000) return "";
+  const digits = String(BigInt(parts[1] + (parts[2] ?? "")) * BigInt(ratio)).padStart(places + 1, "0");
+  return places > 0 ? `${digits.slice(0, -places)}.${digits.slice(-places)}`.replace(/\.?0+$/, "")
+    : digits + "0".repeat(-places);
+};
+
 // Mirrors PRESETS and PRESET_TIMEFRAMES in services/engine/app/local_gold_exec.py; the engine
 // decides. goldSettings.test.ts fails if the two drift apart.
 export const PRESETS = {
@@ -24,12 +34,13 @@ export const PRESET_TIMEFRAMES = {
 /** What an entry on one timeframe is judged against. A preset only tightens saved ceilings. */
 export function effective(s: ExecSettings, frame: Timeframe): ExecSettings {
   const profile = profileOf(s);
+  let result: ExecSettings;
   if (profile !== "CUSTOM") {
     const p = PRESETS[profile];
     const usd = s.daily_limit_unit === "USD";
     const tighter = (key: "risk_per_trade_pct" | "daily_loss_limit_pct" | "daily_profit_target_pct") =>
       String(Math.min(p[key], Number(s[key])));
-    return {
+    result = {
       ...s, ...PRESET_TIMEFRAMES[frame], lot_mode: "RISK_PCT", exit_mode: "MANUAL",
       risk_per_trade_pct: tighter("risk_per_trade_pct"),
       max_trades_per_day: Math.min(p.max_trades_per_day, s.max_trades_per_day),
@@ -40,15 +51,18 @@ export function effective(s: ExecSettings, frame: Timeframe): ExecSettings {
         daily_profit_target_pct: tighter("daily_profit_target_pct"),
       }),
     };
+  } else {
+    const own = Object.fromEntries(Object.entries(s[frameKey(frame)] ?? {})
+      .filter(([key, value]) => value !== null && key !== "max_trades_per_day"));
+    result = { ...s, ...own };
   }
-  const own = Object.fromEntries(Object.entries(s[frameKey(frame)] ?? {})
-    .filter(([key, value]) => value !== null && key !== "max_trades_per_day"));
-  return { ...s, ...own };
+  return s.rr_ratio && result.exit_mode === "MANUAL"
+    ? { ...result, tp_distance: targetFor(result.sl_distance, s.rr_ratio) } : result;
 }
 
 // The engine's DYNAMIC rule (plan_entry in local_gold_exec.py): a simple 14-bar ATR of that
 // timeframe's closed broker candles, with a floor of twice the current spread on the stop.
-export const BARE_WARNING = "TANPA SL/TP: broker tidak membatasi kerugian. VSignal menutup posisi pada bagian batas rugi harian hanya selama Mac, host, dan terminal menyala; kerugian dapat melewati batas. Hanya berlaku di sesi Demo yang izinnya mengizinkan.";
+export const BARE_WARNING = "TANPA SL/TP: broker tidak membatasi kerugian. Victory AI menutup posisi pada bagian batas rugi harian hanya selama Mac, host, dan terminal menyala; kerugian dapat melewati batas. Hanya berlaku di sesi Demo yang izinnya mengizinkan.";
 export const DYNAMIC_SHORT = "SL terbesar dari 1,5 × ATR(14) atau 2 × spread; TP 2 × SL";
 export const DYNAMIC_NOTE = "ATR sederhana dari 15 candle broker tertutup berurutan pada timeframe itu; bila tidak lengkap, entri ditolak. Jarak Manual tidak dipakai. Belum tervalidasi.";
 
@@ -108,7 +122,7 @@ export function validate(s: ExecSettings): Record<string, string> {
     if (problem) found[key] = `${bound.label}: ${problem}`;
   }
   const wide = (sl: unknown, tp: unknown) => Number(sl) >= Number(tp) * 5;
-  if (!found.sl_distance && !found.tp_distance && wide(s.sl_distance, s.tp_distance)) {
+  if (!s.rr_ratio && !found.sl_distance && !found.tp_distance && wide(s.sl_distance, s.tp_distance)) {
     found.sl_distance = "Stop loss: harus kurang dari 5 × take profit";
   }
   for (const frame of TIMEFRAMES) {
@@ -121,9 +135,15 @@ export function validate(s: ExecSettings): Record<string, string> {
     }
     // Named on a value this timeframe owns: an inherited one is corrected under Umum.
     const key = own.sl_distance !== null ? "sl_distance" : own.tp_distance !== null ? "tp_distance" : null;
-    if (key && wide(own.sl_distance ?? s.sl_distance, own.tp_distance ?? s.tp_distance)) {
+    if (!s.rr_ratio && key && wide(own.sl_distance ?? s.sl_distance, own.tp_distance ?? s.tp_distance)) {
       found[`${frameKey(frame)}.${key}`] ??= `${frame}: stop loss harus kurang dari 5 × take profit`;
     }
+    if (s.rr_ratio && Number(effective(s, frame).tp_distance) > 500) {
+      found[`${frameKey(frame)}.sl_distance`] = `${frame}: take profit maksimal 500`;
+    }
+  }
+  if (s.rr_ratio && TIMEFRAMES.some((frame) => Number(effective(s, frame).tp_distance) > 500)) {
+    found.rr_ratio = "Risk : Reward: take profit maksimal 500";
   }
   if (s.auto_timeframes.length === 0) found.auto_timeframes = "Timeframe aktif: pilih minimal satu";
   for (const key of ["session_start", "session_end"] as const) {

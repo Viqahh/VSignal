@@ -70,8 +70,9 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
     const whole = (BOUNDS as Record<string, { whole?: boolean }>)[field.key]?.whole;
     const value = whole ? raw === "" ? NaN : Number(raw) : raw;
     setDraft((current) => field.frame
-      ? { ...current, [field.frame]: { ...(current[field.frame] ?? EMPTY_FRAME), [field.key]: value } }
-      : { ...current, [field.key]: value });
+      ? { ...current, ...(field.key === "tp_distance" ? { rr_ratio: null } : {}),
+          [field.frame]: { ...(current[field.frame] ?? EMPTY_FRAME), [field.key]: value } }
+      : { ...current, ...(field.key === "tp_distance" ? { rr_ratio: null } : {}), [field.key]: value });
   };
   /** Take the owner to one field, changing no setting: its own control if shown, else a correction box. */
   const reveal = (path: string) => {
@@ -103,9 +104,10 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
       hint={extra.hint && <p className={`text-xs ${extra.hint.startsWith("Risk :") ? "font-semibold text-primary" : "text-secondary-foreground"}`}>{extra.hint}</p>}>
       <input type="number" inputMode="decimal" data-field={key} aria-label={name} step={step} className={`${input} ${extra.tone ?? ""}`} aria-invalid={Boolean(errors[key])}
         value={typeof draft[key] === "number" && Number.isNaN(draft[key]) ? "" : String(draft[key] ?? "")}
-        onChange={(event) => set(key, (typeof settings[key] === "number"
+        onChange={(event) => setDraft((current) => ({ ...current,
+          ...(key === "tp_distance" ? { rr_ratio: null } : {}), [key]: (typeof settings[key] === "number"
           ? event.target.value === "" ? NaN : Number(event.target.value)
-          : event.target.value) as ExecSettings[NumberKey])} />
+          : event.target.value) as ExecSettings[NumberKey] }))} />
     </Field>
   );
   const capHint = preset ? "Profil memakai nilai yang lebih ketat." : undefined;
@@ -114,12 +116,12 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
   const daily = (kind: "loss_limit" | "profit_target") => usd ? `$${eff[`daily_${kind}_usd`]}` : `${eff[`daily_${kind}_pct`]}%`;
   const hidden = (home: string) => Object.keys(errors).some((key) => HIDDEN_FIELD_HOME[key] === home);
 
-  const startBlock = execution.kill_switch ? "Untuk akun Demo, mulai dari VSignal.app. Untuk simulasi, lepas penghentian darurat dahulu."
+  const startBlock = execution.kill_switch ? "Untuk akun Demo, mulai dari Victory AI app. Untuk simulasi, lepas penghentian darurat dahulu."
     : settings.mode === "DISABLED" ? "Pilih mode eksekusi lalu simpan."
       : settings.auto_execute ? "Entri otomatis sudah aktif."
         : dirty ? "Simpan atau reset perubahan dahulu; Mulai hanya memakai pengaturan tersimpan."
           : settings.mode === "MT5_DEMO" && sessionState !== undefined && sessionState !== "READY"
-            ? "Mulai sesi Demo dari VSignal.app; konfirmasi di sana juga menyalakan entri otomatis."
+            ? "Mulai sesi Demo dari Victory AI app; konfirmasi di sana juga menyalakan entri otomatis."
             : state === "BLOCKED" ? text(execution.status?.reason) || "Eksekusi diblokir." : "";
   // Settings are configuration: they save with execution off and the emergency stop on.
   const saveBlock = invalid ? Object.values(errors)[0] : "";
@@ -152,7 +154,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               : "Tombolnya selalu terlihat di bilah atas; menolak semua entri baru tanpa menutup posisi."}
           </p>
           {execution.kill_switch && <p className="w-full text-xs text-secondary-foreground">
-            Pengaturan tetap dapat disimpan. Untuk Auto Trading Demo tidak perlu dilepas di sini: Mulai sesi Demo di VSignal.app mengaturnya setelah Anda menyetujui.</p>}
+            Pengaturan tetap dapat disimpan. Untuk Auto Trading Demo tidak perlu dilepas di sini: Mulai sesi Demo di Victory AI app mengaturnya setelah Anda menyetujui.</p>}
           {execution.kill_switch && !dashboard.switch_blockers?.includes("SESSION_OPEN") && <button type="button" className={secondary} disabled={busy}
             onClick={() => act("exec-kill", { engaged: false },
               "Penghentian darurat dilepas. Eksekusi tetap nonaktif sampai Anda mengaktifkannya.")}>
@@ -173,7 +175,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
             <fieldset aria-label="Profil strategi" className="grid gap-3 sm:grid-cols-3">
               {PROFILES.map(({ id, icon: Icon, note }) => (
                 <label key={id} className={`relative flex min-w-0 cursor-pointer gap-3 rounded-lg border p-3.5 has-focus-visible:ring-2 has-focus-visible:ring-ring ${
-                  profile === id ? "border-primary bg-primary/10" : "border-border bg-background hover:border-secondary-foreground"}`}>
+                  profile === id ? "gm-gold-selected" : "border-border bg-background hover:border-secondary-foreground"}`}>
                   <input type="radio" name={`${formId}-profile`} aria-label={label(id)} className="absolute inset-0 m-0 cursor-pointer opacity-0"
                     checked={profile === id} onChange={() => set("strategy_profile", id)} />
                   <Icon size={22} aria-hidden="true" className="mt-0.5 shrink-0 text-primary" />
@@ -187,6 +189,23 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                 </label>
               ))}
             </fieldset>
+            <fieldset aria-label="Risk : Reward" className="mt-4 border-t border-border pt-4">
+              <legend className="text-sm font-semibold">Risk : Reward</legend>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {(["1", "2"] as const).map((ratio) => <button key={ratio} type="button"
+                  data-field="rr_ratio" aria-pressed={draft.rr_ratio === ratio}
+                  className={`${secondary} ${draft.rr_ratio === ratio ? "gm-gold-selected" : ""}`}
+                  onClick={() => set("rr_ratio", ratio)}>1:{ratio}</button>)}
+                {profile === "CUSTOM" && draft.rr_ratio && <button type="button" className={secondary}
+                  onClick={() => set("rr_ratio", null)}>TP manual</button>}
+              </div>
+              <p className="mt-2 text-xs text-secondary-foreground">
+                {draft.rr_ratio ? "Pada aturan Manual, TP dihitung dari SL efektif M15/H1. Mengubah TP manual menghapus pilihan RR; aturan Dinamis tetap memakai ATR."
+                  : "Belum memilih RR baru: TP tersimpan tetap dipakai, termasuk rasio lama 1:1,5."}
+              </p>
+              {errors.rr_ratio && <p className="mt-1 text-xs text-red-300">{errors.rr_ratio}</p>}
+              <EffectiveSummary draft={draft} />
+            </fieldset>
             <p className="mt-3 text-xs text-secondary-foreground" aria-label="Keterangan profil">
               {preset
                 ? `${label(profile)} membatasi risiko; BELUM TERVALIDASI untuk keuntungan. Nilai Custom Anda tetap tersimpan.`
@@ -198,13 +217,13 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               <Segmented label="Eksekusi" value={draft.mode} onChange={(value) => set("mode", value)}
                 options={[{ value: "DISABLED", label: "Nonaktif" }, { value: "SIMULATED", label: "Simulasi" },
                   ...(draft.mode === "MT5_DEMO" || demoReady ? [{ value: "MT5_DEMO" as const, label: "MT5 Demo" }] : [])]}
-                note="Auto Trading Demo dinyalakan dari VSignal.app (Mulai sesi Demo); mode di sini mengikuti sendiri." />
-              <a className={`${secondary} no-underline`} href="vsignal://auto-trading">Buka VSignal.app</a>
+                note="Auto Trading Demo dinyalakan dari Victory AI app (Mulai sesi Demo); mode di sini mengikuti sendiri." />
+              <a className={`${secondary} no-underline`} href="vsignal://auto-trading">Buka Victory AI app</a>
               <fieldset aria-label="Timeframe aktif" className="grid grid-cols-2 gap-3">
                 {TIMEFRAMES.map((frame) => {
                   const on = draft.auto_timeframes.includes(frame);
                   return (
-                    <label key={frame} className={`flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border px-3 ${on ? "border-primary bg-primary/10" : "border-border bg-background"}`}>
+                    <label key={frame} className={`flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border px-3 ${on ? "gm-gold-selected" : "border-border bg-background"}`}>
                       <input type="checkbox" data-field={frame === "M15" ? "auto_timeframes" : undefined} aria-label={frame} className="size-5 shrink-0 accent-primary" checked={on}
                         onChange={(event) => set("auto_timeframes", event.target.checked
                           ? TIMEFRAMES.filter((item) => item === frame || draft.auto_timeframes.includes(item))
@@ -261,7 +280,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                     <Derived label="Lot per order" value={draft.starting_capital ? "modal / 100.000" : "saldo / 100.000"}
                       note="Dibulatkan turun ke langkah volume broker." />
                     <Field label="Modal awal (USD)" error={errors.starting_capital}
-                      hint={<p className="text-xs text-secondary-foreground">Kosong: saldo broker. Diisi: modal ini ditambah hasil VSignal sejak disimpan, tidak pernah di atas saldo broker.</p>}>
+                      hint={<p className="text-xs text-secondary-foreground">Kosong: saldo broker. Diisi: modal ini ditambah hasil Victory AI sejak disimpan, tidak pernah di atas saldo broker.</p>}>
                       <input type="number" inputMode="decimal" data-field="starting_capital" aria-label="Modal awal (USD)" step="1" min="0" className={input}
                         aria-invalid={Boolean(errors.starting_capital)} value={draft.starting_capital ?? ""}
                         onChange={(event) => set("starting_capital", event.target.value === "" ? null : event.target.value)} />
@@ -284,10 +303,10 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               </div>
               {!preset && TIMEFRAMES.some((frame) => effective(draft, frame).exit_mode === "NONE")
                 && <div className="mt-4" role="alert"><Note tone="warn">{BARE_WARNING}</Note></div>}
-              {preset && <PresetSummary draft={draft} />}
               {!preset && draft.lot_mode === "AUTO_COMPOUND" && <LotPreview disabled={busy} post={post} />}
             </> : <FrameFields key={scope} frame={scope} draft={draft} errors={errors}
-              onChange={(value) => set(frameKey(scope), value)} />}
+              onChange={(value, manualTp) => setDraft((current) => ({ ...current,
+                ...(manualTp ? { rr_ratio: null } : {}), [frameKey(scope)]: value }))} />}
           </div>
         </Panel>
 
@@ -414,29 +433,26 @@ function Derived({ label: name, value, note }: { label: string; value: string; n
   );
 }
 
-function PresetSummary({ draft }: { draft: ExecSettings }) {
+function EffectiveSummary({ draft }: { draft: ExecSettings }) {
   return (
-    <div className="mt-4 rounded-lg border border-border bg-background p-4">
-      <p className="mb-3 text-sm font-semibold">Nilai efektif profil {label(profileOf(draft))}</p>
+    <div className="mt-3 rounded-lg border border-border bg-background p-3">
+      <p className="mb-3 text-sm font-semibold">Nilai efektif M15 / H1</p>
       <div className="grid gap-4 sm:grid-cols-2">
         {TIMEFRAMES.map((frame) => {
           const e = effective(draft, frame);
           return <dl key={frame} aria-label={`Efektif profil ${frame}`} className="grid grid-cols-3 gap-3">
-            <Figure label={`${frame} SL / TP`} value={`${e.sl_distance} / ${e.tp_distance}`} />
-            <Figure label="Risk : Reward" value={riskReward(e.sl_distance, e.tp_distance) ?? "—"} />
-            <Figure label="Ukuran" value={`${e.risk_per_trade_pct}% risiko`} />
+            <Figure label={`${frame} SL / TP`} value={e.exit_mode === "MANUAL" ? `${e.sl_distance} / ${e.tp_distance}` : e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : "Tidak ada"} />
+            <Figure label="Risk : Reward" value={e.exit_mode === "MANUAL" ? riskReward(e.sl_distance, e.tp_distance) ?? "—" : "—"} />
+            <Figure label="Ukuran" value={lotText(e)} />
           </dl>;
         })}
       </div>
-      <p className="mt-3 text-xs text-secondary-foreground">
-        Ditetapkan profil. Ukuran lot, SL/TP dan nilai M15/H1 Custom Anda disembunyikan, tetap tersimpan, dan kembali saat memilih Custom.
-      </p>
     </div>
   );
 }
 
 function FrameFields({ frame, draft, errors, onChange }: {
-  frame: Timeframe; draft: ExecSettings; errors: Record<string, string>; onChange: (value: TimeframeSettings | null) => void;
+  frame: Timeframe; draft: ExecSettings; errors: Record<string, string>; onChange: (value: TimeframeSettings | null, manualTp?: boolean) => void;
 }) {
   const own = draft[frameKey(frame)] ?? EMPTY_FRAME;
   const [open, setOpen] = useState(draft[frameKey(frame)] !== null);
@@ -446,7 +462,8 @@ function FrameFields({ frame, draft, errors, onChange }: {
   const put = (change: Partial<TimeframeSettings>) => {
     const next = { ...own, ...change };
     setOpen(true);
-    onChange(Object.values(next).every((item) => item === null) ? null : next);
+    onChange(Object.values(next).every((item) => item === null) ? null : next,
+      Object.hasOwn(change, "tp_distance"));
   };
   const e = effective(draft, frame);
   const summary = <p aria-label={`Efektif ${frame}`} className="rounded-md bg-muted px-3 py-2 text-xs text-secondary-foreground">
@@ -552,7 +569,7 @@ function Connection({ dashboard, busy, act }: { dashboard: Dashboard; busy: bool
           </p>
           <p className="mt-1">Kesiapan — engine: {ready(session.readiness.engine)}; host: {ready(session.readiness.host)}; EA: {ready(session.readiness.ea)}. Status tidak diketahui tidak pernah berarti terverifikasi.</p>
           <p className="mt-1">{session.instructions ? text(session.instructions)
-            : "Sesi dimulai, dijeda dan diakhiri hanya dari VSignal.app. Tombol Mulai di halaman ini hanya mengaktifkan entri di dalam sesi yang sudah berlaku."}</p>
+            : "Sesi dimulai, dijeda dan diakhiri hanya dari Victory AI app. Tombol Mulai di halaman ini hanya mengaktifkan entri di dalam sesi yang sudah berlaku."}</p>
         </Note>}
         <p className="text-secondary-foreground" aria-label="Persetujuan Demo">
           {execution.authorization

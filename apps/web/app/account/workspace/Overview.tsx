@@ -82,7 +82,7 @@ export function Overview({ dashboard, go }: { dashboard: Dashboard; go: (tab: Ta
       <Panel title="Posisi terbuka" icon={<Briefcase size={18} />} className="lg:col-span-2"
         aside={<Badge>{positions.length} posisi</Badge>}>
         <dl className="mb-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Figure label="Posisi VSignal terbuka" value={execution.positions.length} />
+          <Figure label="Posisi Victory AI terbuka" value={execution.positions.length} />
           {execution.connected_account && <Figure label="Posisi broker" value={execution.connected_positions.length} />}
           {days.length === 0 && <>
             <Figure label="Entri hari ini" value={String(execution.day.entries ?? 0)} />

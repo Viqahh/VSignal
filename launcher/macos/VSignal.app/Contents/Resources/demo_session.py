@@ -398,7 +398,7 @@ def summary(minutes: int | None = None) -> dict:
         settings.lot_mode, f"otomatis modal/{settings.equity_divisor}")
     text = (
         f"Akun {policy.account_masked} · {policy.server} · {policy.symbol} (DEMO).\n"
-        f"VSignal boleh mengirim order Demo untuk sinyal {', '.join(frames)} yang memenuhi syarat.\n"
+        f"Victory AI boleh mengirim order Demo untuk sinyal {', '.join(frames)} yang memenuhi syarat.\n"
         f"Lot {lot}, paling besar {policy.max_lot}. Posisi paling banyak "
         f"{min(policy.max_concurrent, settings.max_concurrent)}. "
         f"Rugi per order paling besar {policy.max_cash_loss_per_order}, per hari "

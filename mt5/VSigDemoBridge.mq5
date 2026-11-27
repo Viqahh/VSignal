@@ -10,6 +10,15 @@
 // Workers are opened by the hub only while VSignalWorkers.txt names them. A worker alone can do
 // nothing: the trader needs the session file and a command, the notifier a message file.
 #property strict
+#ifdef VSIGNAL_HUB
+#property description "Victory AI account hub"
+#endif
+#ifdef VSIGNAL_DEMO_ORDER_SEND
+#property description "Victory AI Demo trader"
+#endif
+#ifdef VSIGNAL_DEMO_MOBILE_SEND
+#property description "Victory AI notification worker"
+#endif
 #ifdef VSIGNAL_DEMO_ORDER_SEND
 #ifdef VSIGNAL_DEMO_MOBILE_SEND
 ORDER_AND_NOTIFICATION_CODE_ARE_NEVER_ONE_BUILD
@@ -346,7 +355,7 @@ void Refuse(const string id, const string reason)
    if(FileIsExist(path)) return;
    Publish("VSignalDemoRefusal.part", path,
            "command_id="+key+"\r\nreason="+reason+"\r\n", false);
-   Print("VSignal Demo command refused: "+reason);
+   Print("Victory AI Demo command refused: "+reason);
 }
 
 void Receipt(const string id, const uint retcode, const ulong order,
@@ -581,7 +590,7 @@ void ProcessMobile()
       || (attempt != "1" && attempt != "2" && attempt != "3")
       || !Hex(pairing, 32) || Field(body,"account_binding") != AccountBinding
       || StringLen(message) < 1 || StringLen(message) > 160
-      || StringFind(message,"VSignal") != 0) return;
+      || (StringFind(message,"Victory AI") != 0 && StringFind(message,"VSignal") != 0)) return;
    // SendNotification allows 10 calls a minute: one per two timer passes at most.
    static datetime last_call = 0;
    if(TimeLocal() - last_call < 7) return;

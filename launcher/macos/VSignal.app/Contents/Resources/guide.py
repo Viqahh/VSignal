@@ -127,7 +127,7 @@ def check() -> dict:
             action = todo
 
     if differs():
-        found("Aplikasi VSignal tidak sama dengan runtime terpasang. Perbarui sebelum memulai sesi.")
+        found("Aplikasi Victory AI tidak sama dengan runtime terpasang. Perbarui sebelum memulai sesi.")
     wanted = profile()
     current = os.environ.get("VSIGNAL_BROKER_PROFILE") or "default"
     account = wanted["account"] or "akun pertama"
@@ -143,7 +143,7 @@ def check() -> dict:
     data = book()
     now = datetime.now(UTC)
     if data is None:
-        found(f"Terminal {server} belum mengirim data. Buka terminal dan pasang EA VSignal "
+        found(f"Terminal {server} belum mengirim data. Buka terminal dan pasang EA VSignal (Victory AI) "
               f"pada grafik {symbol}.")
     else:
         try:
