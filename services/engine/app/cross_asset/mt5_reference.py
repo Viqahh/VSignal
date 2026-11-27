@@ -14,7 +14,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .domain import CANONICAL_INSTRUMENTS, CROSS_ASSET_TIMEFRAMES, interval_seconds
+from .domain import CANONICAL_INSTRUMENTS, CROSS_ASSET_TIMEFRAMES, AssetClass, interval_seconds
 from .errors import (
     CrossAssetDataInvalid,
     CrossAssetDataUnavailable,
@@ -96,6 +96,7 @@ class Mt5ReferenceProvider:
             raise CrossAssetProviderNotConfigured(
                 "cash-index identity is not verified for this broker symbol"
             )
+        spec = CANONICAL_INSTRUMENTS[instrument]
         try:
             api = self._api or __import__("MetaTrader5")
         except ImportError as exc:
@@ -132,6 +133,11 @@ class Mt5ReferenceProvider:
                     raise CrossAssetDataUnavailable("MT5 symbol could not be selected")
                 if specification.custom:
                     raise CrossAssetDataInvalid("custom MT5 symbols are not accepted")
+                if spec.asset_class in {AssetClass.FOREX, AssetClass.METAL} and (
+                    getattr(specification, "currency_base", None) != instrument[:3]
+                    or getattr(specification, "currency_profit", None) != instrument[3:]
+                ):
+                    raise CrossAssetDataInvalid("MT5 broker symbol currency identity mismatch")
                 chart_modes = {
                     api.SYMBOL_CHART_MODE_BID: "BID",
                     api.SYMBOL_CHART_MODE_LAST: "LAST",
@@ -145,7 +151,6 @@ class Mt5ReferenceProvider:
                     raise CrossAssetDataUnavailable("MT5 candle history is unavailable")
             finally:
                 api.shutdown()
-        spec = CANONICAL_INSTRUMENTS[instrument]
         try:
             candles = tuple(
                 CrossAssetCandle(

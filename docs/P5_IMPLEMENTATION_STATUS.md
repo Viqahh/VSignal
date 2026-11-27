@@ -5,7 +5,7 @@ This is a development handover, **not** a deployment or acceptance report. P5 re
 ## Implemented in the branch
 
 - An opt-in `MT5_REFERENCE` candle adapter uses the existing cross-asset provider, capability, analysis, scanner, catalog and website paths. It imports the Windows-only MetaTrader5 package only when selected. The default `VENDOR` cross-asset source and Binance Crypto paths are unchanged.
-- The adapter names a dedicated portable terminal by absolute path, requires a reference-only marker, verifies the connected terminal path, account login and server, discovers the configured exact broker symbol in the terminal, reads only completed bars (`start_pos=1`), records broker symbol and Bid/Last chart basis, and rejects malformed, duplicate, or unverified-gapped history. It makes no order call. Non-exact index aliases are blocked; even an exact-name index still needs product-identity confirmation. D1 is unavailable until the broker session-date rule is verified.
+- The adapter names a dedicated portable terminal by absolute path, requires a reference-only marker, verifies the connected terminal path, account login and server, discovers the configured exact broker symbol in the terminal, checks the broker's base/profit currencies for FX and metals, reads only completed bars (`start_pos=1`), records broker symbol and Bid/Last chart basis, and rejects malformed, duplicate, or unverified-gapped history. It makes no order call. Non-exact index aliases are blocked; even an exact-name index still needs product-identity confirmation. D1 is unavailable until the broker session-date rule is verified.
 - The selected source is explicit and rejects unknown values. The catalog says only that a source is configured; analysis checks it on each request. Unmapped scanner markets remain visible as `UNAVAILABLE`. The web displays the broker symbol and quote basis when a reference analysis succeeds.
 - Optional `VSIGNAL_SERVICE_API_TOKEN` protects v1/v2/v3 engine routes. The server-to-server token is sent only by the web BFF and only over HTTPS or loopback; platform and Gold Monitor keep their separate account-bound authentication.
 
@@ -24,6 +24,8 @@ This is a development handover, **not** a deployment or acceptance report. P5 re
 3. Verify each approved broker symbol's product identity, price basis, specifications, supported timeframes and source/redistribution rights with company data. The current catalog reports configuration, not live coverage. Dupoin H1 remains UNAVAILABLE until authoritative same-broker history meets the existing 60-bar rule.
 4. Port the P4X host/runtime to Windows without weakening file ownership, no-follow reads, single-instance locks, independent cutoff, broker isolation, account bindings, kill switches, or default-off send gates. Current POSIX dependencies include `fcntl`, `os.getuid`, `os.O_NOFOLLOW`, `os.pread` and `os.pwrite` across the host and platform workspace. A Windows installation/startup/recovery/backup/rollback package has not yet been built or statically validated.
 5. Run real permitted macOS/Wine end-to-end observation, targeted web tests/build, Windows static checks and company VPS runtime acceptance. The P4 24-hour soak starts only after VPS deployment, as already gated.
+
+The concrete IT prerequisites and verification handoff are in `docs/P5_WINDOWS_HANDOVER.md`. It is a preparation checklist, not an installation runbook: the Windows runtime and deployment scripts above are still missing.
 
 ## Configuration names introduced
 

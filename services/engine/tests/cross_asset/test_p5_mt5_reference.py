@@ -48,7 +48,10 @@ class FakeMt5:
         return (SimpleNamespace(name="XAUUSD.m"),)
 
     def symbol_info(self, symbol):
-        return SimpleNamespace(visible=True, chart_mode=0, custom=False)
+        return SimpleNamespace(
+            visible=True, chart_mode=0, custom=False,
+            currency_base="XAU", currency_profit="USD",
+        )
 
     def copy_rates_from_pos(self, symbol, period, start, count):
         self.calls.append(("copy_rates_from_pos", symbol, period, start, count))
@@ -96,6 +99,19 @@ def test_wrong_terminal_fails_before_history_request(configured):
     api.path = "/another-terminal"
     with pytest.raises(CrossAssetDataUnavailable):
         Mt5ReferenceProvider(api).fetch_candles(instrument="XAUUSD", timeframe="M15", limit=120)
+    assert not any(call[0] == "copy_rates_from_pos" for call in api.calls)
+
+
+def test_wrong_broker_product_fails_before_history_request(configured):
+    api = FakeMt5()
+    api.symbol_info = lambda symbol: SimpleNamespace(
+        visible=True, chart_mode=0, custom=False,
+        currency_base="XAG", currency_profit="USD",
+    )
+    with pytest.raises(CrossAssetDataInvalid, match="currency identity mismatch"):
+        Mt5ReferenceProvider(api).fetch_candles(
+            instrument="XAUUSD", timeframe="M15", limit=120
+        )
     assert not any(call[0] == "copy_rates_from_pos" for call in api.calls)
 
 
