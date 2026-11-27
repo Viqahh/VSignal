@@ -255,6 +255,7 @@ def test_d161_13_evidence_rejects_a_non_canonical_instrument_or_provider():
         "MASSIVE",
         # The monitored MT5 terminal: a candle source like any other here.
         "MT5_BROKER",
+            "MT5_REFERENCE",
     }
 
 

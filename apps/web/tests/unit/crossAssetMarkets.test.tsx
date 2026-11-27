@@ -235,6 +235,15 @@ describe("D156 supervisor market universe", () => {
     expect(compatibleTimeframes(ndx)).toEqual([]);
   });
 
+  it("offers configured MT5 reference cells for live verification, excluding D1", () => {
+    const option = crossAssetOption(
+      entry("XAUUSD", "Gold", "METAL", "PROVIDER_CONFIGURED", "MT5_REFERENCE"),
+    );
+    expect(option.analyzable).toBe(true);
+    expect(option.capabilities).toEqual([]);
+    expect(compatibleTimeframes(option)).toEqual(TIMEFRAMES.slice(0, -1));
+  });
+
   it("names the broker behind a provider id", () => {
     // "CTRADER" alone would leave the supervisor guessing whose price
     // they are reading, which is the whole point of the US100 identity.
@@ -540,6 +549,9 @@ describe("D161 evidence contract at the BFF boundary", () => {
     expect(capabilityEvidenceSchema.safeParse({ ...valid, provider: "MT5_BROKER" }).success).toBe(false);
     expect(capabilityEvidenceSchema.safeParse({ ...valid,
       scope: "AUTHORIZED_BROKER_CAPTURE" }).success).toBe(false);
+    expect(capabilityEvidenceSchema.safeParse({ ...valid, provider: "MT5_REFERENCE",
+      scope: "RUNTIME_OBSERVATION" }).success).toBe(true);
+    expect(capabilityEvidenceSchema.safeParse({ ...valid, provider: "MT5_REFERENCE" }).success).toBe(false);
   });
 
   it.each([

@@ -34,6 +34,11 @@ from app.cross_asset.fmp import FmpIndexProvider
 from app.cross_asset.massive import MassiveCrossAssetProvider
 from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
 
+from .cross_asset_analysis_service import (
+    LiveCrossAssetMarketDataGateway,
+    resolve_runtime_capability,
+)
+
 router = APIRouter(prefix="/api/v1/cross-assets", tags=["cross-assets"])
 
 
@@ -47,7 +52,10 @@ def _http_exception(exc: CrossAssetError) -> HTTPException:
 @router.get("")
 def get_cross_asset_catalog() -> dict:
     """Server-owned canonical metadata for the whole cross-asset universe."""
-    return build_catalog().model_dump(mode="json")
+    try:
+        return build_catalog().model_dump(mode="json")
+    except CrossAssetError as exc:
+        raise _http_exception(exc) from exc
 
 
 @router.get("/{instrument}")
@@ -74,6 +82,18 @@ def get_cross_asset_candles(
     try:
         canonical = validate_instrument(instrument)
         canonical_timeframe = validate_cross_asset_timeframe(timeframe)
+        gateway = LiveCrossAssetMarketDataGateway()
+        if gateway.provenance == "MT5_REFERENCE":
+            capability = resolve_runtime_capability(
+                instrument=canonical, timeframe=canonical_timeframe, provider="MT5_REFERENCE"
+            )
+            candles = gateway.fetch(capability, instrument=canonical, limit=limit)
+            return {
+                "instrument": canonical,
+                "timeframe": canonical_timeframe,
+                "count": len(candles),
+                "candles": [candle.model_dump(mode="json") for candle in candles],
+            }
         mapping = provider_mapping_for(canonical)
         if mapping.provider is None:
             raise CrossAssetProviderNotConfigured(

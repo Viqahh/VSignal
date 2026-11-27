@@ -68,9 +68,11 @@ here.
 
 from __future__ import annotations
 
+import hmac
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from app.api.analysis import router as analysis_router
 from app.api.analysis_v2 import router as analysis_v2_router
@@ -96,6 +98,38 @@ from app.log_redaction import install_provider_log_redaction
 install_provider_log_redaction()
 
 app = FastAPI(title="Victory AI Engine", version="0.8.0")
+
+
+@app.middleware("http")
+async def service_auth(request: Request, call_next):
+    """Optional server-to-server credential for a remotely exposed engine."""
+    expected = os.environ.get("VSIGNAL_SERVICE_API_TOKEN", "")
+    if expected and len(expected.encode()) < 32:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": {
+                    "code": "SERVICE_MISCONFIGURED",
+                    "message": "service access unavailable",
+                }
+            },
+        )
+    protected = request.url.path in ("/api/v1", "/api/v2", "/api/v3") or (
+        request.url.path.startswith(("/api/v1/", "/api/v2/", "/api/v3/"))
+    )
+    if expected and protected:
+        supplied = request.headers.get("authorization", "")
+        if not hmac.compare_digest(supplied, f"Bearer {expected}"):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": {
+                        "code": "SERVICE_UNAUTHORIZED",
+                        "message": "service access denied",
+                    }
+                },
+            )
+    return await call_next(request)
 app.include_router(market_data_router)
 app.include_router(analysis_router)
 app.include_router(analysis_v2_router)

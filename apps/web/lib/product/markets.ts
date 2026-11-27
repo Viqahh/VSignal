@@ -122,7 +122,9 @@ export const CRYPTO_MARKET_OPTIONS: readonly MarketOption[] = SUPPORTED_SYMBOLS.
 );
 
 export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
-  const analyzable = entry.verified_capabilities.some(
+  const referenceReady = entry.provider === "MT5_REFERENCE" &&
+    entry.data_status === "PROVIDER_CONFIGURED";
+  const analyzable = referenceReady || entry.verified_capabilities.some(
     (evidence) =>
       evidence.data_kind === "INTRADAY_CANDLES" ||
       (evidence.data_kind === "D1_CANDLES" && evidence.timeframe === "D1") ||
@@ -142,6 +144,9 @@ export function crossAssetOption(entry: CrossAssetCatalogEntry): MarketOption {
 
 export function compatibleTimeframes(option: MarketOption): readonly SupervisorTimeframe[] {
   if (option.selection.kind === "CRYPTO") return V3_TIMEFRAMES;
+  if (option.provider === "MT5_REFERENCE" && option.analyzable) {
+    return V3_TIMEFRAMES.filter((timeframe) => timeframe !== "D1");
+  }
   const values = new Set<SupervisorTimeframe>();
   for (const evidence of option.capabilities) {
     if (
@@ -163,6 +168,7 @@ export function compatibleTimeframes(option: MarketOption): readonly SupervisorT
 
 /** Exact genuine-OHLC intervals eligible for Chart Review. */
 export function chartReviewTimeframes(option: MarketOption): readonly V3Timeframe[] {
+  if (option.provider === "MT5_REFERENCE") return [];
   return compatibleTimeframes(option).filter(
     (timeframe): timeframe is V3Timeframe => timeframe !== "DAILY_REFERENCE",
   );

@@ -64,6 +64,8 @@ export const crossAssetAnalysisSchema = z
     // second copy silently rejected valid CTRADER responses and the BFF
     // turned them into 502s.
     provider: z.enum(CAPABILITY_PROVIDERS),
+    source_symbol: z.string().optional(),
+    quote_basis: z.enum(["BID", "LAST"]).optional(),
     data_semantics: z.string().min(1),
     capability_provenance: capabilityEvidenceSchema,
     explanation: crossAssetExplanationSchema,

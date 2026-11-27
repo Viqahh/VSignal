@@ -33,6 +33,9 @@ dev = [
     "pytest>=8.2,<9.0",
     "ruff>=0.6,<1.0",
 ]
+windows-reference = [
+    "MetaTrader5==5.0.6231; platform_system == 'Windows' and platform_machine == 'AMD64'",
+]
 # Phase 12 is the first phase allowed to add ML libraries (research only;
 # no production inference code under app/ yet).
 ml = [

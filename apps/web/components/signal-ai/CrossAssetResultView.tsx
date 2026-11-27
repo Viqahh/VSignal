@@ -292,6 +292,12 @@ export function CrossAssetResultView({
           <Stat label="Asset Class" value={analysis.asset_class} />
           <Stat label="Data Interval" value={dataLabel} />
           <Stat label="Data Provider" value={crossAssetProviderLabel(analysis.provider)} />
+          {analysis.source_symbol && (
+            <Stat label="Broker Symbol" value={analysis.source_symbol} />
+          )}
+          {analysis.quote_basis && (
+            <Stat label="Chart Price Basis" value={analysis.quote_basis} />
+          )}
           <Stat label="Trading Style" value={TRADING_STYLE_LABEL[analysis.style]} />
           <Stat label="Market State" value={analysis.market_state} />
         </div>

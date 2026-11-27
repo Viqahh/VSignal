@@ -89,6 +89,7 @@ export const CROSS_ASSET_PROVIDER_LABEL: Record<string, string> = {
   FMP: "Financial Modeling Prep",
   MASSIVE: "Massive",
   CTRADER: "FP Markets cTrader",
+  MT5_REFERENCE: "MT5 reference terminal",
 };
 
 export function crossAssetProviderLabel(provider: string | null): string {

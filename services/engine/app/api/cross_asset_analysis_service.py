@@ -12,7 +12,9 @@ from app.cross_asset.alpha_vantage import AlphaVantageCrossAssetProvider
 from app.cross_asset.capability import (
     KNOWN_PROVIDER_IDS,
     NEVER_IMPLICIT_PROVIDERS,
+    CapabilityEvidence,
     DataKind,
+    EvidenceScope,
     verified_capabilities_for,
 )
 from app.cross_asset.ctrader import CtraderCrossAssetProvider
@@ -20,6 +22,7 @@ from app.cross_asset.domain import validate_instrument
 from app.cross_asset.errors import CrossAssetError
 from app.cross_asset.fmp import FmpIndexProvider
 from app.cross_asset.massive import MassiveCrossAssetProvider
+from app.cross_asset.mt5_reference import Mt5ReferenceProvider, selected_cross_asset_source
 from app.cross_asset.providers import CrossAssetCandle
 from app.cross_asset.quotes import DailyOhlcBar, ReferenceSeriesPoint
 from app.cross_asset.runtime import (
@@ -64,6 +67,10 @@ class CrossAssetMarketDataGateway(Protocol):
 class LiveCrossAssetMarketDataGateway:
     """Dispatch only through already-accepted capability/provider pairs."""
 
+    @property
+    def provenance(self) -> str | None:
+        return "MT5_REFERENCE" if selected_cross_asset_source() == "MT5_REFERENCE" else None
+
     def fetch(
         self,
         capability: RuntimeCapability,
@@ -78,6 +85,10 @@ class LiveCrossAssetMarketDataGateway:
         provider_clock = (
             (lambda: reference_time) if reference_time is not None else default_clock
         )
+        if capability.provider == "MT5_REFERENCE" and capability.timeframe is not None:
+            return Mt5ReferenceProvider().fetch_candles(
+                instrument=instrument, timeframe=capability.timeframe, limit=limit
+            )
         if capability.provider == "TWELVE_DATA" and capability.timeframe is not None:
             with TwelveDataCrossAssetProvider(clock=provider_clock) as provider:
                 if capability.timeframe == "D1":
@@ -140,6 +151,27 @@ def resolve_runtime_capability(
     is exactly what it was.
     """
     canonical = validate_instrument(instrument)
+    if provider == "MT5_REFERENCE" and timeframe is not None:
+        from app.cross_asset.domain import validate_cross_asset_timeframe
+
+        validated = validate_cross_asset_timeframe(timeframe)
+        if validated == "D1":
+            raise CapabilityUnavailable(
+                "MT5 daily session dates require broker calendar verification"
+            )
+        return RuntimeCapability(
+            data_shape=DataShape.OHLC,
+            timeframe=validated,
+            provider=provider,
+            evidence=CapabilityEvidence(
+                provider=provider,
+                instrument=canonical,
+                data_kind=DataKind.D1_CANDLES if validated == "D1" else DataKind.INTRADAY_CANDLES,
+                timeframe=validated,
+                scope=EvidenceScope.RUNTIME_OBSERVATION,
+                verified_in="P5 request-scoped MT5 reference fetch",
+            ),
+        )
     for evidence in reversed(verified_capabilities_for(canonical)):
         if provider is not None:
             if evidence.provider != provider:
@@ -247,6 +279,13 @@ class CrossAssetAnalysisService:
             observations=observations,
             generated_at=reference_time,
         )
+        if declared == "MT5_REFERENCE" and observations:
+            latest = observations[-1]
+            assert isinstance(latest, CrossAssetCandle)
+            analysis = analysis.model_copy(update={
+                "source_symbol": latest.source_symbol,
+                "quote_basis": latest.quote_basis,
+            })
         return CrossAssetAnalysisBuildResult(
             analysis=analysis,
             capability=capability,
