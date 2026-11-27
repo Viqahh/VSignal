@@ -40,6 +40,13 @@ DEMO_SMOKE_SEND_REVIEW_ID = ""
 DEMO_UAT_SEND_REVIEW_ID = ""
 COMMAND_LIFETIME = timedelta(seconds=45)
 MAX_STATE_AGE = timedelta(seconds=30)
+# 4B-2 began at 90 minutes. The P4 extension lets the owner choose up to 24 hours, the same
+# ceiling a read-only window has; nothing renews a session.
+DEMO_SESSION_MAX = timedelta(hours=24)
+# A command this long past its expiry can no longer be claimed by the EA.
+NEVER_SENT_AFTER = timedelta(seconds=30)
+SERVER = r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$"
+SYMBOL = r"^[A-Za-z0-9._#-]{1,32}$"
 
 
 class DemoApproval(BaseModel):
@@ -50,7 +57,7 @@ class DemoApproval(BaseModel):
     device_id: str = Field(min_length=12, max_length=128)
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     server: str = Field(default="Monex-Demo", min_length=1, max_length=128)
-    symbol: str = Field(default="XAUUSD.m", pattern=r"^[A-Za-z0-9._-]{1,32}$")
+    symbol: str = Field(default="XAUUSD.m", pattern=r"^[A-Za-z0-9._#-]{1,32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     review_id: str = Field(min_length=8, max_length=128)
     valid_until_utc: datetime
@@ -127,7 +134,7 @@ class BrokerFirstExecutionApproval(BaseModel):
             or self.valid_until_utc.tzinfo is None
             or self.valid_from_utc.utcoffset() != timedelta(0)
             or self.valid_until_utc.utcoffset() != timedelta(0)
-            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= timedelta(hours=8)):
+            or not timedelta(0) < self.valid_until_utc - self.valid_from_utc <= DEMO_SESSION_MAX):
             raise ValueError("invalid broker-first execution approval")
         return self
 
@@ -136,14 +143,14 @@ class BrokerFirstExecutionApproval(BaseModel):
                 and self.target == mode and timeframe in self.timeframes)
 
 
-DEMO_SESSION_MAX = timedelta(minutes=90)  # 4B-2: initial native session ceiling
-
-
 class DemoExecutionPolicy(BaseModel):
     """The owner's pre-approved Demo execution envelope (4B-2).
 
-    Provisioned once by the owner, outside the app, as `demo-execution-policy.json`
-    (0600). Nothing in VSignal writes it. A native session can only narrow it.
+    `demo-execution-policy.json` (0600), written only by the owner's own native
+    confirmation in VSignal.app (`demo_session.py authorize`), one per account. No route
+    writes it. A native session can only narrow it. The broker is named exactly: that the
+    account is a Demo account is checked from the terminal's report, by the engine on every
+    book and by the EA on every order, never from a name.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -152,8 +159,8 @@ class DemoExecutionPolicy(BaseModel):
     device_id: str = Field(min_length=12, max_length=128)
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     account_masked: str = Field(pattern=r"^\*+[0-9]{3}$")
-    server: Literal["Monex-Demo"]
-    symbol: Literal["XAUUSD.m"]
+    server: str = Field(pattern=SERVER)
+    symbol: str = Field(pattern=SYMBOL)
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     review_id: str = Field(pattern=r"^[A-Za-z0-9._-]{8,64}$")
     valid_from_utc: datetime
@@ -163,13 +170,15 @@ class DemoExecutionPolicy(BaseModel):
     max_concurrent: int = Field(ge=1, le=2)
     max_deviation_points: int = Field(ge=0, le=1000)
     max_spread: Decimal = Field(gt=0)
-    max_session_minutes: int = Field(ge=1, le=90)
+    max_session_minutes: int = Field(ge=1, le=1440)
     # Owner-approved cash envelope. Required, never defaulted: the engine enforces
     # these at publication whatever the website settings say.
     max_cash_loss_per_order: Decimal = Field(gt=0)
     max_daily_loss: Decimal = Field(gt=0)
     max_trades_per_day: int = Field(ge=1, le=50)
     max_exposure_lots: Decimal = Field(gt=0, le=100)
+    # P4 extension, additive. Entries without SL/TP only if the owner allowed them here.
+    allow_unprotected: bool = False
 
     @model_validator(mode="after")
     def bounded(self):
@@ -199,14 +208,15 @@ class DemoSessionGrant(BaseModel):
     user_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     device_id: str = Field(min_length=12, max_length=128)
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
-    server: Literal["Monex-Demo"]
-    symbol: Literal["XAUUSD.m"]
+    server: str = Field(pattern=SERVER)
+    symbol: str = Field(pattern=SYMBOL)
     valid_from_utc: datetime
     valid_until_utc: datetime
     timeframes: tuple[Literal["M15", "H1"], ...]
     max_lot: Decimal = Field(gt=0, le=10)
     max_concurrent: int = Field(ge=1, le=2)
     entries_paused: bool = False
+    allow_unprotected: bool = False
 
     @model_validator(mode="after")
     def bounded(self):
@@ -221,6 +231,8 @@ class DemoSessionGrant(BaseModel):
         """Never wider than the owner's envelope, in any dimension."""
         return (self.user_id == policy.user_id and self.device_id == policy.device_id
                 and self.account_binding == policy.account_binding
+                and (self.server, self.symbol) == (policy.server, policy.symbol)
+                and (policy.allow_unprotected or not self.allow_unprotected)
                 and self.policy_review_id == policy.review_id
                 and policy.valid_from_utc <= self.valid_from_utc
                 and self.valid_until_utc <= policy.valid_until_utc
@@ -232,6 +244,52 @@ class DemoSessionGrant(BaseModel):
 
 
 ACTIVE_ORDER = ("RESERVED", "UNCERTAIN", "OPEN")
+# MT5 ENUM_DEAL_REASON / ENUM_ORDER_REASON share these values.
+MT5_SL, MT5_TP, MT5_SO, MT5_EXPERT, MT5_BY_HAND = 4, 5, 6, 3, (0, 1, 2)
+
+
+def exit_kind(raw: dict) -> str:
+    """How one closing deal ended, in the broker's own words only; never from its price.
+
+    The deal's reason, the closing order's reason, or MT5's own "[sl ..]"/"[tp ..]" comment
+    names it. A book without those fields (an older EA) keeps its word. Anything unnamed is
+    UNKNOWN, which the risk rules treat as both a stop and a target.
+    """
+    if "deal_reason" not in raw:
+        return str(raw["exit_reason"])
+    reasons = {raw.get("deal_reason"), raw.get("order_reason")}
+    note = str(raw.get("close_comment") or "").strip().lower()
+    for code, prefix, kind in ((MT5_SL, "[sl", "SL"), (MT5_TP, "[tp", "TP"),
+                               (MT5_SO, "[so", "STOP_OUT")):
+        if code in reasons or note.startswith(prefix) or note.endswith(prefix + "]"):
+            return kind
+    if raw.get("deal_reason") == MT5_EXPERT:
+        return "TIME_LIMIT"  # this account's EA closed it; the ledger names which close
+    return "MANUAL" if raw.get("deal_reason") in MT5_BY_HAND else "UNKNOWN"
+
+
+def closing_kind(kinds: list[str], guarded: bool) -> str:
+    """One position's exit from its closing deals, partial closes included. Caution wins."""
+    for kind in ("SL", "STOP_OUT", "UNKNOWN", "OTHER", "TP"):
+        if kind in kinds:
+            return kind
+    if all(kind == "TIME_LIMIT" for kind in kinds):
+        return "LOSS_GUARD" if guarded else "TIME_LIMIT"
+    if all(kind == "MANUAL" for kind in kinds):
+        return "MANUAL"
+    return "AMBIGUOUS_SL_ASSUMED"
+
+# Why the EA left a command, in the owner's words. The broker never saw any of these.
+EA_REFUSALS = {
+    "QUOTE_MOVED": "price moved beyond tolerance before sending",
+    "CASH_RISK_LIMIT": "planned loss at that price exceeds the per-order limit",
+    "SPREAD_LIMIT": "spread exceeds the limit",
+    "TICK_STALE_OR_FUTURE": "terminal quote is stale",
+    "SESSION_NOT_CURRENT": "Demo session is invalid or entries are paused",
+    "PROTECTIVE_EXIT_DISTANCE": "SL/TP is too close to the price",
+    "BROKER_TRADE_DISABLED": "broker disabled trading for this symbol",
+    "COMMAND_EXPIRED": "command expired",
+}
 
 
 def envelope_refusal(policy: DemoExecutionPolicy, grant: DemoSessionGrant, request: dict,
@@ -249,6 +307,8 @@ def envelope_refusal(policy: DemoExecutionPolicy, grant: DemoSessionGrant, reque
     allowance (gaps, fast markets), and swaps are not included.
     """
     volume = Decimal(str(request["volume"]))
+    if request.get("unprotected") == "1" and not grant.allow_unprotected:
+        return "UNPROTECTED_NOT_ALLOWED"
     if (Decimal(str(request["max_cash_loss"])) + spec.settled_commission(volume)
             > policy.max_cash_loss_per_order):
         return "MAX_CASH_LOSS_PER_ORDER"
@@ -272,15 +332,23 @@ def planned_exposure(policy: DemoExecutionPolicy, orders: list[dict], spec: Symb
     """(items, lots, planned loss) as `envelope_refusal` counts them; loss None = unpriced."""
     slip = 2 * policy.max_deviation_points * point
     shown = {position.intent_id for position in positions if position.intent_id}
-    items = [(position.lot, position.entry, position.sl) for position in positions]
+    # An entry the owner allowed without a stop carries its own planned loss in the ledger.
+    bare = {order["intent_id"]: Decimal(order["risk"]) for order in orders
+            if order.get("risk") is not None and policy.allow_unprotected}
+    items = [(position.lot, position.entry, position.sl, bare.get(position.intent_id))
+             for position in positions]
     for order in orders:
         if order["status"] in ("RESERVED", "UNCERTAIN") or (
                 order["status"] == "OPEN" and order["intent_id"] not in shown):
             items.append((Decimal(order["lot"]), order.get("planned_entry")
-                          or order.get("entry"), order.get("sl")))
-    lots = sum((lot for lot, _, _ in items), Decimal(0))
+                          or order.get("entry"), order.get("sl"),
+                          bare.get(order["intent_id"])))
+    lots = sum((lot for lot, *_ in items), Decimal(0))
     planned = Decimal(0)
-    for lot, entry, sl in items:
+    for lot, entry, sl, risk in items:
+        if risk is not None:
+            planned += risk
+            continue
         if not entry or not sl or Decimal(str(sl)) <= 0:
             return len(items), lots, None  # no stop, so no bound: fails closed
         stop = abs(Decimal(str(entry)) - Decimal(str(sl))) + slip
@@ -289,18 +357,31 @@ def planned_exposure(policy: DemoExecutionPolicy, orders: list[dict], spec: Symb
 
 
 ENVELOPE_REASONS = {
-    "MAX_CASH_LOSS_PER_ORDER": "Planned loss exceeds the owner's cash limit per order. Reduce "
-                               "the lot or the stop distance.",
-    "MAX_CONCURRENT": "The owner's position limit is in use. Wait for a position to close.",
-    "MAX_EXPOSURE_LOTS": "The owner's total lot limit would be exceeded. Reduce the lot or wait "
-                         "for a close.",
-    "MAX_TRADES_PER_DAY": "The owner's entries-per-day limit is used up until the next "
-                          "Asia/Jakarta day.",
-    "UNPRICED_OPEN_RISK": "An open item has no stop, so its risk is unknown. Restore its stop in "
-                          "MetaTrader.",
-    "MAX_DAILY_LOSS": "The owner's daily loss limit would be exceeded. Reduce the lot or stop "
-                      "distance, or wait for the next Asia/Jakarta day.",
+    "UNPROTECTED_NOT_ALLOWED": "This session does not authorize entries without SL/TP.",
+    "MAX_CASH_LOSS_PER_ORDER": "Planned loss exceeds the Demo authorization’s per-order loss limit. "
+                               "Reduce the lot or SL distance.",
+    "MAX_CONCURRENT": "The Demo authorization’s position limit is in use. Wait for a position to close.",
+    "MAX_EXPOSURE_LOTS": "The Demo authorization’s total lot limit would be exceeded. Reduce the lot or wait for "
+                         "a position to close.",
+    "MAX_TRADES_PER_DAY": "The Demo authorization’s daily entry limit is exhausted until the next day (WIB).",
+    "UNPRICED_OPEN_RISK": "A position has no SL, so its risk is unknown. Restore "
+                          "its SL in MetaTrader.",
+    "MAX_DAILY_LOSS": "The Demo authorization’s daily loss limit would be exceeded. Reduce the lot or SL, or "
+                      "wait until the next day (WIB).",
 }
+
+
+def order_loss(sl_distance: Decimal, lot: Decimal, policy, contract: Decimal, point: Decimal,
+               commission_per_lot: Decimal) -> tuple[Decimal, str]:
+    """The planned loss per order the owner's cash limit is judged on, and how it is reached:
+    the stop widened by the approved slippage on entry and stop, plus commission counted as
+    `envelope_refusal` counts it (once in the request, once on top)."""
+    slip = 2 * policy.max_deviation_points * point
+    fee = settled_commission(lot, commission_per_lot, True)
+    total = ((sl_distance + slip) * lot * contract + fee).quantize(Decimal("0.01"),
+                                                                   rounding=ROUND_UP) + fee
+    return total, (f"(SL {sl_distance} + selip {slip}) × {lot} lot × {contract} "
+                   f"+ komisi {2 * fee} = {total}")
 
 
 @dataclass(frozen=True)
@@ -349,6 +430,8 @@ class OwnerEnvelope:
         if plan.lot > bounds.max_lot:
             found["Owner policy lot"] = (
                 f"Lot {plan.lot} exceeds the owner's {bounds.max_lot}. Reduce the lot.")
+        if plan.planned_risk is not None:
+            return self._bare(found, bounds, plan, spec, positions, orders, day_entries, realized)
         worst = abs(plan.reference_price - plan.sl) + (
             2 * self.policy.max_deviation_points * self.point)
         order = {"status": "RESERVED", "intent_id": "", "lot": str(plan.lot),
@@ -360,6 +443,23 @@ class OwnerEnvelope:
         code = envelope_refusal(
             self.policy, bounds, request, [*orders, order], day_entries + 1, realized, spec,
             self.point, positions)
+        if code:
+            found[f"Owner policy {code}"] = ENVELOPE_REASONS.get(code, code)
+            if code == "MAX_CASH_LOSS_PER_ORDER":
+                _, how = order_loss(abs(plan.reference_price - plan.sl), plan.lot, self.policy,
+                                    spec.contract_size, self.point, spec.commission_per_lot)
+                found[f"Owner policy {code}"] += (
+                    f" {timeframe}: {how} > limit {self.policy.max_cash_loss_per_order}.")
+        return found
+
+
+    def _bare(self, found, bounds, plan, spec, positions, orders, day_entries, realized):
+        order = {"status": "RESERVED", "intent_id": "", "lot": str(plan.lot), "sl": "0",
+                 "planned_entry": str(plan.reference_price), "risk": str(plan.planned_risk)}
+        code = envelope_refusal(
+            self.policy, bounds, {"volume": str(plan.lot), "unprotected": "1",
+                                  "max_cash_loss": str(plan.planned_risk)},
+            [*orders, order], day_entries + 1, realized, spec, self.point, positions)
         if code:
             found[f"Owner policy {code}"] = ENVELOPE_REASONS.get(code, code)
         return found
@@ -501,6 +601,10 @@ class DemoClosedDeal(BaseModel):
     exit_price: Decimal = Field(gt=0)
     volume: Decimal = Field(gt=0)
     exit_reason: str = Field(pattern=r"^(TP|SL|TIME_LIMIT|OTHER)$")
+    # MT5's own DEAL_REASON and closing ORDER_REASON (-1 unknown) and deal comment.
+    deal_reason: int | None = Field(default=None, ge=0, le=99)
+    order_reason: int | None = Field(default=None, ge=-1, le=99)
+    close_comment: str | None = Field(default=None, pattern=r"^[0-9A-Za-z .\[\]:%/-]{0,32}$")
     closed_utc: datetime
     gross: Decimal
     fees: Decimal
@@ -581,11 +685,15 @@ class DemoEa(BaseModel):
     notify_enabled: bool
     terminal_push: bool  # push allowed and a MetaQuotes ID present in that terminal
     read_only: bool
+    algo_allowed: bool | None = None  # Algo Trading on in the terminal, the EA and the account
 
 
 class DemoState(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ea: DemoEa | None = None
+    trader: DemoEa | None = None  # the trader worker's own fresh report, inside a Demo session
+    # The EA's own refusals of recent commands: command id -> its closed-vocabulary reason.
+    ea_refusals: dict[str, str] | None = None
     account_binding: str = Field(pattern=r"^[0-9a-f]{32}$")
     broker_utc_offset_seconds: int = Field(ge=-50400, le=50400)
     is_demo: bool
@@ -660,6 +768,11 @@ class DemoCommands:
             columns = {row[1] for row in db.execute("PRAGMA table_info(demo_commands)")}
             if "session_id" not in columns:
                 db.execute("ALTER TABLE demo_commands ADD COLUMN session_id TEXT")
+            # When a command was first handed to a host. A row from before this was recorded
+            # may have been handed over, so it is marked as if it was.
+            if "delivered_utc" not in columns:
+                db.execute("ALTER TABLE demo_commands ADD COLUMN delivered_utc TEXT")
+                db.execute("UPDATE demo_commands SET delivered_utc=created_utc")
 
     def queue(self, intent_id: str, request: dict, now: datetime,
               review_id: str | None = None,
@@ -702,18 +815,36 @@ class DemoCommands:
                 for key, intent, created, expires, raw, session in rows
                 if datetime.fromisoformat(expires) >= now][:10]
 
+    def delivered(self, command_ids: list[str], now: datetime) -> None:
+        """Written before the answer that hands them over: absence proves they never left."""
+        with self.connect() as db:
+            db.executemany("UPDATE demo_commands SET delivered_utc=COALESCE(delivered_utc, ?) "
+                           "WHERE user_id=? AND command_id=?",
+                           [(now.isoformat(), self.user_id, key) for key in command_ids])
+
+    def closes(self, intent_id: str) -> list[dict]:
+        """Every close command made for one entry, oldest first."""
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT command_id FROM demo_commands WHERE user_id=? AND (intent_id IN (?, ?) "
+                "OR intent_id LIKE ? ESCAPE '!' OR intent_id LIKE ? ESCAPE '!') "
+                "ORDER BY created_utc",
+                (self.user_id, f"close:{intent_id}", f"guard:{intent_id}",
+                 f"close:{_like(intent_id)}#%", f"guard:{_like(intent_id)}#%")).fetchall()
+        return [self.row(row[0]) for row in rows]
+
     def row(self, command_id: str) -> dict | None:
         with self.connect() as db:
             row = db.execute(
                 "SELECT intent_id, created_utc, expires_utc, request_json, receipt_json, "
-                "session_id FROM demo_commands WHERE user_id=? AND command_id=?",
+                "session_id, delivered_utc FROM demo_commands WHERE user_id=? AND command_id=?",
                 (self.user_id, command_id),
             ).fetchone()
         if row is None:
             return None
         return dict(intent_id=row[0], created_utc=row[1], expires_utc=row[2],
                     request=json.loads(row[3]), receipt=json.loads(row[4]) if row[4] else None,
-                    session_id=row[5])
+                    session_id=row[5], delivered_utc=row[6])
 
     def for_intent(self, intent_id: str) -> dict | None:
         command_id = hashlib.sha256(f"{self.user_id}:{intent_id}".encode()).hexdigest()
@@ -762,6 +893,22 @@ class DemoCommands:
             raise ValueError("conflicting Demo receipt")
 
 
+def _like(text: str) -> str:
+    return text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+def close_target(intent_id: str) -> tuple[str, str]:
+    """("close" | "guard" | "", entry intent) of a close command's own id."""
+    kind, _, rest = intent_id.partition(":")
+    return (kind, rest.partition("#")[0]) if kind in ("close", "guard") else ("", intent_id)
+
+
+def never_sent(command: dict, now: datetime) -> bool:
+    """No broker call can have been made for this command, and none can be made any more."""
+    expired = now - datetime.fromisoformat(command["expires_utc"]) > NEVER_SENT_AFTER
+    return expired and command["delivered_utc"] is None and command["receipt"] is None
+
+
 def session_commands_unresolved(connect, workspace) -> bool:
     """Commands created under a native session whose outcome is not yet settled."""
     DemoCommands(connect, workspace.user_id)  # creates or migrates the table if needed
@@ -770,9 +917,11 @@ def session_commands_unresolved(connect, workspace) -> bool:
             "SELECT intent_id, receipt_json FROM demo_commands WHERE user_id=? "
             "AND session_id IS NOT NULL", (workspace.user_id,),
         ).fetchall()
-    if any(receipt is None for _, receipt in rows):
+    now, commands = datetime.now(UTC), DemoCommands(connect, workspace.user_id)
+    if any(receipt is None and not never_sent(commands.for_intent(intent), now)
+           for intent, receipt in rows):
         return True
-    intents = {intent.removeprefix("close:") for intent, _ in rows}
+    intents = {close_target(intent)[1] for intent, _ in rows}
     return any(order["intent_id"] in intents and order["status"] in ACTIVE_ORDER
                for order in workspace.store().orders(500))
 
@@ -809,6 +958,8 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
     # Reads the owner's current daily loss limit (None = no current policy). A callable, so
     # the reservation reads it inside its own lock rather than trusting an earlier copy.
     owner_daily_loss: Callable[[], Decimal | None] | None = None
+    # Set from the current session grant and policy, both of which must allow it.
+    allow_unprotected: bool = False
     provenance = "MT5_DEMO"
 
     def spec(self) -> SymbolSpec:
@@ -853,8 +1004,15 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                 or self._data.get("positions_total") != 0):
                 raise ExecutionNotAuthorized("Demo UAT account is not bound and flat")
 
+    def trader_ready(self) -> bool:
+        """The trader worker said, with this very book, that it can execute. The hub never can."""
+        trader = self._data.get("trader") or {}
+        return (trader.get("order_code") is True and trader.get("notify_code") is False
+                and trader.get("algo_allowed") is True)
+
     def order_send(self, *, intent_id: str, direction: str, lot: Decimal,
-                   sl: Decimal, tp: Decimal, reference_price: Decimal | None = None) -> BrokerAck:
+                   sl: Decimal, tp: Decimal, reference_price: Decimal | None = None,
+                   planned_risk: Decimal | None = None) -> BrokerAck:
         now = datetime.now(UTC)
         send_enabled = (DEMO_SMOKE_SEND_REVIEW_ID == self.smoke_approval.review_id
                         if self.smoke_approval is not None
@@ -865,6 +1023,10 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             raise ExecutionNotAuthorized("Demo sending is not authorized")
         if lot > self.approval.max_lot:
             raise ExecutionNotAuthorized("lot exceeds Demo approval")
+        unprotected = planned_risk is not None
+        if unprotected and (not self.allow_unprotected or planned_risk <= 0
+                            or self.uat_approval or self.smoke_approval):
+            raise ExecutionNotAuthorized("entries without SL/TP are not allowed here")
         quote = self.quote()
         if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
             raise ExecutionNotAuthorized("Demo quote is older than five seconds")
@@ -879,20 +1041,23 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
             intent_id=intent_id, direction=direction, lot=lot, sl=sl, tp=tp,
             quote=quote, spec=self.spec(), min_stop_distance=minimum_stop,
             filling=filling, deviation=self.approval.max_deviation_points,
-            tick_size=raw_spec.tick_size,
+            tick_size=raw_spec.tick_size, unprotected=unprotected,
         )
         payload = request.as_dict()
         # One bound covers plan-to-command movement; the second covers the EA timer.
         risk_anchor = reference_price if reference_price is not None else entry
         worst_entry = risk_anchor + (1 if direction == "BUY" else -1) * (
             2 * self.approval.max_deviation_points * raw_spec.point)
-        worst_loss = uat_planned_max_loss(direction, lot, worst_entry, sl, raw_spec, 0)
+        worst_loss = (planned_risk if planned_risk is not None else
+                      uat_planned_max_loss(direction, lot, worst_entry, sl, raw_spec, 0))
         payload.update(max_spread=str(min(self.approval.max_spread,
                                           self.smoke_approval.max_spread)
                                           if self.smoke_approval else self.approval.max_spread),
                        max_cash_loss=str(worst_loss),
                        execution_mode=str(raw_spec.execution_mode),
                        tick_size=str(raw_spec.tick_size))
+        if unprotected:
+            payload["unprotected"] = "1"
         if self.smoke_approval is not None:
             approved = self.smoke_approval
             spec = raw_spec
@@ -940,16 +1105,27 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
         )
         return BrokerAck(accepted=True, retcode="QUEUED_UNCONFIRMED", ticket=command_id)
 
-    def close_owned(self, intent_id: str, now: datetime) -> None:
-        """Queue one bounded close for an identified VSignal position, never an unrelated trade."""
+    def close_owned(self, intent_id: str, now: datetime, *, breach: bool = False) -> None:
+        """Queue one bounded close for an identified VSignal position, never an unrelated trade.
+
+        `breach` closes a position without a stop at its planned loss. A further attempt is
+        made only after the earlier one certainly did not reach, or was refused by, the broker.
+        """
         if not DEMO_SEND_AUTHORIZED or not self.approval.current(now):
             raise ExecutionNotAuthorized("Demo close sending is not authorized")
         position = next((p for p in self.positions() if p.intent_id == intent_id), None)
-        if position is None or now - position.opened_utc < timedelta(hours=24):
+        if position is None or (now - position.opened_utc < timedelta(hours=24) and not (
+                breach and position.sl <= 0)):
             raise BrokerUnavailable("no eligible VSignal position for timed close")
-        key = f"close:{intent_id}"
-        if self.commands.for_intent(key) is not None:
-            return None
+        earlier = self.commands.closes(intent_id)
+        if earlier:
+            last = earlier[-1]
+            refused = last["receipt"] is not None and last["receipt"]["state"] == "REJECTED"
+            if not (refused or never_sent(last, now)) or (
+                    now - datetime.fromisoformat(last["created_utc"]) < timedelta(minutes=1)):
+                return None
+        key = f"{'guard' if breach else 'close'}:{intent_id}" + (
+            f"#{len(earlier)}" if earlier else "")
         quote = self.quote()
         if not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5):
             raise BrokerUnavailable("Demo close quote is stale")
@@ -1012,20 +1188,28 @@ class Mt5DemoBroker(Mt5LocalReadOnlyBroker):
                     ticket=ids.pop(), intent_id=intent_id,
                     exit_price=sum(Decimal(str(raw["exit_price"])) * Decimal(str(raw["volume"]))
                                    for raw in matching) / volume,
-                    exit_reason="SL" if any(raw["exit_reason"] == "SL" for raw in matching)
-                                else "TP" if all(raw["exit_reason"] == "TP" for raw in matching)
-                                else "TIME_LIMIT" if all(raw["exit_reason"] == "TIME_LIMIT"
-                                                         for raw in matching)
-                                else "OTHER" if all(raw["exit_reason"] == "OTHER"
-                                                    for raw in matching)
-                                else "AMBIGUOUS_SL_ASSUMED",
+                    exit_reason=closing_kind(
+                        [exit_kind(raw) for raw in matching],
+                        any(close_target(item["intent_id"])[0] == "guard"
+                            for item in self.commands.closes(intent_id))),
                     closed_utc=max(datetime.fromisoformat(raw["closed_utc"]) for raw in matching),
                     gross=sum(Decimal(str(raw["gross"])) for raw in matching),
                     fees=sum(Decimal(str(raw["fees"])) for raw in matching),
                 )
                 return OrderEvidence("CLOSED", deal=deal, retcode=confirmed_retcode)
+            if never_sent(command, self.now) and self._history_covers(command):
+                return OrderEvidence("ABSENT", detail="Not sent: command expired "
+                                                      "before reaching the terminal.")
             if receipt and receipt["state"] == "REJECTED" and self._history_covers(command):
-                return OrderEvidence("ABSENT", detail=f"Broker rejected: {receipt['retcode_name']}")
+                if receipt["retcode_name"] != "NOT_SENT":
+                    return OrderEvidence("ABSENT", detail=(
+                        f"Rejected by broker: {receipt['retcode_name']} {receipt['retcode']}"))
+                why = (self._data.get("ea_refusals") or {}).get(hashlib.sha256(
+                    f"{self.commands.user_id}:{intent_id}".encode()).hexdigest())
+                return OrderEvidence("ABSENT", detail=(
+                    "Not sent to broker: the EA did not send it before expiry"
+                    + (f" ({why}: {EA_REFUSALS.get(why, why)})" if why else "")
+                    + ". The broker received nothing."))
         except (KeyError, TypeError, ValueError, ArithmeticError):
             return OrderEvidence("UNKNOWN", detail="Broker book or deal history malformed")
         return OrderEvidence(

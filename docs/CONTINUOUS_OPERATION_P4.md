@@ -57,7 +57,8 @@ delivered). The app now runs native arm64; the panel is arm64 and starts every c
   suspended 110 s: "Terminal terputus", stale books refused, then observing again. Rehearsal session `20261125T080753Z` recovered host and
   engine separately. Second start, over-long renewal and account switch refused; Demo start cancelled. Owner-requested end 16:01:04 WIB: grants
   removed, monitoring off, host stopped, kill ON, mode DISABLED, job gone, nothing resumed 75 s later.
-- Not shown live: deadline expiry (tests only), the approval roll after 7 h (tests only), market closure, sleep. The soak covers the first two.
+- Deadline expiry was later live-verified in the P4X 26 Nov one-hour M15/H1 session (see `SELF_SERVICE_TRADING_P4X.md`). Not shown live:
+  approval roll after 7 h, market closure and sleep. Extended reliability validation belongs to the scheduled 24-hour soak.
 - Shadow collector: the older test `test_uninstall_keeps_the_ledgers` ran the real `launchctl bootout`; a test run at 15:01 unloaded the job.
   Reloaded 15:20 from the unchanged plist (one ordinary OK pass, no scheduled pass missed); ledgers empty before and after. The test no longer reaches launchd.
 - 24-hour soak: prepared, **not started**. Owner: VSignal, M15 + H1, 24 jam, "Catat sebagai uji ketahanan 24 jam", Mulai pemantauan.

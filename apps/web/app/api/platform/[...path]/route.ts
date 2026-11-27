@@ -57,6 +57,7 @@ const ROUTES: Record<string, Route> = {
   "demo-smoke-submit": { path: "/exec/demo-smoke/submit", method: "POST" },
   "approval-synthetic": { path: "/approval/synthetic", method: "POST", body: true },
   "accounts-add": { path: "/accounts", method: "POST", body: true },
+  "accounts-rename": { path: "/accounts/rename", method: "POST", body: true },
   "accounts-activate": { path: "/accounts/activate", method: "POST", body: true },
   agents: { path: "/agents", method: "GET" },
   "agents-enroll": { path: "/agents/enroll", method: "POST", body: true },
@@ -147,7 +148,7 @@ async function handle(request: Request, segments: string[], method: "GET" | "POS
     const data = (upstream.json ?? null) as Record<string, unknown> | null;
     if (upstream.httpStatus === 401) {
       if (segments[0] === "login") {
-        return reply({ error: "Email atau kata sandi salah." }, 401);
+        return reply({ error: "Incorrect email or password." }, 401);
       }
       // The session the cookie carried is gone. Clear it rather than leaving
       // the browser to keep presenting something that will never work again.

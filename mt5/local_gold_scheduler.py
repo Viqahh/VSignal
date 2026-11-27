@@ -797,6 +797,12 @@ class Scheduler:
             frame["session_anchor_utc"] = None
             self._set(frame, BLOCKED, POLICY_EXPIRED)
             return {"action": "BLOCKED", "reason": POLICY_EXPIRED}
+        if frame["health"] == BLOCKED and str(frame["reason"]).split(":")[0] in (
+            POLICY_ABSENT, POLICY_UNREADABLE, POLICY_NOT_YET_VALID, POLICY_EXPIRED
+        ):
+            # The approval is here now, so its absence must not keep reading as a live block
+            # (the approvals arrive one pass after a start). Outcomes are re-derived by `_idle`.
+            self._set(frame, RUNNING, "")
         anchor = self._session(timeframe, frame, policy.approval_id, bar, now)
         spent = self._exhausted(frame)
         if spent:
@@ -1049,14 +1055,18 @@ class Scheduler:
         when the next boundary is an hour away.
         """
         now = self._clock()
+        # The candle that just closed counts until its own grace is over: a pass that ends
+        # inside the grace must not sleep past the moment the candle becomes due.
         soonest = min(
-            (
+            wait
+            for timeframe in self.timeframes
+            for steps in (1, 2)
+            if (wait := (
                 completed_bar(now, timeframe)
-                + 2 * period(timeframe)
+                + steps * period(timeframe)
                 + timedelta(seconds=self.limits.grace_seconds)
                 - now
-            ).total_seconds()
-            for timeframe in self.timeframes
+            ).total_seconds()) > 0
         )
         return max(0.0, min(self.limits.tick_seconds, soonest))
 

@@ -52,6 +52,10 @@ KINDS: dict[str, str] = {
     "DAILY_TRADES_REACHED": "WARNING",
     "TP_COOLDOWN": "INFO",
     "BROKER_SIGNAL_OBSERVED": "INFO",
+    "AUTO_TRADING_STARTED": "INFO",
+    "AUTO_TRADING_STOPPED": "WARNING",
+    "TERMINAL_DISCONNECTED": "WARNING",
+    "TERMINAL_RECOVERED": "INFO",
     "MOBILE_TEST": "INFO",
 }
 # Owner-approved additive contract, 25 Nov 2026
@@ -60,7 +64,7 @@ KINDS: dict[str, str] = {
 # False withdraws it: the kind cannot be opted into, recorded or handed over.
 BROKER_SIGNAL_ALERT_APPROVED = True
 # What the handset shows in place of the kind.
-HANDSET_TITLE = {"BROKER_SIGNAL_OBSERVED": "PEMANTAUAN SAJA"}
+HANDSET_TITLE = {"BROKER_SIGNAL_OBSERVED": "MONITORING ONLY"}
 SIGNAL_KINDS = ("SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED")
 # A test notification is an explicit request, never a preference.
 OPTABLE = tuple(kind for kind in KINDS if kind != "MOBILE_TEST")
@@ -78,7 +82,8 @@ IN_APP_ONLY = ("NO_TRADE_SUMMARY",)
 # Every event is still recorded in the app.
 COOLDOWN = timedelta(minutes=15)
 COOLDOWN_KINDS = ("MONITORING_DEGRADED", "MONITORING_RECOVERED", "BROKER_DATA_STALE",
-                  "AGENT_NOT_REPORTING", "CANDLE_MISSED", "EXECUTION_REJECTED")
+                  "AGENT_NOT_REPORTING", "CANDLE_MISSED", "EXECUTION_REJECTED",
+                  "TERMINAL_DISCONNECTED", "TERMINAL_RECOVERED")
 # Alert kinds a user may opt a channel into. "OUTBOX" is not opt-in: it is the
 # record itself, and it never leaves the host.
 OUTBOX = "OUTBOX"
@@ -131,8 +136,15 @@ class RecordOnlyChannel:
         return None
 
 
+def clean_mobile_id(typed: str) -> str:
+    """What MetaTrader shows is eight hex digits in capitals; a paste may add spaces or case."""
+    bare = "".join(typed.split())
+    return bare.upper() if re.fullmatch(r"[0-9A-Fa-f]{8}", bare) else bare
+
+
 def mobile_id_record(metaquotes_id: str) -> tuple[str, str]:
     """Store a salted fingerprint and a display suffix, never the handset ID."""
+    metaquotes_id = clean_mobile_id(metaquotes_id)
     if not MOBILE_ID.fullmatch(metaquotes_id):
         raise ValueError("invalid MetaQuotes ID")
     salt = secrets.token_bytes(16)
@@ -141,13 +153,15 @@ def mobile_id_record(metaquotes_id: str) -> tuple[str, str]:
 
 
 def mobile_id_matches(stored: str, presented: str) -> bool:
-    if not MOBILE_ID.fullmatch(presented):
+    bare = "".join(presented.split())
+    if not MOBILE_ID.fullmatch(bare):
         return False
     try:
         salt, digest = stored.split(":", 1)
-        candidate = hashlib.scrypt(presented.encode(), salt=bytes.fromhex(salt),
-                                   n=2**14, r=8, p=1)
-        return hmac.compare_digest(candidate.hex(), digest)
+        # As typed too: a fingerprint saved before the spelling was settled stays valid.
+        return any(hmac.compare_digest(hashlib.scrypt(
+            form.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex(), digest)
+            for form in dict.fromkeys((clean_mobile_id(bare), bare)))
     except (ValueError, TypeError, MemoryError):
         return False
 
@@ -169,7 +183,7 @@ class Mt5MobileChannel:
 
 
 def mobile_message(kind: str, subject: str, *, evidence: str | None = None,
-                   occurred: datetime | None = None) -> str:
+                   occurred: datetime | None = None, account: str = "") -> str:
     """An alert summary for a handset, without account or order credentials.
 
     The evidence class and the event time travel with the text, so a simulated
@@ -178,9 +192,11 @@ def mobile_message(kind: str, subject: str, *, evidence: str | None = None,
     if kind not in KINDS:
         raise ValueError("unknown mobile alert kind")
     cleaned = " ".join(subject.split())
-    if not cleaned or any(ord(char) < 32 for char in cleaned):
+    if not cleaned or any(ord(char) < 32 for char in cleaned + account):
         raise ValueError("invalid mobile alert subject")
-    head = f"VSignal · {HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
+    # Which account this is about: broker, masked login and symbol, never a full login.
+    tag = f"{account} · " if account else ""
+    head = f"Victory AI · {tag}{HANDSET_TITLE.get(kind, kind.replace('_', ' '))}"
     if evidence and kind not in HANDSET_TITLE:
         head += f" · {evidence.replace('_', ' ')}"
     tail = f" · {occurred.astimezone(JAKARTA):%d/%m %H:%M} WIB" if occurred else ""
@@ -219,13 +235,15 @@ class MobileOutbox:
     def prepare(self, user_id: str, alert_id: int, kind: str, subject: str, now: datetime, *,
                 evidence: str | None = None, timeframe: str | None = None,
                 occurred: datetime | None = None, expires: datetime | None = None,
-                pairing_id: str = "") -> str:
-        message = mobile_message(kind, subject, evidence=evidence, occurred=occurred)
+                pairing_id: str = "", account: str = "") -> str:
+        message = mobile_message(kind, subject, evidence=evidence, occurred=occurred,
+                                 account=account)
         severity = KINDS[kind]
         deadline = min(expires or now + MOBILE_TTL, (occurred or now) + MOBILE_TTL)
         hour = (now - timedelta(hours=1)).isoformat()
-        # An abandoned or superseded row never reached the terminal, so it costs no budget.
-        spent = "state NOT IN ('RATE_LIMITED','COOLDOWN','EXPIRED','REVOKED')"
+        # Only a hand-over spends the hourly budget; a held row may never get a grant.
+        spent = "attempts>0"
+        cooling = "state NOT IN ('RATE_LIMITED','COOLDOWN','EXPIRED','REVOKED')"
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute(
@@ -234,7 +252,7 @@ class MobileOutbox:
             ).fetchone():
                 return "ALREADY_PREPARED"
             count = db.execute(
-                f"SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND created_utc>=? "  # noqa: S608
+                f"SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND dispatched_utc>=? "  # noqa: S608
                 f"AND {spent}", (user_id, hour),
             ).fetchone()[0]
             limit = MOBILE_CRITICAL_HOURLY_LIMIT if severity == "CRITICAL" else MOBILE_HOURLY_LIMIT
@@ -242,7 +260,7 @@ class MobileOutbox:
                 state = "EXPIRED"
             elif kind in COOLDOWN_KINDS and db.execute(
                 f"SELECT 1 FROM mobile_prepared WHERE user_id=? AND kind=? AND timeframe=? "  # noqa: S608
-                f"AND created_utc>? AND {spent}",
+                f"AND created_utc>? AND {cooling}",
                 (user_id, kind, timeframe or "", (now - COOLDOWN).isoformat()),
             ).fetchone():
                 state = "COOLDOWN"
@@ -458,6 +476,17 @@ class MobileOutbox:
             return db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND "
                               "state='DISPATCHED'", (user_id,)).fetchone()[0]
 
+    def release(self, user_id: str) -> int:
+        """A sending authorization ended. What waits is withdrawn; the owner's ID, the terminal
+        pairing and the handset evidence are theirs and stay, and allow nothing by themselves.
+
+        Returns how many messages were already with the terminal and cannot be recalled."""
+        with self.connect() as db:
+            db.execute("UPDATE mobile_prepared SET state='REVOKED' WHERE user_id=? AND "
+                       "state='HELD'", (user_id,))
+            return db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE user_id=? AND "
+                              "state='DISPATCHED'", (user_id,)).fetchone()[0]
+
     def withdraw(self, user_id: str, kind: str, timeframe: str, before: datetime) -> None:
         """A message that is no longer true is never handed over."""
         with self.connect() as db:
@@ -530,6 +559,8 @@ def mobile_readiness(settings: dict[str, str], agents: list[dict],
     ]
     host_ready = all(ok for _, ok in gates)
     report = host_report(settings, settings.get("mobile:agent_id"), now or now_utc())
+    # The notification-only EA, when the host sees one; else the bridge's own report.
+    ea = report.get("notifier") or ea
     ea_ready = bool(ea) and all(ea.get(name) for name in (
         "notify_code", "notify_enabled", "terminal_push", "read_only")) and not ea["order_code"]
     last = [

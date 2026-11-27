@@ -47,7 +47,7 @@ class BrokerAgentMode(unittest.TestCase):
                 "state": "OBSERVED", "cycle": {"verification": "BROKER_VERIFIED"},
             })
             bridge = mock.Mock()
-            bridge.refresh_state.side_effect = lambda: sequence.append("refresh")
+            bridge.refresh_state.side_effect = lambda **_: sequence.append("refresh")
             capture = Mt5FileCapture(Path(folder))
             with mock.patch.object(Mt5FileCapture, "__call__", return_value=b"capture"), \
                  mock.patch.object(Mt5FileCapture, "history", return_value="history"):

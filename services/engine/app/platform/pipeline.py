@@ -177,6 +177,7 @@ def broker_for(
                 approval, approval.device_id, datetime.now(UTC),
                 session_id=grant.session_id if grant else None,
                 owner_daily_loss=workspace.owner_daily_loss,
+                allow_unprotected=workspace.demo_unprotected(),
             )
         path = workspace.mt5_account_path()
         if not path.exists():
@@ -522,6 +523,11 @@ def _execute(
         broker = broker_for(workspace, store, workspace.ledger_journal(), platform)
     except BrokerUnavailable as exc:
         return {"state": "BROKER_UNAVAILABLE", "detail": str(exc)[:300], "timeframes": {}}
+    if store.settings().mode == "MT5_DEMO" and getattr(broker, "session_id", None) and not (
+            broker.trader_ready()):
+        # Before any intent: a candle is not spent on a worker that could not execute it.
+        return {"state": "TRADER_NOT_READY", "detail": "The trader worker is not reporting ready.",
+                "timeframes": {}}
     outcome = auto_tick(
         store=store,
         broker=broker,

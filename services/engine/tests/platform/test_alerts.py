@@ -175,16 +175,29 @@ def test_mobile_preparation_deduplicates_and_limits_without_sending(outbox: Outb
     queue = MobileOutbox(outbox._connect)
     now = datetime.now(UTC)
     assert mobile_message("SIGNAL_ELIGIBLE", "M15 BUY verified\n") == (
-        "VSignal · SIGNAL ELIGIBLE · M15 BUY verified"
+        "Victory AI · SIGNAL ELIGIBLE · M15 BUY verified"
     )
     assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "HELD"
     assert queue.prepare("u1", 1, "SIGNAL_ELIGIBLE", "M15 BUY verified", now) == "ALREADY_PREPARED"
     assert [queue.prepare("u1", i, "SIGNAL_ELIGIBLE", "M15 BUY verified", now)
-            for i in range(2, 12)] == ["HELD"] * 9 + ["RATE_LIMITED"]
+            for i in range(2, 12)] == ["HELD"] * 10
     assert queue.prepare("u2", 1, "SIGNAL_ELIGIBLE", "H1 SELL verified", now) == "HELD"
     with outbox._connect() as db:
         held = db.execute("SELECT COUNT(*) FROM mobile_prepared WHERE state='HELD'").fetchone()[0]
-        assert held == 11
+        assert held == 12
+
+
+def test_only_handed_over_mobile_alerts_spend_hourly_budget(outbox: Outbox):
+    queue = MobileOutbox(outbox._connect)
+    now = datetime.now(UTC)
+    for i in range(10):
+        assert queue.prepare("u", i, "SIGNAL_ELIGIBLE", "subject", now) == "HELD"
+    assert queue.prepare("u", 10, "SIGNAL_ELIGIBLE", "subject", now) == "HELD"
+    with outbox._connect() as db:
+        db.execute("UPDATE mobile_prepared SET attempts=1, dispatched_utc=?, "
+                   "state='TERMINAL_ACCEPTED_UNVERIFIED' WHERE user_id='u' AND alert_id<10",
+                   (now.isoformat(),))
+    assert queue.prepare("u", 11, "SIGNAL_ELIGIBLE", "subject", now) == "RATE_LIMITED"
 
 
 def test_mobile_preparation_failure_cannot_repeat_a_trade(account, monkeypatch):
@@ -437,7 +450,7 @@ def _paired_and_verified(account, monkeypatch) -> dict:
     _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 200
     test = _pending(account)["alerts"][0]
-    assert test["message"].startswith("VSignal · MOBILE TEST · TEST · Notification test")
+    assert test["message"].startswith("Victory AI · MOBILE TEST · TEST · Notification test")
     assert account.post("/alerts/mobile/confirm",
                         {"alert_id": test["alert_id"]}).status_code == 409
     accepted = _answer(account, test, True).json()
@@ -838,7 +851,7 @@ def test_repeating_conditions_cool_down_and_critical_keeps_its_room(outbox: Outb
     assert prepare(2, "BROKER_DATA_STALE") == "COOLDOWN"
     assert prepare(3, "BROKER_DATA_STALE", timeframe="H1") == "HELD"
     assert prepare(4, "BROKER_DATA_STALE", now + timedelta(minutes=16)) == "HELD"
-    assert [prepare(i, "EXECUTION_FILLED") for i in range(5, 13)][-1] == "RATE_LIMITED"
+    assert [prepare(i, "EXECUTION_FILLED") for i in range(5, 13)][-1] == "HELD"
     assert prepare(20, "EXECUTION_UNCERTAIN") == "HELD"
     # Dispatch stays under the terminal's ten calls a minute.
     sent = 0
@@ -1086,14 +1099,14 @@ def test_the_broker_observation_is_monitoring_only_deduplicated_and_expires(tmp_
     assert row["context"]["evidence"] == "MONITORING_ONLY"
     assert row["context"]["execution_authorized"] is False
     assert row["context"]["expires_utc"] == "2026-01-05T03:30:00+00:00"
-    assert "bukan izin eksekusi" in row["subject"]
+    assert "execution not authorized" in row["subject"]
     # Another broker's server or symbol, or another timeframe, is another event.
     observe(_signal(), policy=SimpleNamespace(server="Other-Demo", symbol="XAUUSD.x"))
     observe(_signal(), policy=SimpleNamespace(server="Any-Demo", symbol="GOLD"))
     observe(_signal(timeframe="H1"), frame="H1")
     assert len(outbox.list(user)) == 4
     text = mobile_message(row["kind"], row["subject"], evidence="MONITORING_ONLY", occurred=now)
-    assert text == ("VSignal · PEMANTAUAN SAJA · XAUUSD.x M15 BUY teramati, bukan izin eksekusi"
+    assert text == ("Victory AI · MONITORING ONLY · XAUUSD.x M15 BUY observed; execution not authorized"
                     " · 05/01 10:16 WIB")
 
 
@@ -1249,8 +1262,11 @@ def test_an_early_or_incomplete_request_spends_nothing(account, monkeypatch):
         assert "EA_READY" in blocked()
     _book(account, at=datetime.now(UTC) - timedelta(minutes=2))
     assert "EA_READY" in blocked()
-    # The same ID prepared again is a new device: the host must match it again.
+    # The same ID again changes nothing; another one is a new device the host must match.
     _pair(account, "ABCD1234")
+    _book(account)
+    assert account.dashboard()["alerts"]["readiness"]["can_test"]
+    _pair(account, "WXYZ9876")
     _book(account)
     assert "HOST_ID_HELD" in blocked()
     assert account.dashboard()["alerts"]["last_test"] is None
@@ -1258,12 +1274,12 @@ def test_an_early_or_incomplete_request_spends_nothing(account, monkeypatch):
     assert account.post("/alerts/mobile/test").status_code == 200
     assert account.post("/alerts/mobile/test").status_code == 429  # one is waiting
     # Withdrawn before any hand-over, it spent nothing; handed over, it is spent for good.
-    _pair(account, "ABCD1234")
+    _pair(account, "QRST4567")
     _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 200
     row = _pending(account)["alerts"][0]
     _answer(account, row, True)
-    _pair(account, "ABCD1234")
+    _pair(account, "MNOP2345")
     _ready(account)
     assert account.post("/alerts/mobile/test").status_code == 429
 

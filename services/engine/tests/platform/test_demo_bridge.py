@@ -1136,3 +1136,171 @@ def test_expired_commands_never_use_up_the_pending_bound(client, deployment):
         commands.queue(f"new-{index}", {}, now + timedelta(seconds=index))
     assert len(commands.pending(now)) == 10  # still bounded, oldest eligible first
     assert commands.pending(now)[0]["intent_id"] == "eligible"
+
+
+def test_a_refused_book_still_lets_the_owners_delivery_grant_be_served(tmp_path):
+    from mt5 import demo_terminal
+    from mt5.local_gold_scheduler import CycleUnavailable
+
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "1004819258")
+    for failure, served in ((CycleUnavailable("NOT_AUTHORIZED", "status.403"), 1),
+                            (CycleUnavailable("BACKEND_UNAVAILABLE", "x"), 0),
+                            (ValueError("terminal read_at_utc stale or future dated"), 0)):
+        passes = []
+        bridge._last, bridge._settle_unsent = float("-inf"), lambda: None
+        bridge._mobile_pass = lambda: passes.append(1)  # noqa: B023
+        bridge.sync_session = lambda: pytest.fail("orders never follow a refused book")
+
+        def refresh(failure=failure):
+            raise failure
+
+        bridge.refresh_state = refresh
+        with pytest.raises(type(failure)):
+            bridge.tick()
+        assert len(passes) == served
+
+
+def test_the_trader_worker_speaks_for_itself_and_only_for_this_account(tmp_path):
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456")
+    good = {"order_code": True, "notify_code": False, "notify_enabled": False,
+            "terminal_push": True, "algo_allowed": True, "read_only": False}
+
+    def report(age=0, binding=BINDING, **changes):
+        (tmp_path / demo_terminal.TRADER_FILE).write_text(json.dumps({
+            "ea": {**good, **changes}, "account_binding": binding,
+            "read_at_utc": (NOW() - timedelta(seconds=age)).isoformat()}))
+        return bridge.trader()
+
+    assert bridge.trader() is None
+    assert report() == good
+    assert report(age=20) is None and report(binding="0" * 32) is None
+    assert report(order_code=False) is None and report(algo_allowed=False) is None
+    assert report(notify_code=True) is None
+
+
+def test_no_command_is_handed_over_without_a_trader_worker(tmp_path, monkeypatch):
+    written = []
+    monkeypatch.setattr(demo_terminal, "HOST_DEMO_COMMAND_AUTHORIZED", True)
+    monkeypatch.setattr(demo_terminal, "session_permits", lambda *_a: True)
+    monkeypatch.setattr(demo_terminal, "write_command", lambda *_a, **_k: written.append(1))
+    backend = type("B", (), {"demo_commands": lambda _s: {
+        "state": "READY", "commands": [{"request": {}}]}})()
+    bridge = demo_terminal.TerminalBridge(backend, tmp_path, BINDING, "123456")
+    bridge.refresh_state = bridge._mobile_pass = lambda: None
+    bridge.sync_session = lambda: object()
+    for trader, count in ((None, 0), ({"order_code": True}, 1)):
+        bridge.hurry()
+        bridge.trader = lambda trader=trader: trader
+        bridge.tick()
+        assert len(written) == count
+
+
+def test_only_a_recorded_broker_verified_signal_is_drawn(tmp_path):
+    bridge = demo_terminal.TerminalBridge(None, tmp_path, BINDING, "123456")
+    path = tmp_path / demo_terminal.SIGNAL_FILE
+
+    def drawn(**changes):
+        bridge.draw("M15", {"cycle": {"cycle": "RECORDED", "verification": "BROKER_VERIFIED",
+                                      "direction": "SELL", "bar_open_utc": NOW().isoformat(),
+                                      **changes}, "decision": {"entry": "3472.01"}})
+        return path.read_text().split("\n")[1:-1] if path.exists() else []
+
+    for refused in ({"verification": "UNAVAILABLE"}, {"cycle": "DUPLICATE"}, {"direction": "NO_TRADE"}):
+        assert drawn(**refused) == []
+    bridge.draw("M15", {"state": "EVIDENCE_NOT_FRESH"})  # a stale capture never became a decision
+    assert not path.exists()
+    assert drawn()[0].endswith("|M15|SELL|3472.01")
+    for n in range(60):
+        drawn(bar_open_utc=(NOW() + timedelta(minutes=15 * n)).isoformat())
+    assert len(drawn()) == 40 and path.stat().st_size < 4096
+    path.write_text("account_binding=" + "0" * 32 + "\n1|M15|BUY|1\n")
+    assert len(drawn()) == 1  # another account's marks are never kept
+
+
+def _ledger_and_book(tmp_path):
+    from app.local_gold import Journal
+
+    commands = DemoCommands(Store(tmp_path / "platform.sqlite").open, "d" * 32)
+    approval = demo_bridge.DemoApproval(
+        user_id="d" * 32, device_id="device-0123456789", account_binding=BINDING,
+        broker_utc_offset_seconds=7200, review_id="offline-test-review",
+        valid_until_utc=NOW() + timedelta(hours=1), max_lot=Decimal("0.10"),
+        max_deviation_points=20, max_spread=Decimal("0.30"))
+    return ExecStore(Journal(tmp_path / "journal.db", "M15").open), commands, approval, \
+        tmp_path / "book.json"
+
+
+@pytest.mark.parametrize("raw,kind", [
+    ({"deal_reason": 4, "order_reason": 4}, "SL"),
+    ({"deal_reason": 0, "order_reason": 4}, "SL"),            # the closing order names it
+    ({"deal_reason": 0, "order_reason": -1, "close_comment": "[sl 3597.040]"}, "SL"),
+    ({"deal_reason": 0, "order_reason": 0,
+      "close_comment": "VSG:43943b1376fa90f5[sl]"}, "SL"),
+    ({"deal_reason": 5, "order_reason": -1}, "TP"),
+    ({"deal_reason": 0, "order_reason": 0, "close_comment": "[tp 3451.320]"}, "TP"),
+    ({"deal_reason": 0, "order_reason": 0,
+      "close_comment": "VSG:23a90eb60c42c710[tp]"}, "TP"),
+    ({"deal_reason": 6, "order_reason": 6}, "STOP_OUT"),
+    ({"deal_reason": 3, "order_reason": 3}, "TIME_LIMIT"),
+    ({"deal_reason": 1, "order_reason": 1, "close_comment": ""}, "MANUAL"),
+    ({"deal_reason": 9, "order_reason": -1}, "UNKNOWN"),
+    ({"exit_reason": "OTHER"}, "OTHER"),                       # an older EA's word stays
+])
+def test_an_exit_is_named_only_by_the_brokers_own_words(raw, kind):
+    assert demo_bridge.exit_kind({"exit_reason": "OTHER", **raw}) == kind
+
+
+def test_a_partial_close_takes_the_most_cautious_name():
+    close = demo_bridge.closing_kind
+    assert close(["TP", "SL"], False) == "SL"
+    assert close(["TP", "MANUAL"], False) == "TP"
+    assert close(["TP", "UNKNOWN"], False) == "UNKNOWN"
+    assert close(["MANUAL", "MANUAL"], False) == "MANUAL"
+    assert close(["TIME_LIMIT"], True) == "LOSS_GUARD"
+    assert close(["TIME_LIMIT", "MANUAL"], False) == "AMBIGUOUS_SL_ASSUMED"
+
+
+def test_a_recorded_other_is_corrected_only_from_the_brokers_deal_and_keeps_its_audit(
+        tmp_path, monkeypatch):
+    from app.local_gold_exec import correct_exits, settle_closures
+
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    ledger, commands, approval, book = _ledger_and_book(tmp_path)
+    intent = "MT5_DEMO:M15:BUY:2026-11-26T02:30:00+00:00"
+    commands.queue(intent, {"comment": intent_comment(intent)}, NOW())
+    with ledger._connect() as db:
+        db.execute("INSERT INTO exec_orders (intent_id, created, trade_day, account_mode, "
+                   "direction, lot, entry, sl, tp, status, closed, exit_reason, net, timeframe, "
+                   "origin, ticket) VALUES (?, ?, '2026-11-26', 'MT5_DEMO', 'BUY', '0.01', "
+                   "'3604.34', '3597.04', '3617.04', 'CLOSED', ?, 'OTHER', '-7.62', 'M15', "
+                   "'AUTO', '312797745')", (intent, NOW().isoformat(), NOW().isoformat()))
+    deal = {"position_id": "312797745", "intent_comment": intent_comment(intent),
+            "magic": VSIGNAL_MAGIC, "exit_price": "3596.79", "volume": "0.01",
+            "exit_reason": "OTHER", "closed_utc": NOW().isoformat(), "gross": "-7.55",
+            "fees": "0.07"}
+    for raw, expected in (({}, "OTHER"), ({"deal_reason": 9, "order_reason": -1,
+                                           "close_comment": ""}, "OTHER"),
+                          ({"deal_reason": 4, "order_reason": 4,
+                            "close_comment": "[sl 3597.040]"}, "SL")):
+        book.write_text(json.dumps(state(NOW(), closed_deals=[{**deal, **raw}])))
+        broker = Mt5DemoBroker(book, commands, approval, approval.device_id, NOW())
+        settle_closures(store=ledger, broker=broker)
+        row = ledger.orders(1)[0]
+        assert row["exit_reason"] == expected and row["net"] == "-7.62"
+    assert "OTHER corrected to SL" in str(row["refusals"])
+    assert correct_exits(store=ledger, broker=broker) == []  # a named exit is never rewritten
+
+
+def test_not_sent_says_the_ea_refused_and_the_broker_saw_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo_bridge, "DEMO_SEND_AUTHORIZED", True)
+    _, commands, approval, book = _ledger_and_book(tmp_path)
+    intent = "MT5_DEMO:M15:BUY:2026-11-26T03:00:00+00:00"
+    key = commands.queue(intent, {"comment": intent_comment(intent)}, NOW() - timedelta(minutes=2))
+    commands.delivered([key], NOW() - timedelta(minutes=2))
+    commands.receipt(key, receipt(key, 90010, NOW()))
+    for refusals, said in (({key: "QUOTE_MOVED"}, "QUOTE_MOVED: price moved"), (None, "")):
+        book.write_text(json.dumps(state(NOW(), ea_refusals=refusals)))
+        detail = Mt5DemoBroker(book, commands, approval, approval.device_id,
+                               NOW()).order_evidence(intent).detail
+        assert "Not sent to broker" in detail and "The broker received" in detail
+        assert said in detail and "Rejected by broker" not in detail

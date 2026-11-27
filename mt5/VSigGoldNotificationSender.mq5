@@ -5,7 +5,7 @@
 void OnStart()
 {
 #ifndef VSIGNAL_LIVE_SEND
-   Print("VSignal Gold sender disabled: live authorization and handset pairing required");
+   Print("Victory AI Gold sender disabled: live authorization and handset pairing required");
    return;
 #else
    if(AccountInfoString(ACCOUNT_SERVER) != "Monex-Demo" ||
@@ -16,8 +16,8 @@ void OnStart()
    string message = FileReadString(file);
    FileClose(file);
    if(StringLen(message) > 200 ||
-      (StringFind(message, "VSignal decision support BUY XAU/USD M15 TWELVE_DATA ") != 0 &&
-       StringFind(message, "VSignal decision support SELL XAU/USD M15 TWELVE_DATA ") != 0)) return;
+      ((StringFind(message, "VSignal decision support BUY XAU/USD M15 TWELVE_DATA ") != 0 && StringFind(message, "Victory AI decision support BUY XAU/USD M15 TWELVE_DATA ") != 0) &&
+       (StringFind(message, "VSignal decision support SELL XAU/USD M15 TWELVE_DATA ") != 0 && StringFind(message, "Victory AI decision support SELL XAU/USD M15 TWELVE_DATA ") != 0))) return;
    // At-most-once: consume before send; failed delivery requires a new owner review.
    if(!FileDelete("VSignalGoldAlert.txt")) return;
    bool accepted = SendNotification(message);

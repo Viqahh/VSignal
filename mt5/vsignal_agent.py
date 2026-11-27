@@ -502,6 +502,10 @@ class Pipeline:
                 except (AgentError, OSError, ValueError) as failure:
                     raise CycleUnavailable(CAPTURE_FAILED, "demo.state.refresh") from failure
             observed = self.backend.observe(timeframe, capture, history)
+            if self.terminal_bridge is not None:
+                # A command this decision queued is delivered on this very pass.
+                self.terminal_bridge.hurry()
+                self.terminal_bridge.draw(timeframe, observed)
         else:
             observed = self.backend.observe(timeframe, capture)
         state = str(observed.get("state") or "")
@@ -582,7 +586,10 @@ class Pipeline:
                 "terminal_fault": self.terminal_bridge.fault,
                 **self.terminal_bridge.observed(),
                 "mobile_gate": demo_terminal.HOST_MOBILE_SEND_AUTHORIZED,
-                "mobile_pairing": self.terminal_bridge.mobile_pairing}
+                "mobile_pairing": self.terminal_bridge.mobile_pairing,
+                "command_gate": demo_terminal.HOST_DEMO_COMMAND_AUTHORIZED,
+                "notifier": self.terminal_bridge.notifier(),
+                "refusal": self.terminal_bridge.refusal()}
 
 
 # --- command line -------------------------------------------------------------

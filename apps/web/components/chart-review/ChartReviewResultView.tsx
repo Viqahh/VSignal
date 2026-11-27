@@ -172,7 +172,7 @@ function VisualAnalysisSummary({
           {reading.readable ? (
             <>
               <p style={{ color: "var(--muted)", fontSize: 13, margin: "8px 0 0" }}>
-                Everything below is what the AI says it saw, in its own words. VSignal checks that
+                Everything below is what the AI says it saw, in its own words. Victory AI checks that
                 it gave a reason, not that the reason is correct — only the Verified Reconciliation
                 section compares anything against market data.
               </p>
@@ -359,7 +359,7 @@ function AdvancedEvidence({
         )}
 
         <p style={{ color: "var(--muted)", fontSize: 13, marginTop: 16 }}>
-          A chart time is reported only when the AI could read it as UTC; VSignal cannot
+          A chart time is reported only when the AI could read it as UTC; Victory AI cannot
           independently confirm a chart&apos;s timezone and never guesses one. Your screenshot is
           not retained.
         </p>

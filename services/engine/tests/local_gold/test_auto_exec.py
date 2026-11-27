@@ -812,3 +812,23 @@ def test_h1_is_revalidated_against_its_own_approval_only(store, broker, journals
                   policies={"M15": POLICIES["M15"], "H1": approval("H1", approval_id="X")})
     assert result["timeframes"]["M15"]["outcome"] == "OPEN"
     assert result["timeframes"]["H1"]["state"] == "NOT_REVALIDATED"
+
+
+@pytest.mark.parametrize("reason", ["UNKNOWN", "OTHER"])
+def test_an_exit_the_broker_did_not_name_starts_the_pause_after_a_target(
+        store, broker, journals, reason):
+    store.save_settings(on(auto_timeframes=("H1",)))
+    _closed(store, reason=reason, net="-7.62", closed=NOW - timedelta(minutes=10))
+    record(journals["H1"], bar=H1_BAR)
+    detail = tick(store, broker, journals)["timeframes"]["H1"]["detail"]
+    assert "Cooldown until" in detail  # never silently a free re-entry
+
+
+@pytest.mark.parametrize("reason,stop", [("SL", True), ("STOP_OUT", True), ("UNKNOWN", True),
+                                         ("OTHER", True), ("MANUAL", False), ("TP", False)])
+def test_what_counts_as_a_stop_for_re_entry(store, reason, stop):
+    from app.local_gold_exec import STOPS, _stops_today
+    _closed(store, reason=reason, net="-1.00", closed=NOW - timedelta(minutes=30))
+    with store._connect() as db:
+        assert (_stops_today(db, "2026-09-23")[0] == 1) is stop
+    assert (reason in STOPS) is stop

@@ -31,7 +31,8 @@ from app.platform.demo_bridge import DemoCommands, Mt5DemoBroker
 from app.platform.identity import Store
 from app.platform.workspace import Workspace
 from tests.local_gold.test_auto_exec import approval
-from tests.platform.test_demo_bridge import BINDING, NOW, receipt, state
+from tests.platform.test_demo_bridge import BINDING, NOW, receipt
+from tests.platform.test_demo_bridge import state as plain_state
 
 from mt5 import demo_terminal
 
@@ -40,6 +41,32 @@ RESOURCES = (Path(__file__).resolve().parents[4]
 REPO = str(Path(__file__).resolve().parents[4])
 ENGINE = str(Path(__file__).resolve().parents[2])
 LOGIN = "1004819123"  # masked ****123, as the fixture book reports
+
+
+def state(now, **changes):
+    """The fixture book as the one EA writes it, with a complete report."""
+    book = plain_state(now, **changes)
+    # The hub writes the book, so it can never say order_code; the trader worker reports apart.
+    book["ea"] = {"order_code": False, "notify_code": False, "notify_enabled": False,
+                  "terminal_push": False, "read_only": True, "algo_allowed": True}
+    book["symbol_spec"] = {**book["symbol_spec"], "margin_per_lot": "2000",
+                           "sessions": "MON:0-86400;"}
+    book.setdefault("margin_mode", 2)
+    return book
+
+
+def one_ea(files, **changes):
+    """What the one attached EA and, inside a session, its trader worker report."""
+    facts = {"order_code": False, "notify_code": False, "notify_enabled": False,
+             "terminal_push": True, "algo_allowed": True, "read_only": True}
+    at = NOW().isoformat()
+    (files / "VSignalHub.json").write_text(json.dumps({
+        "ea": facts, "hub": 1, "account_binding": BINDING, "identity": True, "bound": True,
+        "demo": True, "connected": True, "measured_offset": 7200, "workers": "m15,h1,",
+        "read_at_utc": at, **changes}))
+    (files / "VSignalTraderState.json").write_text(json.dumps({
+        "ea": {**facts, "order_code": True, "read_only": False}, "account_binding": BINDING,
+        "read_at_utc": at}))
 
 
 def load(name: str):
@@ -96,7 +123,18 @@ def native(account, client, deployment, monkeypatch, tmp_path):
     path.write_text(owner.model_dump_json())
     path.chmod(0o600)
 
+    ledger = workspace.store()
+    ledger.save_settings(ledger.settings().model_copy(update={"auto_timeframes": ("M15", "H1")}))
     rs = load("readonly_session")
+    cap = load("capability")
+    workers = load("workers")
+    ea = tmp_path / "shipped.ex5"
+    ea.write_text("ea")
+    monkeypatch.setattr(cap, "expert", lambda _name: ea)
+    (files.parent / "Experts").mkdir(exist_ok=True)
+    workers.configure(binding=BINDING, login=LOGIN, server="Monex-Demo", symbol="XAUUSD.m",
+                      offset=7200, commission="0")
+    one_ea(files)
     ds = load("demo_session")
     calls: list[list[str]] = []
     cutoff = {"ok": True}
@@ -279,12 +317,12 @@ def test_start_refuses_missing_expired_and_wrong_account_or_host_policies(native
         path.chmod(0o600)
 
     path.unlink()
-    with pytest.raises(ds.Refused, match="no owner-approved"):
+    with pytest.raises(ds.Refused, match="no owner Demo authorization exists"):
         ds.start(30)
     install(policy(native["user"], native["account"].device,
                    valid_from_utc=NOW() - timedelta(days=9),
                    valid_until_utc=NOW() - timedelta(days=2)))
-    with pytest.raises(ds.Refused, match="not current"):
+    with pytest.raises(ds.Refused, match="expired"):
         ds.start(30)
     install(policy(native["user"], "device-someone-else-0123"))
     with pytest.raises(ds.Refused, match="another host"):
@@ -387,6 +425,7 @@ def test_default_build_capabilities_stay_off():
     ({"lot_mode": "AUTO_COMPOUND"}, "BUY", {"volume": "0.10"}),  # 10000 / 100000
     ({"sl_distance": "3", "tp_distance": "6"}, "BUY", {"sl": "2697.20", "tp": "2706.20"}),
     ({"sl_distance": "3", "tp_distance": "6"}, "SELL", {"sl": "2703.00", "tp": "2694.00"}),
+    ({"sl_distance": "3", "rr_ratio": "1"}, "BUY", {"sl": "2697.20", "tp": "2703.20"}),
     # The saved spread limit is the entry gate: the fixture quote spread is 0.20.
     ({"max_spread": "0.15"}, "BUY", None),
     ({"direction": "BUY_ONLY"}, "SELL", None),
@@ -662,11 +701,28 @@ def test_scheduler_cycle_to_risk_engine_to_demo_adapter(native, monkeypatch):
     view = journals["M15"].last_view()  # what a broker-first cycle stores with its verdict
     journals["M15"].save_view({**view, "market_data_provenance": "MT5_BROKER"})
 
-    outcome = pipeline._execute(
-        platform=native["store"], workspace=ws, journal=journals["M15"],
-        policy=policies["M15"], outbox=alerting.Outbox(native["store"].open), settings={},
-        user_id=native["user"], now=now, recorded=[],
-    )
+    def execute():
+        return pipeline._execute(
+            platform=native["store"], workspace=ws, journal=journals["M15"],
+            policy=policies["M15"], outbox=alerting.Outbox(native["store"].open), settings={},
+            user_id=native["user"], now=now, recorded=[],
+        )
+
+    # The hub's book alone never executes, and the candle is not spent on it.
+    assert execute()["state"] == "TRADER_NOT_READY"
+    assert ws.store().orders(10) == []
+    posted = []
+    backend = type("B", (), {"demo_state": lambda _s, raw: posted.append(json.loads(raw))})()
+    bridge = demo_terminal.TerminalBridge(backend, native["files"], BINDING, LOGIN,
+                                          session_path=native["ds"].host_grant_path())
+    one_ea(native["files"])
+    (native["files"] / "VSignalDemoState.json").write_text(json.dumps(state(now)))
+    begun = time.monotonic()
+    bridge.refresh_state()
+    assert time.monotonic() - begun < 1  # nothing is waited for
+    assert posted[0]["ea"]["order_code"] is False and posted[0]["trader"]["order_code"] is True
+    ws.write_demo_state(demo_bridge.DemoState.model_validate(posted[0]).model_dump(mode="json"))
+    outcome = execute()
 
     frame = outcome["timeframes"]["M15"]
     assert frame["state"] == "ATTEMPTED", outcome
@@ -787,6 +843,9 @@ def test_a_command_stays_bound_to_the_session_that_created_it(native):
     assert commands_published(native)["commands"][0]["session_id"] == first["session_id"]
 
     ds.end("OWNER_ENDED")
+    with pytest.raises(ds.Refused, match="UNRESOLVED_ORDER"):
+        ds.start(30)  # an unknown outcome is settled before anything else may be sent
+    ws.store().mark(queued["intent_id"], status="NOT_PLACED")
     second = started(native)
     assert arm(native).status_code == 200
     assert second["session_id"] != first["session_id"]

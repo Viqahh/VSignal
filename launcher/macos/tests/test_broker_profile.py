@@ -1,4 +1,4 @@
-"""A broker profile is a separate terminal that can only observe."""
+"""A broker profile is a separate, isolated terminal that starts empty and unauthorized."""
 
 import importlib.util
 import os
@@ -47,7 +47,7 @@ class Profiles(unittest.TestCase):
                              self.support)
 
     def load(self, extra=""):
-        return zsh(PRELUDE + function("load_profile") + function("default_profile_only")
+        return zsh(PRELUDE + function("load_profile")
                    + f'SUPPORT={self.support}; STATE={self.root}/state; VSIGNAL_MT5_FILES=monex\n'
                    + "VSIGNAL_EXECUTION_AUTHORIZATION=x; VSIGNAL_MT5_DEMO_LOGIN=1\n"
                    + 'load_profile; print -r -- "P=$PROFILE F=$VSIGNAL_MT5_FILES A=$AGENT_DIR '
@@ -57,30 +57,50 @@ class Profiles(unittest.TestCase):
         self.add()
         root = self.root / "VSignal-MT5-second"
         names = {path.name for path in root.rglob("*") if path.is_file()}
-        self.assertEqual(names, {"terminal64.exe", "MetaEditor64.exe", "VSigDemoBridge.ex5",
-                                 "VSigGoldAutoSnapshot.ex5", "sandbox.sb",
-                                 "launch-readonly.command", "VSigDemoBridge.readonly.set",
-                                 "VSigGoldAutoSnapshot.set"})
-        preset = (root / "terminal/MQL5/Presets/VSigDemoBridge.readonly.set").read_text()
-        for line in ("ReadOnlyOnly=true", "EnableMobileSend=false", "ApprovedCommissionPerLot=-1"):
-            self.assertIn(line, preset)
+        self.assertEqual(names, {"terminal64.exe", "MetaEditor64.exe", "VSignal.ex5",
+                                 "sandbox.sb", "launch-readonly.command", "vsignal-start.ini"})
         self.assertEqual(stat.S_IMODE(os.stat(self.support / "profiles/second.env").st_mode), 0o600)
         for call in (lambda: self.add(), lambda: self.add("../x"), lambda: self.add("default"),
                      lambda: self.add("b", server='x"; rm'), lambda: self.add("c", login="abc")):
             self.assertRaises(self.mod.Refused, call)
+
+    def test_startup_does_not_attach_a_second_hub_to_a_saved_profile(self):
+        self.add()
+        root = self.root / "VSignal-MT5-second"
+        startup = root / "wine-prefix/drive_c/vsignal-start.ini"
+        self.assertIn("Expert=VSignal", startup.read_text())
+        charts = root / "terminal/MQL5/Profiles/Charts/Default"
+        charts.mkdir(parents=True)
+        (charts / "chart01.chr").write_text("path=Experts\\VSignal.ex5", encoding="utf-16")
+        self.mod.startup(root, "GOLDx")
+        self.assertNotIn("Expert=VSignal", startup.read_text())
+        self.assertNotIn("[StartUp]", startup.read_text())
+
+    def test_startup_restores_hub_after_mt5_removes_failed_chart_expert(self):
+        self.add()
+        root = self.root / "VSignal-MT5-second"
+        startup = root / "wine-prefix/drive_c/vsignal-start.ini"
+        charts = root / "terminal/MQL5/Profiles/Charts/Default"
+        charts.mkdir(parents=True)
+        chart = charts / "chart01.chr"
+        chart.write_text("path=Experts\\VSignal.ex5", encoding="utf-16")
+        self.mod.startup(root, "GOLDx")
+        self.assertNotIn("Expert=VSignal", startup.read_text())
+        chart.write_text("", encoding="utf-16")  # MT5 removes an expert after init timeout.
+        self.mod.startup(root, "GOLDx")
+        self.assertIn("Expert=VSignal", startup.read_text())
+        self.assertIn("Symbol=GOLDx", startup.read_text())
 
     def test_the_default_profile_is_unchanged_and_a_profile_replaces_every_monex_value(self):
         out = self.load().stdout
         self.assertIn(f"P= F=monex A={self.root}/state X=[x]", out)
         self.add()
         (self.support / "active-profile").write_text("second\n")
-        out = self.load('default_profile_only "Demo execution"; print ARMED').stdout
+        out = self.load().stdout
         self.assertIn("P=second", out)
         self.assertNotIn("monex", out)
         self.assertIn("X=[]", out)  # no execution authorization crosses over
         self.assertIn("VSIGNAL_MT5_DEMO_SERVER=Other-Demo", out)
-        self.assertIn("FAIL: Demo execution", out)
-        self.assertNotIn("ARMED", out)
 
     def test_an_unsafe_profile_is_refused(self):
         self.add()
@@ -112,12 +132,61 @@ class Profiles(unittest.TestCase):
     def test_the_session_environment_and_switch_guard_are_wired(self):
         self.assertIn("$PROFILE_ENV", function("session_py"))
         self.assertIn("$PROFILE_ENV", function("start_agent"))
-        for name in ("cmd_demo_start", "cmd_mobile_guide"):
-            self.assertIn("default_profile_only", function(name))
+        for name in ("demo_py", "mobile_py", "onboarding_py"):
+            self.assertIn("$PROFILE_ENV", function(name))  # each account's own identity
+        body = function("cmd_demo_start")
+        order = [body.index(text) for text in (
+            "use_selected_account", "owner_ok", "OWNER_SWITCHED_TO_DEMO", "make-safe",
+            "demo_py start", "apply_in_process || { demo_failed", "demo_py arm")]
+        self.assertEqual(order, sorted(order))  # the owner's yes comes before any grant
+        for reason in ("BUILD_FAILED", "AGENT_START_FAILED", "ARM_REFUSED"):
+            self.assertIn(f"demo_failed {reason}", body)  # every failure takes it all back
         body = function("cmd_session_start")
-        self.assertLess(body.index("enroll_agent"), body.index("session_py start"))
+        self.assertLess(body.index("prepare_start"), body.index("session_py start"))
+        self.assertIn("enroll_agent", function("prepare_start"))
         body = function("cmd_profile")
         self.assertLess(body.index("session_active"), body.index("active-profile"))
+
+
+class OwnerApproval(unittest.TestCase):
+    """Whatever can order or send is asked by the launcher in a window, and only its button is a yes."""
+
+    def asked(self, osascript, text="Boleh?", setup="GUI=0 PANEL=1"):
+        return zsh(PRELUDE + function("owner_ok") + "log() { : }\nsay() { : }\n"
+                   + f"osascript() {{ {osascript} }}\n{setup}\n"
+                   + f"print y | owner_ok '{text}' 'Izinkan sesi Demo' && print YES || print NO").stdout.strip()
+
+    def test_only_the_exact_button_is_a_yes(self):
+        self.assertEqual(self.asked("print 'PRESSED Izinkan sesi Demo'"), "YES")
+        for refused in ("return 1", "print TIMEOUT", "print", "return 0", "print 'PRESSED Batal'",
+                        "print 'PRESSED Izinkan'", "print 'PRESSED Izinkan sesi Demo'; return 143"):
+            self.assertEqual(self.asked(refused), "NO", refused)
+        self.assertEqual(self.asked("print 'PRESSED Izinkan sesi Demo'", text=""), "NO")
+        for setup in ("GUI=1 PANEL=0", "GUI=0 PANEL=0"):
+            self.assertEqual(self.asked("return 1", setup=setup), "NO")
+
+    def test_a_cancel_or_a_changed_plan_grants_nothing(self):
+        stubs = ("running() { true }\ndemo_session_active() { false }\nsession_active() { false }\n"
+                 "use_selected_account() { true }\nenroll_agent() { true }\nreason() { print x }\n"
+                 "say() { : }\nlog() { : }\nfail() { print FAIL; exit 1 }\n"
+                 "session_py() { print -u3 SAFE }\n"
+                 f"PY={__import__('sys').executable}\nSUPPORT=/nonexistent\nCOUNT=$(mktemp)\n")
+        def run(answer, second):
+            return zsh("exec 3>&1\n" + PRELUDE + function("json_field") + function("cmd_demo_start") + stubs
+                       + f"owner_ok() {{ print -u3 ASKED; return {answer} }}\n"
+                       + "demo_py() { if [[ $1 == summary ]]; then print x >> $COUNT; "
+                       + "(( $(wc -l < $COUNT) > 1 )) && print '{\"confirmation\": \"" + second
+                       + "\"}' || print '{\"confirmation\": \"A\"}'; else print -u3 \"CALL $1\"; return 1; fi }\n"
+                       + "apply_in_process() { true }\nload_config() { : }\ncmd_demo_start 60 anyhash").stdout
+        self.assertEqual(run(1, "A").split(), ["ASKED"])
+        self.assertEqual(run(0, "B").split(), ["ASKED"])
+        self.assertIn("CALL start", run(0, "A"))
+
+    def test_every_order_or_send_permission_is_asked_first(self):
+        for name, act in (("cmd_demo_start", "demo_py start"), ("cmd_demo_authorize", "demo_py authorize"),
+                          ("cmd_notify_start", "mobile_py authorize"), ("cmd_mobile_guide", "mobile_py authorize")):
+            body = function(name)
+            self.assertLess(body.index("owner_ok"), body.index(act), name)
 
 
 class GuidedFlows(unittest.TestCase):
@@ -143,13 +212,13 @@ class GuidedFlows(unittest.TestCase):
         self.assertIn("STOP", self.run_session(
             '{"profile": "second", "enrolled": false, "account": "B"}', yes=False))
         none = self.run_session('{"profile": null, "enrolled": false, "account": "C"}')
-        self.assertIn("SAY Belum ada terminal broker", none)
+        self.assertIn("SAY No broker terminal is connected", none)
         self.assertIn("STOP", none)
 
     def test_the_guide_revokes_on_a_failed_build_and_never_loops_for_ever(self):
         body = function("cmd_mobile_guide")
         build = body[body.index("BUILD)"):body.index("SESSION)")]
-        self.assertIn("( mobile_restart;", build)  # a failed start cannot skip the revocation
+        self.assertIn("apply_in_process", build)  # a failed start cannot skip the revocation
         self.assertIn("cmd_mobile_revoke", build)
         self.assertIn("tries++ < 40", body)
         self.assertLess(body.index("mobile_py preflight"), body.index("mobile_py authorize"))
@@ -157,24 +226,57 @@ class GuidedFlows(unittest.TestCase):
     def test_a_preflight_code_is_said_in_words(self):
         out = zsh(function("mobile_reason")
                   + """mobile_reason '["PAGE_SHOWS_ANOTHER_ACCOUNT", "EA_NOT_PREPARED", "X"]'""").stdout
-        self.assertIn("Pilih akun Monex", out)
-        self.assertIn("EA khusus notifikasi", out)
+        self.assertIn("does not belong to the selected account", out)
+        self.assertIn("Notification EA for this version", out)
         self.assertIn("X", out)
 
     def test_the_default_release_returns_when_no_authorization_stands(self):
         start = function("cmd_start")
         self.assertLess(start.index("restore_default_runtime"), start.index("refuse_foreign"))
-        for name, record, expected in (("mobile-test-build", False, "RESTORED"),
-                                       ("mobile-test-build", True, "KEPT"),
-                                       ("abc-release", False, "KEPT")):
-            with tempfile.TemporaryDirectory() as tmp:
-                if record:
-                    (Path(tmp) / "mobile-test.json").write_text("{}")
-                out = zsh(PRELUDE + function("restore_default_runtime")
-                          + f"SUPPORT={tmp}; RUNTIME=/x/{name}; done=KEPT\n"
-                          + "mobile_py() { done=RESTORED }\nstop_one() { : }\nload_config() { : }\n"
-                          + "log() { : }\nrestore_default_runtime; print $done").stdout
-                self.assertEqual(out.strip(), expected)
+        for needed, expected in (("true", "stop agent stop web stop engine apply loaded"),
+                                 ("false", "")):
+            out = zsh(PRELUDE + function("restore_default_runtime")
+                      + f"capability_py() {{ [[ $1 == needed ]] && print {needed} || print -n 'apply ' >&3 }}\n"
+                      + "stop_one() { print -n \"stop $1 \" >&3 }\nload_config() { print -n loaded >&3 }\n"
+                      + "log() { : }\nexec 3>&1\nrestore_default_runtime").stdout
+            self.assertEqual(out.strip(), expected)  # never replaced under a running service
+
+    def test_the_agent_is_never_started_inside_the_build_subshell(self):
+        # Seen in rehearsal: a zsh subshell that started services waited and never returned.
+        text = LAUNCHER.read_text()
+        self.assertIn('"$SELF" apply-capability', function("apply_in_process"))
+        for bad in ("( mobile_restart", "( apply_capability", "( start_agent"):
+            self.assertNotIn(bad, text)
+
+    def test_the_awake_helper_never_holds_a_command_open(self):
+        # Seen in rehearsal: a subshell waited for `caffeinate`, so the command never returned.
+        self.assertIn("start_new_session=True", function("keep_awake"))
+        self.assertNotIn("caffeinate", function("start_agent"))
+
+    def test_only_an_isolated_terminal_without_starea_may_be_opened(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "VSignal-MT5-new"
+            (root / "wine-prefix").mkdir(parents=True)
+            (root / "launch-readonly.command").touch(mode=0o700)
+            (Path(tmp) / "MetaTrader").mkdir()
+            run = lambda name: zsh(PRELUDE + function("terminal_launcher")  # noqa: E731
+                                   + f"SUPPORT={tmp}/VSignal; CONFIG=/dev/null\n"
+                                   + f"terminal_launcher {name} || print NONE").stdout.strip()
+            self.assertTrue(run("new").endswith("VSignal-MT5-new/launch-readonly.command"))
+            for name in ("../MetaTrader", "missing", "default"):
+                self.assertEqual(run(name), "NONE")
+            (root / "terminal").mkdir()
+            (root / "terminal/StarEA.ex5").touch()
+            self.assertEqual(run("new"), "NONE")
+
+    def test_an_authorized_build_with_any_other_gate_never_starts(self):
+        stubs = ("capability_py() { print -r -- '{\"capabilities\": [\"demo\"]}' }\n"
+                 "mobile_py() { true }\nlog() { : }\nSCRUB=(); RUNTIME=/x; PY=/usr/bin/true\n")
+        for extra in ("DEMO_SMOKE_SEND_REVIEW_ID=\'abc\'", "HOST_DEMO_UAT_REVIEW_ID=\'x\'"):
+            out = zsh(PRELUDE + function("check_authorized_build") + stubs
+                      + f"check_authorized_build $'DEMO_SEND_AUTHORIZED=True\\n{extra}'; print WENT").stdout
+            self.assertIn("FAIL:", out)
+            self.assertNotIn("WENT", out)
 
 
 if __name__ == "__main__":

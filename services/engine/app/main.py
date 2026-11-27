@@ -95,7 +95,7 @@ from app.log_redaction import install_provider_log_redaction
 # `httpx` logs every request URL at INFO. See `app/log_redaction.py`.
 install_provider_log_redaction()
 
-app = FastAPI(title="VSignal Engine", version="0.8.0")
+app = FastAPI(title="Victory AI Engine", version="0.8.0")
 app.include_router(market_data_router)
 app.include_router(analysis_router)
 app.include_router(analysis_v2_router)

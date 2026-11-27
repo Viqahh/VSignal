@@ -207,12 +207,16 @@ def test_observation_approval_is_broker_neutral_and_exactly_bound():
             state, "device-0123456789", now)
 
 
-def test_no_execution_approval_was_widened():
+def test_an_execution_policy_names_its_broker_exactly_and_the_one_order_approvals_stay_monex():
+    """P4 extension (owner prompt): the ordinary policy and grant follow the account; the legacy
+    one-order approvals do not. A grant never leaves the policy's own server or symbol."""
     from app.platform import demo_bridge
 
-    for model in (demo_bridge.DemoExecutionPolicy, demo_bridge.DemoSessionGrant,
-                  demo_bridge.DemoUatApproval, demo_bridge.DemoSmokeApproval):
+    for model in (demo_bridge.DemoUatApproval, demo_bridge.DemoSmokeApproval):
         assert model.model_fields["server"].annotation.__args__ == ("Monex-Demo",)
+    for model in (demo_bridge.DemoExecutionPolicy, demo_bridge.DemoSessionGrant):
+        assert model.model_fields["server"].is_required()
+        assert model.model_fields["symbol"].is_required()
 
 
 def test_a_host_capture_of_another_broker_is_refused(tmp_path):

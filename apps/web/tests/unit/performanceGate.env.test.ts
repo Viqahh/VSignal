@@ -284,6 +284,19 @@ describe("A12E: a conflicting configuration is refused on its own terms", () => 
     expect(performanceMode(root)).toBe("showcase");
   });
 
+  it("refuses the public Vercel deployment even with an old showcase flag", () => {
+    const root = projectRoot();
+    const previous = process.env.VERCEL;
+    process.env.VERCEL = "1";
+    process.env[PERFORMANCE_SHOWCASE_ENV_VAR] = "true";
+    try {
+      expect(performanceMode(root)).toBe("off");
+    } finally {
+      if (previous === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = previous;
+    }
+  });
+
   it("is off when neither flag is set", () => {
     const root = projectRoot();
     delete process.env[PERFORMANCE_UI_GATE_ENV_VAR];

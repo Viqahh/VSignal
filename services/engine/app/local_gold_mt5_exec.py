@@ -93,6 +93,9 @@ _RETCODES: dict[int, tuple[str, Retcode]] = {
     10011: ("ERROR", "UNCERTAIN"),
     10012: ("TIMEOUT", "UNCERTAIN"),
     10031: ("CONNECTION", "UNCERTAIN"),
+    # The host's own statement, not the broker's: the command expired in the terminal folder
+    # and the EA never claimed it, so no request was ever made.
+    90010: ("NOT_SENT", "REJECTED"),
 }
 
 
@@ -148,11 +151,16 @@ def build_order_request(
     filling: Literal["ORDER_FILLING_IOC", "ORDER_FILLING_FOK"] = "ORDER_FILLING_IOC",
     deviation: int = DEFAULT_DEVIATION_POINTS,
     tick_size: Decimal | None = None,
+    unprotected: bool = False,
 ) -> Mt5OrderRequest:
-    """Validate and build one broker-native market entry. Raises `ValueError` on any defect."""
+    """Validate and build one broker-native market entry. Raises `ValueError` on any defect.
+
+    `unprotected` is the owner's explicit choice of an entry without SL and TP: both are
+    then exactly zero, and nothing else is relaxed.
+    """
     if direction not in ("BUY", "SELL"):
         raise ValueError("direction must be BUY or SELL")
-    if not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", spec.symbol):
+    if not re.fullmatch(r"[A-Za-z0-9._#-]{1,32}", spec.symbol):
         raise ValueError("invalid broker symbol")
     if not spec.trade_allowed:
         raise ValueError(f"trading is not permitted on {spec.symbol}")
@@ -177,13 +185,16 @@ def build_order_request(
         item % tick_size != 0 for item in (price, sl, tp)
     )):
         raise ValueError("entry, stop or target is off the broker tick grid")
-    if sl <= 0 or tp <= 0:
+    if unprotected:
+        if sl != 0 or tp != 0:
+            raise ValueError("an unprotected entry carries neither stop nor target")
+    elif sl <= 0 or tp <= 0:
         raise ValueError("a protective stop and a target are both required")
-    if direction == "BUY" and not sl < exit_side < tp:
+    elif direction == "BUY" and not sl < exit_side < tp:
         raise ValueError("BUY stop must be below and target above the bid")
-    if direction == "SELL" and not tp < exit_side < sl:
+    elif direction == "SELL" and not tp < exit_side < sl:
         raise ValueError("SELL stop must be above and target below the ask")
-    if min(abs(exit_side - sl), abs(tp - exit_side)) < min_stop_distance:
+    if not unprotected and min(abs(exit_side - sl), abs(tp - exit_side)) < min_stop_distance:
         raise ValueError(f"stop or target inside the broker's {min_stop_distance} stop level")
     return Mt5OrderRequest(
         action="TRADE_ACTION_DEAL",

@@ -1,9 +1,11 @@
 """The owner's native authorizations for MT5 Mobile: one test message, or bounded alerts.
 
 Written only by the VSignal.app launcher (`mobile_uat.py`), never by a route.
-It is independent of every order authorization and is refused beside any: it
-adds no capability, it narrows the static mobile constants, which stay False in
-the default build.
+It is independent of every order authorization. The test is refused beside any. Ongoing
+alerts may run beside an ordinary native Demo session only when the owner said so in this
+very grant (`beside_demo`); it is never implied, adds no order capability, and the message
+leaves through a separate notification-only EA. It narrows the static mobile constants,
+which stay False in the default build.
 """
 
 from __future__ import annotations
@@ -71,6 +73,7 @@ class MobileAlertsGrant(BaseModel):
     valid_until_utc: datetime
     max_messages: int = Field(ge=1, le=MAX_ALERT_MESSAGES)
     kinds: tuple[str, ...] = Field(min_length=1, max_length=40)
+    beside_demo: bool = False
 
     @model_validator(mode="after")
     def bounded(self):
@@ -107,6 +110,14 @@ def load(path: Path) -> MobileTestGrant | MobileAlertsGrant | None:
         return None
 
 
+def foreign_orders(workspace) -> bool:
+    """Order capability other than an ordinary native Demo session: never beside a message."""
+    return bool(local_gold_mt5_exec.DEMO_SEND_AUTHORIZED or any(
+        getattr(demo_bridge, name) for name in ORDER_CONSTANTS if name != "DEMO_SEND_AUTHORIZED"
+    ) or workspace.demo_uat_approval_path().exists()
+        or workspace.demo_smoke_approval_path().exists())
+
+
 def orders_possible(workspace) -> bool:
     """Any order constant, approval or grant: a mobile test never runs beside one."""
     if local_gold_mt5_exec.DEMO_SEND_AUTHORIZED:
@@ -127,12 +138,21 @@ def permitted(workspace, now: datetime) -> tuple[MobileTestGrant | MobileAlertsG
         return None, "NOT_CURRENT"
     if grant.user_id != workspace.user_id:
         return None, "BINDING_MISMATCH"
-    if orders_possible(workspace):
+    beside = getattr(grant, "beside_demo", False)
+    if foreign_orders(workspace) or (not beside and orders_possible(workspace)):
         return None, "ORDER_CAPABILITY_PRESENT"
+    if beside:
+        session = workspace.demo_session_grant()
+        if session is not None and session.valid_from_utc <= now < session.valid_until_utc:
+            same = (session.account_binding, session.device_id) == (
+                grant.account_binding, grant.device_id)
+            return (grant, "") if same else (None, "BINDING_MISMATCH")
     ledger = workspace.store()
     settings = ledger.settings()
     if not ledger.killed() or settings.mode != "DISABLED" or settings.auto_execute:
         return None, "EXECUTION_NOT_OFF"
+    if beside:  # "Auto Trading stopped" must still leave once the session is over
+        return grant, ""
     # The same account and host the native read-only session is observing now.
     session = workspace.read_only_full_book_approval()
     if (session is None or not session.current(now)

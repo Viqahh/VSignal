@@ -49,7 +49,7 @@ const jetbrainsMono = localFont({
 });
 
 export const metadata: Metadata = {
-  title: "VSignal — Trading Decision Support",
+  title: "Victory AI — Trading Decision Support",
   description:
     "Market analysis, technical signals, risk scenarios, and AI explanations grounded in structured backend data.",
 };

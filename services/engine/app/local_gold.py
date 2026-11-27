@@ -1582,12 +1582,18 @@ class Journal:
             session = (
                 "LIVE" if active_session(running[0] if running else None, now) else "STOPPED"
             )
-            if watermark is not None:
+            # Where observation runs in sessions, only a candle that closed inside the
+            # current one was due; a journal that never had sessions audits every gap.
+            started = session_started(running[0], now) if running else watermark
+            if watermark is not None and started is not None:
                 # Missed bars are audited, never caught up: each one is a
-                # recorded gap with no verdict, no direction and no alert.
+                # recorded gap with no verdict, no direction and no alert. Only a
+                # candle that closed inside this observation session was due.
                 step = period(self.timeframe)
                 missed = (bar_open - watermark) // step - 1
                 first = max(1, missed - MISSED_ROW_LIMIT + 1)
+                while first <= missed and watermark + step * (first + 1) <= started:
+                    first += 1
                 db.executemany(
                     "INSERT INTO cycles "
                     "(bar_open,recorded,verification,reason,direction,alert,session) "
@@ -1825,7 +1831,7 @@ class Journal:
                 return value.isoformat().replace("+00:00", "Z")
 
             message = (
-                f"VSignal decision support {decision.direction.value} XAU/USD {decision.timeframe} "
+                f"Victory AI decision support {decision.direction.value} XAU/USD {decision.timeframe} "
                 f"{decision.provider} bar={decision.latest_observation} "
                 f"gen={short_time(decision.generated_at)} broker={policy.server}/{policy.symbol} "
                 f"VERIFIED bid={broker.bid} ask={broker.ask} "

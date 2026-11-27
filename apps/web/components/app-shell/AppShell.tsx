@@ -42,7 +42,7 @@ const PERFORMANCE_NAV_ITEM = {
   icon: BarChart3,
 };
 const GOLD_NAV_ITEM = { href: "/gold", label: "Gold Monitor", icon: ShieldCheck };
-const ACCOUNT_NAV_ITEM = { href: "/account", label: "Akun", icon: UserRound };
+const ACCOUNT_NAV_ITEM = { href: "/account", label: "Account", icon: UserRound };
 
 /**
  * Whether a nav destination owns the current route.
@@ -65,7 +65,7 @@ export function isNavItemActive(pathname: string, href: string): boolean {
  * Deliberately absent, both from the Figma prototype:
  *
  * - the "Market Data: Fresh / Binance / OANDA Agg / <100ms lag" popover.
- *   VSignal exposes no authoritative global data-health endpoint, so every
+ *   Victory AI exposes no authoritative global data-health endpoint, so every
  *   value in it would be invented -- and a fabricated freshness badge is
  *   exactly the kind of claim this product refuses to make.
  * - the User avatar and Settings entries. There is no account or settings
@@ -203,7 +203,7 @@ export function AppShell({
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-6">
           <span className="text-xl font-bold tracking-tight">
-            <span className="text-primary">V</span>Signal
+            <span className="text-primary">Victory</span> AI
           </span>
           <button
             ref={closeButtonRef}
@@ -288,7 +288,7 @@ export function AppShell({
             <Menu size={20} aria-hidden="true" />
           </button>
           <span className="font-bold tracking-tight">
-            <span className="text-primary">V</span>Signal
+            <span className="text-primary">Victory</span> AI
           </span>
         </header>
 

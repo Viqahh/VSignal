@@ -573,7 +573,7 @@ export function chartVerificationStatus(
 ): { label: string; verified: boolean; detail: string } {
   if (classification === "MATCH") {
     // Every successful label is qualified: the chart time came from the
-    // AI reading, and VSignal cannot attest the chart's timezone.
+    // AI reading, and Victory AI cannot attest the chart's timezone.
     const basis =
       "These checks used the AI-reported UTC time, not an independently attested chart timezone.";
     if (!priceCompared) {

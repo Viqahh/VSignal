@@ -98,6 +98,7 @@ def test_a_saved_row_from_the_previous_build_means_exactly_what_it_did(store):
     loaded = store.settings()
     assert {k: v for k, v in loaded.as_dict().items() if k in OLD} == OLD
     assert loaded.strategy_profile == "CUSTOM" and loaded.reentry_mode == "LIMITED"
+    assert loaded.rr_ratio is None
     assert loaded.daily_limit_unit == "PCT"
     for frame in ("M15", "H1"):
         assert loaded.effective(frame) == loaded
@@ -124,6 +125,22 @@ def test_a_preset_keeps_the_custom_values_saved(store):
                             strategy_profile="CONSERVATIVE", m15={"sl_distance": "7"}))
     back = store.settings().model_copy(update={"strategy_profile": "CUSTOM"})
     assert back.effective("H1").sl_distance == 5 and back.effective("M15").sl_distance == 7
+
+
+def test_rr_is_account_wide_but_uses_each_timeframes_effective_stop(store, broker):
+    s = sim(strategy_profile="BALANCED", rr_ratio="1", max_trades_per_day=9)
+    store.save_settings(s)
+    assert store.settings().rr_ratio == "1"
+    assert (s.effective("M15").tp_distance, s.effective("H1").tp_distance) == (8, 16)
+    assert distances(plan(store, broker, s)) == (8, 8)
+    assert distances(plan(store, broker, s, signal(timeframe="H1", minutes=60))) == (16, 16)
+    custom = sim(rr_ratio="2", m15={"sl_distance": "3", "tp_distance": "5"},
+                 h1={"sl_distance": "10", "tp_distance": "20"})
+    assert distances(plan(store, broker, custom)) == (3, 6)
+    assert distances(plan(store, broker, custom, signal(timeframe="H1", minutes=60))) == (10, 20)
+    assert sim(tp_distance=Decimal("5"), sl_distance=Decimal("3")).effective("M15").tp_distance == 5
+    with pytest.raises(ValidationError, match="target distance exceeds 500"):
+        sim(rr_ratio="2", m15={"sl_distance": "300"})
 
 
 # --- per-timeframe -----------------------------------------------------------

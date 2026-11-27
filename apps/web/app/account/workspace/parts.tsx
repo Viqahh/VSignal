@@ -6,7 +6,7 @@ import { Badge, focusRing } from "../../gold/ui";
 export const input = `min-h-11 w-full min-w-0 rounded-md border border-input-border bg-background px-3 text-sm text-foreground ${focusRing} disabled:opacity-60 aria-invalid:border-negative`;
 const button = `inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md border px-4 text-sm font-semibold ${focusRing} disabled:cursor-not-allowed disabled:opacity-45`;
 export const secondary = `${button} border-border bg-secondary text-foreground enabled:hover:border-secondary-foreground`;
-export const gold = `${button} border-primary bg-primary text-primary-foreground enabled:hover:bg-ring`;
+export const gold = `${button} vs-button`;
 export const danger = `${button} border-negative/50 bg-negative/15 text-red-200 enabled:hover:bg-negative/30`;
 
 export function Panel({ title, icon, aside, children, className = "" }: {
@@ -38,7 +38,7 @@ export function Disclosure({ title, icon, summary, problem, children }: {
           <span className="text-base font-semibold">{title}</span>
           {summary && <span className="text-xs text-secondary-foreground">{summary}</span>}
         </span>
-        {problem && <Badge kind="bad">Perlu diperbaiki</Badge>}
+        {problem && <Badge kind="bad">Needs attention</Badge>}
         <svg aria-hidden="true" viewBox="0 0 24 24" className="gm-chevron size-5 shrink-0 text-secondary-foreground"
           fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6" /></svg>
       </summary>
@@ -60,7 +60,7 @@ export function Segmented<T extends string>({ label, value, options, onChange, n
       <div className="flex w-full max-w-md overflow-hidden rounded-md border border-input-border bg-background">
         {options.map((item) => (
           <label key={item.value} className={`relative flex min-h-11 flex-1 cursor-pointer items-center justify-center px-2 text-center text-sm
-            has-checked:bg-primary has-checked:font-semibold has-checked:text-primary-foreground
+            ${value === item.value ? "gm-gold-selected font-semibold" : ""}
             has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset
             ${item.disabled ? "cursor-not-allowed opacity-45" : ""}`}>
             <input type="radio" className="absolute inset-0 m-0 cursor-[inherit] opacity-0" name={name} value={item.value}
@@ -151,7 +151,7 @@ export function Tabs<T extends string>({ label, prefix, items, value, onChange, 
           aria-selected={value === item.id} aria-controls={`${prefix}-panel-${item.id}`}
           tabIndex={value === item.id ? 0 : -1} onClick={() => onChange(item.id)}
           className={`min-h-11 flex-1 shrink-0 cursor-pointer whitespace-nowrap rounded-md border-0 px-3 text-sm font-medium sm:px-4 ${focusRing} ${
-            value === item.id ? "bg-primary font-semibold text-primary-foreground" : "bg-transparent text-secondary-foreground hover:text-foreground"}`}>
+            value === item.id ? "gm-gold-selected font-semibold" : "bg-transparent text-secondary-foreground hover:text-foreground"}`}>
           {item.label}{item.mark && <span aria-hidden="true" className="ml-2 text-xs opacity-80">{item.mark}</span>}
         </button>
       ))}

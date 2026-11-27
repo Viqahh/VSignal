@@ -18,6 +18,7 @@ turning it on does not by itself expose it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -49,7 +50,7 @@ from app.local_gold_exec import (
 )
 from app.platform import alerts as alerting
 from app.platform.alert_events import sweep
-from app.platform import config, mobile_grant, operation, pipeline
+from app.platform import config, demo_bridge, mobile_grant, operation, pipeline
 from app.platform import synthetic as synthetic_env
 from app.platform.identity import (
     AGENT_HEARTBEAT_TTL,
@@ -499,6 +500,40 @@ def activate_account(request: Request, body: AccountActivateRequest) -> dict:
     return _dashboard(store, selected, _workspace(selected))
 
 
+class AccountRenameRequest(AccountAddRequest):
+    account_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/accounts/rename")
+def rename_account(request: Request, body: AccountRenameRequest) -> dict:
+    """The owner's own name for an account. Nothing else about it changes."""
+    store, principal = _session(request)
+    if body.account_id not in {item["id"] for item in store.broker_accounts(principal.owner)}:
+        raise HTTPException(404, "unknown broker account")
+    try:
+        store.rename_broker_account(principal.owner, body.account_id, body.label.strip(), _now())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return _dashboard(store, principal, _workspace(principal))
+
+
+def remove_blockers(store: Store, owner: Principal, account_id: str, now: datetime) -> list[str]:
+    """Why an account may not be taken off the list now. Reads only."""
+    if account_id == owner.owner:
+        return ["FIRST_ACCOUNT"]
+    if store.active_account(owner.owner) == account_id:
+        return ["ACCOUNT_SELECTED"]
+    item = next((a for a in store.broker_accounts(owner.owner) if a["id"] == account_id), None)
+    if item is None:
+        return ["UNKNOWN_ACCOUNT"]
+    workspace = _workspace(Principal(user_id=account_id, kind="SESSION", email="",
+                                     owner_id=owner.owner))
+    found = _switch_blockers(store, workspace, _account_view(owner, item, now), now)
+    if workspace.demo_execution_policy_path().exists():
+        found.append("DEMO_POLICY_PRESENT")
+    return found
+
+
 # --- user configuration ------------------------------------------------------
 
 
@@ -663,8 +698,16 @@ def mobile_opt(request: Request, body: MobileOptRequest) -> dict:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         # One host is unambiguous; with several, the user names one.
-        values = {"id_hash": fingerprint, "id_suffix": suffix,
-                  "agent_id": body.agent_id or (hosts[0] if len(hosts) == 1 else "")}
+        agent_id = body.agent_id or (hosts[0] if len(hosts) == 1 else "")
+        before = store.settings(user_id)
+        if (before.get("mobile:opted_in") == "ON" and before.get("mobile:agent_id") == agent_id
+                and before.get("mobile:pairing_id")
+                and alerting.mobile_id_matches(before.get("mobile:id_hash", ""),
+                                               body.metaquotes_id)):
+            # The same handset, terminal and host: nothing new is paired and no proof is lost.
+            return {"enabled": True, "state": "UNCHANGED", "in_flight_not_recallable": 0,
+                    "handset_verified": alerting.handset_verified(before)}
+        values = {"id_hash": fingerprint, "id_suffix": suffix, "agent_id": agent_id}
     in_flight = alerting.MobileOutbox(store.open).pair(user_id, values, _now())
     return {"enabled": body.enabled, "state": "PREPARED_DISABLED" if body.enabled else "OFF",
             "in_flight_not_recallable": in_flight}
@@ -777,7 +820,13 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
     simulator and a read-only MT5 reader that refuses to send.
     """
     store, principal = _session(request)
-    workspace = _workspace(principal)
+    apply_exec_settings(store, principal, _workspace(principal), body)
+    return _dashboard(store, principal, _workspace(principal))
+
+
+def apply_exec_settings(store: Store, principal: Principal, workspace: Workspace,
+                        body: ExecSettings) -> None:
+    """The one rule for saving a policy, for the page and for the native control panel."""
     ledger = workspace.store()
     if body.auto_execute and os.environ.get(pipeline.MARKET_DATA_ENV) == pipeline.BROKER:
         approval = pipeline.broker_first_execution_approval(workspace, store, _now())
@@ -788,7 +837,6 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
                    for frame in body.auto_timeframes)):
             raise HTTPException(403, "separate bound broker-first Demo execution approval required")
     if body.mode == "MT5_DEMO":
-        from app.platform import demo_bridge
 
         approval = workspace.demo_approval()
         if (config.synthetic() or not demo_bridge.DEMO_SEND_AUTHORIZED or approval is None
@@ -808,19 +856,7 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
                 403, f"a current native Demo execution session is required ({session})")
         if body.auto_execute:
             envelope = workspace.demo_execution_policy()
-            # What an entry is judged against, not only what was typed: presets and
-            # per-timeframe values meet the same owner envelope.
-            frames = [body.effective(frame) for frame in body.auto_timeframes]
-            beyond = [name for name, wider in (
-                ("timeframes", not set(body.auto_timeframes) <= set(grant.timeframes)),
-                ("max_concurrent", any(e.max_concurrent > grant.max_concurrent for e in frames)),
-                ("max_trades_per_day",
-                 any(e.max_trades_per_day > envelope.max_trades_per_day for e in frames)),
-                ("max_exposure_lots",
-                 any(e.max_exposure_lots > envelope.max_exposure_lots for e in frames)),
-                ("manual_lot", any(e.lot_mode == "MANUAL" and e.manual_lot > grant.max_lot
-                                   for e in frames)),
-            ) if wider]
+            beyond = settings_beyond(body, grant, envelope)
             if beyond:
                 raise HTTPException(
                     403, "settings exceed the owner-approved Demo envelope: " + ", ".join(beyond))
@@ -838,7 +874,27 @@ def save_exec_settings(request: Request, body: ExecSettings) -> dict:
             "the kill switch is engaged; release it before enabling execution",
         )
     ledger.save_settings(body)
-    return _dashboard(store, principal, workspace)
+
+
+def settings_beyond(body: ExecSettings, bounds, envelope) -> list[str]:
+    """Which settings are wider than the session (or the policy it would get) allows.
+
+    What an entry is judged against, not only what was typed: presets and per-timeframe
+    values meet the same owner envelope.
+    """
+    frames = [body.effective(frame) for frame in body.auto_timeframes]
+    return [name for name, wider in (
+        ("timeframes", not set(body.auto_timeframes) <= set(bounds.timeframes)),
+        ("max_concurrent", any(e.max_concurrent > bounds.max_concurrent for e in frames)),
+        ("max_trades_per_day",
+         any(e.max_trades_per_day > envelope.max_trades_per_day for e in frames)),
+        ("max_exposure_lots",
+         any(e.max_exposure_lots > envelope.max_exposure_lots for e in frames)),
+        ("manual_lot", any(e.lot_mode == "MANUAL" and e.manual_lot > bounds.max_lot
+                           for e in frames)),
+        ("exit_mode", any(e.exit_mode == "NONE" and not bounds.allow_unprotected
+                          for e in frames)),
+    ) if wider]
 
 
 class ExecutionControl(BaseModel):
@@ -953,6 +1009,13 @@ def kill(request: Request, body: KillRequest) -> dict:
     store, principal = _session(request)
     workspace = _workspace(principal)
     ledger = workspace.store()
+    if not body.engaged and workspace.demo_session_grant() is None and (
+        workspace.read_only_full_book_path().exists()
+        or (workspace.root / mobile_grant.NAME).exists()
+    ):
+        # Read-only observation and phone delivery hold only while execution is off.
+        raise HTTPException(409, "emergency stop stays on during read-only monitoring or "
+                                 "phone delivery; settings can be saved with it on")
     sweep(store, workspace, _now())  # the state this request changes
     ledger.set_killed(body.engaged)
     if body.engaged:
@@ -1042,7 +1105,6 @@ def demo_uat_preview(request: Request) -> dict:
 @router.post("/exec/demo-uat/submit")
 def demo_uat_submit(request: Request) -> dict:
     """Separate owner-authorized one-order path; disabled by default in code."""
-    from app.platform import demo_bridge
 
     store, principal = _session(request)
     workspace = _workspace(principal)
@@ -1167,7 +1229,6 @@ def demo_smoke_preview(request: Request, body: SmokeSide) -> dict:
 @router.post("/exec/demo-smoke/submit")
 def demo_smoke_submit(request: Request) -> dict:
     """One owner-approved Demo transport intent; no canonical signal or automatic entry."""
-    from app.platform import demo_bridge
 
     store, principal = _session(request)
     workspace = _workspace(principal)
@@ -1311,6 +1372,10 @@ class HostReport(BaseModel):
     tick_at_utc: datetime | None = None
     mobile_gate: bool = False
     mobile_pairing: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    command_gate: bool = False
+    # The notification-only EA's own report, while fresh; and why the EA last refused a command.
+    notifier: demo_bridge.DemoEa | None = None
+    refusal: str | None = Field(default=None, pattern=r"^[0-9a-f]{64} [A-Z_]{1,40}$")
 
 
 class HeartbeatRequest(BaseModel):
@@ -1406,7 +1471,6 @@ def _demo_agent(request: Request, *, sending: bool = False,
                 authenticated: tuple[Store, Principal] | None = None,
                 reconcile: bool = False):
     """A real, bound device may relay broker facts; only the operator can arm sends."""
-    from app.platform import demo_bridge
 
     store, principal = authenticated if authenticated is not None else _agent(request)
     if config.synthetic() or (sending and not (
@@ -1452,7 +1516,6 @@ def _reconciliation_approval(store: Store, workspace, principal: Principal):
 
 @router.get("/agent/demo/commands")
 def agent_demo_commands(request: Request) -> dict:
-    from app.platform import demo_bridge
     from app.platform.demo_bridge import (
         DemoCommands, DemoSpec, Mt5DemoBroker, demo_order_rules, uat_planned_max_loss,
     )
@@ -1499,7 +1562,9 @@ def agent_demo_commands(request: Request) -> dict:
                        and uat.account_binding == approval.account_binding
                        and uat_policy and uat_policy.valid_from_utc <= now <= uat_policy.valid_until_utc
                        and uat.policy_fingerprint == policy_fingerprint(uat_policy))
-    if (not settings.auto_execute and not settings.close_after_24h
+    managed = any(order["status"] == "OPEN" and order["risk"] is not None
+                  for order in ledger.orders(500))
+    if (not settings.auto_execute and not settings.close_after_24h and not managed
         and not uat_current and not smoke_current):
         return {"commands": [], "state": "NOT_AUTHORIZED"}
     try:
@@ -1510,7 +1575,8 @@ def agent_demo_commands(request: Request) -> dict:
         )
     except (BrokerUnavailable, ValueError, OSError):
         return {"commands": [], "state": "BROKER_UNAVAILABLE"}
-    commands = DemoCommands(store.open, principal.user_id).pending(now)
+    queue = DemoCommands(store.open, principal.user_id)
+    commands = queue.pending(now)
     def permitted(row: dict) -> bool:
         request = row["request"]
         if request.get("close_only") != "1":
@@ -1529,9 +1595,10 @@ def agent_demo_commands(request: Request) -> dict:
                     or not timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
                     or abs(entry - Decimal(request["price"]))
                        > approval.max_deviation_points * spec.point
-                    or uat_planned_max_loss(side, Decimal(request["volume"]), entry,
+                    or (request.get("unprotected") != "1" and uat_planned_max_loss(
+                         side, Decimal(request["volume"]), entry,
                          Decimal(request["sl"]), spec, approval.max_deviation_points)
-                       > Decimal(request["max_cash_loss"])):
+                       > Decimal(request["max_cash_loss"]))):
                     return False
             except (BrokerUnavailable, KeyError, InvalidOperation, TypeError, ValueError):
                 return False
@@ -1575,10 +1642,9 @@ def agent_demo_commands(request: Request) -> dict:
         if request.get("uat_only") != "1" and row.get("session_id") != session_grant.session_id:
             return False  # created under another (or no) session: never relabelled
         if request.get("close_only") == "1":
-            if not settings.close_after_24h or request.get("uat_only") == "1":
-                return False
-            intent = row["intent_id"].removeprefix("close:")
-            if row["intent_id"] != f"close:{intent}":
+            kind, intent = demo_bridge.close_target(row["intent_id"])
+            if (not kind or (kind == "close" and not settings.close_after_24h)
+                or request.get("uat_only") == "1"):
                 return False
             owned = next((item for item in ledger.orders(500)
                           if item["intent_id"] == intent and item["status"] == "OPEN"), None)
@@ -1588,7 +1654,8 @@ def agent_demo_commands(request: Request) -> dict:
             try:
                 return bool(
                     owned and position and position.ticket == request["position"]
-                    and now - position.opened_utc >= timedelta(hours=24)
+                    and (now - position.opened_utc >= timedelta(hours=24)
+                         or (kind == "guard" and owned["risk"] is not None and position.sl <= 0))
                     and timedelta(0) <= now - quote.at_utc <= timedelta(seconds=5)
                     and request["comment"] == intent_comment(intent)
                     and request["type"] == (
@@ -1641,7 +1708,10 @@ def agent_demo_commands(request: Request) -> dict:
                         owned["timeframe"] in broker_first.timeframes
                         and lot <= broker_first.max_lot
                     ))
-                    and request["sl"] and request["tp"]
+                    and (Decimal(request["sl"]) > 0 and Decimal(request["tp"]) > 0
+                         if request.get("unprotected") != "1" else
+                         session_grant.allow_unprotected and owned["risk"] is not None
+                         and Decimal(request["max_cash_loss"]) == Decimal(owned["risk"]))
                 )
             except (KeyError, InvalidOperation, TypeError, ValueError):
                 return False
@@ -1661,6 +1731,7 @@ def agent_demo_commands(request: Request) -> dict:
     # Each row carries the session it was created under; the host and the EA
     # check it against their own copy of the grant.
     commands = [row for row in commands if permitted(row)]
+    queue.delivered([row["command_id"] for row in commands], now)
     return {"commands": commands,
             "state": "READY"}
 
@@ -2189,7 +2260,6 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
         except (BrokerUnavailable, ExecutionNotAuthorized, OSError, ValueError):
             pass
     outbox = alerting.Outbox(store.open)
-    from app.platform import demo_bridge
 
     approval = workspace.demo_approval()
     demo_ready = (
@@ -2250,6 +2320,12 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
                 "max_exposure_lots": str(session_policy.max_exposure_lots),
                 "max_lot": str(session_policy.max_lot),
                 "max_concurrent": session_policy.max_concurrent,
+                "max_spread": str(session_policy.max_spread),
+                "max_session_minutes": session_policy.max_session_minutes,
+                "allow_unprotected": session_policy.allow_unprotected,
+                "server": session_policy.server,
+                "symbol": session_policy.symbol,
+                "valid_until_utc": session_policy.valid_until_utc.isoformat(),
                 "current": session_policy.current(now),
             } if session_policy is not None else None,
             "connection": connection,
@@ -2269,6 +2345,8 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "session_notice": (
                 BROKER_HOURS_NOTICE if exec_settings.session_mode == "BROKER_HOURS" else None
             ),
+            "latest": _latest(ledger, settings, agents, now, principal.user_id),
+            "ea": _terminal_ea(workspace, now),
             "status": execution_status(
                 exec_settings, ledger.killed(), settings.get(EXEC_PAUSED_KEY) == "ON",
                 account is not None, broker_detail, demo_ready,
@@ -2326,6 +2404,25 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             },
         },
     }
+
+
+def _latest(ledger, settings: dict[str, str], agents: list[dict], now: datetime,
+            user_id: str) -> dict:
+    """The last automatic attempt and what the EA said about it. Reads only."""
+    host = next((a for a in agents if a["state"] == "LIVE"), None)
+    report = alerting.host_report(settings, host["agent_id"], now) if host else {}
+    attempt = next(iter(ledger.auto_attempts(1)), None)
+    order = next((row for row in ledger.orders(50) if row["account_mode"] == "MT5_DEMO"), None)
+    if (attempt and order and attempt["outcome"] == "UNCERTAIN"
+            and attempt["intent_id"] == order["intent_id"]
+            and order["status"] in ("NOT_PLACED", "OPEN", "CLOSED")):
+        attempt["outcome"] = order["status"]
+    refusal = report.get("refusal") or ""
+    if (order and order["status"] in ("OPEN", "CLOSED") and refusal.partition(" ")[0]
+            == hashlib.sha256(f"{user_id}:{order['intent_id']}".encode()).hexdigest()):
+        refusal = ""
+    return {"attempt": attempt, "order": order,
+            "refusal": refusal.partition(" ")[2] or None}
 
 
 def _limits(
@@ -2402,7 +2499,7 @@ def _figures(rows: list[dict], timeframe: str) -> dict:
         "targets": sum(1 for row in closed if row["exit_reason"] == "TP"),
         "stops": sum(
             1 for row in closed
-            if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED")
+            if row["exit_reason"] in ("SL", "AMBIGUOUS_SL_ASSUMED", "STOP_OUT")
         ),
         "net": str(net.quantize(Decimal("0.01"))),
         "win_rate": (

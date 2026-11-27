@@ -264,6 +264,14 @@ class Workspace:
         return (policy.max_daily_loss
                 if policy is not None and policy.current(datetime.now(UTC)) else None)
 
+    def demo_unprotected(self) -> bool:
+        """Entries without SL/TP: only while a current session and its policy both allow it."""
+        grant, policy = self.demo_session_grant(), self.demo_execution_policy()
+        now = datetime.now(UTC)
+        return bool(grant and policy and grant.allow_unprotected and policy.allow_unprotected
+                    and policy.current(now) and grant.within(policy)
+                    and grant.valid_from_utc <= now <= grant.valid_until_utc)
+
     def demo_execution_policy_path(self) -> Path:
         return self.root / "demo-execution-policy.json"
 

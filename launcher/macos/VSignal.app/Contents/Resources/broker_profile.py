@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 PROGRAMS = ("terminal64.exe", "MetaEditor64.exe")
-EXPERTS = ("VSigDemoBridge.ex5", "VSigGoldAutoSnapshot.ex5")
+EXPERTS = ("VSignal.ex5",)
 WINE = "/Applications/MetaTrader 5.app/Contents/SharedSupport/wine/bin/wine"
 
 
@@ -78,9 +78,25 @@ root="${{0:A:h}}"
 cd "$root/terminal"
 exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" WINEARCH=win64 \\
   WINEDEBUG=-all LANG=C PATH='/usr/bin:/bin' sandbox-exec -f "$root/sandbox.sb" \\
-  '{WINE}' "$root/terminal/terminal64.exe" /portable
+  '{WINE}' "$root/terminal/terminal64.exe" /portable '/config:C:\\vsignal-start.ini'
 """, 0o700)
+    startup(root, "")
     return {"profile": name, "terminal": str(root / "launch-readonly.command")}
+
+
+def startup(root: Path, symbol: str) -> None:
+    """The documented MT5 start configuration: the terminal attaches the one EA by itself.
+    Its trading permission is the terminal's own setting; without a Demo session the EA and
+    every worker it may open are readers."""
+    drive = root / "wine-prefix/drive_c"
+    drive.mkdir(parents=True, exist_ok=True)
+    charts = root / "terminal/MQL5/Profiles/Charts/Default"
+    attached = any("path=Experts\\VSignal.ex5".encode("utf-16le") in chart.read_bytes()
+                   for chart in charts.glob("chart*.chr"))
+    (drive / "vsignal-start.ini").write_text("\r\n".join([
+        "[Experts]", "Enabled=1", "AllowLiveTrading=1", "AllowDllImport=0", "",
+        *([] if attached else ["[StartUp]", "Expert=VSignal",
+                              *([f"Symbol={symbol}"] if symbol else []), "Period=M15"]), ""]))
 
 
 def bind(name: str, server: str, symbol: str, login: str, offset: int, support: Path) -> dict:
@@ -106,17 +122,7 @@ def bind(name: str, server: str, symbol: str, login: str, offset: int, support: 
         f"VSIGNAL_MT5_LAUNCHER={root / 'launch-readonly.command'}",
         f"VSIGNAL_MT5_DEMO_BINDING={binding}", f"VSIGNAL_MT5_DEMO_LOGIN={login}",
         f"VSIGNAL_MT5_DEMO_SERVER={server}", f"VSIGNAL_MT5_DEMO_SYMBOL={symbol}", ""]))
-    presets = terminal / "MQL5/Presets"
-    presets.mkdir(mode=0o700, exist_ok=True)
-    private(presets / "VSigDemoBridge.readonly.set", "\n".join([
-        f"AccountBinding={binding}", f"ApprovedAccountLogin={login}",
-        f"BrokerUtcOffsetSeconds={offset}", "ApprovedCommissionPerLot=-1", "ReadOnlyOnly=true",
-        "EnableFullBookExport=true", "EnableMobileSend=false", f"ApprovedServer={server}",
-        f"SYMBOL_NAME={symbol}", ""]))
-    private(presets / "VSigGoldAutoSnapshot.set",
-            f"SYMBOL_NAME={symbol}\nEXPECTED_SERVER={server}\n")
-    return {"profile": name, "terminal": str(root / "launch-readonly.command"),
-            "presets": ["VSigDemoBridge.readonly.set", "VSigGoldAutoSnapshot.set"]}
+    return {"profile": name, "terminal": str(root / "launch-readonly.command")}
 
 
 def main(argv: list[str] | None = None) -> int:

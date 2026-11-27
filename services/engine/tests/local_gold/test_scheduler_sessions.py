@@ -199,3 +199,50 @@ def test_a_closed_market_is_never_due_and_never_missed(tmp_path):
     h.now = T0 + timedelta(minutes=90)  # an open candle nobody read is still missed
     h.tick(loop)
     assert frame(loop)["missed_bars"] == 1
+
+
+def test_a_pass_that_ends_inside_the_grace_does_not_sleep_past_the_due_candle(tmp_path):
+    h = Harness(tmp_path)
+    h.approve("session-a", T0 - timedelta(minutes=5))
+    loop = h.scheduler()
+    object.__setattr__(loop.limits, "grace_seconds", 3)
+    object.__setattr__(loop.limits, "tick_seconds", 10)
+    boundary = datetime(2026, 11, 23, 8, 15, tzinfo=UTC)
+    for offset, expected in ((-5, 8.0), (2.8, 0.2), (0, 3.0), (5, 10)):
+        h.now = boundary + timedelta(seconds=offset)
+        assert abs(loop._until_next() - expected) < 0.01, offset
+
+
+def test_an_approval_that_arrives_clears_its_own_absence(tmp_path):
+    h = Harness(tmp_path)
+    h.approve("session-a", T0 - timedelta(minutes=5))
+    loop = h.scheduler()
+    h.tick(loop)
+    h.withdraw()
+    h.now = T0 + timedelta(minutes=1)
+    assert h.tick(loop)["reason"] == POLICY_ABSENT
+    h.approve("session-b", T0)
+    h.now = T0 + timedelta(minutes=2)
+    h.tick(loop)
+    assert frame(loop)["health"] == RUNNING and POLICY_ABSENT not in frame(loop)["reason"]
+    frame(loop).update(health="DEGRADED", reason="MISSED_BARS:1")  # a fact about a candle stays
+    h.tick(loop)
+    assert frame(loop)["reason"] == "MISSED_BARS:1"
+
+
+def test_candles_before_the_observation_session_are_not_missed(tmp_path):
+    from app.local_gold import Journal
+
+    journal = Journal(tmp_path / "j.db", "M15")
+    base = datetime(2026, 11, 26, 2, 0, tzinfo=UTC)
+    journal.set_running(True, base - timedelta(hours=9), 1200)
+    assert journal.claim_cycle(base - timedelta(hours=9), base - timedelta(hours=9))[0] == "CLAIMED"
+    journal.set_running(True, base + timedelta(minutes=44), 7200)  # the session starts 02:44
+    journal.claim_cycle(base + timedelta(minutes=30), base + timedelta(minutes=45))
+    rows = [row["verification"] for row in journal.cycle_history(200)]
+    assert "MISSED" not in rows  # the night between was never due
+    journal.claim_cycle(base + timedelta(minutes=75), base + timedelta(minutes=90))
+    missed = [row["bar_open_utc"] for row in journal.cycle_history(200)
+              if row["verification"] == "MISSED"]
+    assert sorted(missed) == [(base + timedelta(minutes=45)).isoformat(),
+                              (base + timedelta(minutes=60)).isoformat()]  # inside the session

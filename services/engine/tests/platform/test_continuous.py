@@ -69,6 +69,8 @@ def c(deployment, monkeypatch, tmp_path):
             "login_masked": "****258", "positions_total": 0, "pending_orders_total": 0,
             "symbol_spec": {"symbol": "XAUUSD.m", "sessions": WEEK},
             "broker_utc_offset_seconds": 7200, "tick_at_utc": clock["now"].isoformat(), **change}))
+        (files / "VSignalHub.json").write_text(json.dumps({
+            "read_at_utc": clock["now"].isoformat(), "bound": True, "connected": True}))
 
     book()
     up = {"http://engine/health": True, "http://web": True}
@@ -203,6 +205,19 @@ def test_recovery_is_shown_while_it_runs_and_after(c):
     c.t["agent"]["pid"] = 7
     tick(c)
     assert c.current()["recovery"]["state"] == "RECOVERED"
+
+
+def test_live_host_with_stale_hub_report_waits_for_safe_terminal_recovery(c):
+    c.start(1, 1, ("M15", "H1"))
+    c.t["clock"]["now"] += timedelta(minutes=1)
+    c.t["book"]()  # a fresh book does not prove the EA hub is still publishing
+    hub = c.t["root"] / "files/VSignalHub.json"
+    hub.write_text(json.dumps({"read_at_utc": (c.t["clock"]["now"] - timedelta(minutes=1)).isoformat()}))
+    c.watch()
+    assert c.current()["recovery"] == {
+        "state": "WAITING", "reason": "HUB_REPORT_STALE",
+        "at_utc": c.t["clock"]["now"].isoformat()}
+    assert not any(call[:2] == ["/launcher", "recover"] for call in c.t["calls"])
 
 
 def test_a_stop_during_a_restart_leaves_nothing_observing(c, monkeypatch):

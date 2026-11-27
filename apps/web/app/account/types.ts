@@ -80,7 +80,7 @@ export type ExecSettings = {
   lot_mode: "AUTO_COMPOUND" | "MANUAL" | "RISK_PCT";
   manual_lot: string;
   equity_divisor: number;
-  exit_mode: "MANUAL" | "DYNAMIC";
+  exit_mode: "MANUAL" | "DYNAMIC" | "NONE";
   tp_distance: string;
   sl_distance: string;
   session_mode: "BROKER_HOURS" | "CUSTOM";
@@ -98,6 +98,7 @@ export type ExecSettings = {
   auto_execute: boolean;
   auto_timeframes: Timeframe[];
   strategy_profile: "CUSTOM" | "CONSERVATIVE" | "BALANCED";
+  rr_ratio?: "1" | "2" | null;
   risk_per_trade_pct: string;
   reentry_mode: "LIMITED" | "RISK_LIMITED" | "OFF";
   daily_limit_unit: "PCT" | "USD";
@@ -105,6 +106,7 @@ export type ExecSettings = {
   daily_loss_limit_usd: string;
   m15: TimeframeSettings | null;
   h1: TimeframeSettings | null;
+  starting_capital?: string | null;
 };
 
 export type TimeframeSettings = {
@@ -263,6 +265,7 @@ export type Dashboard = {
     owner_policy?: {
       max_cash_loss_per_order: string; max_daily_loss: string; max_trades_per_day: number;
       max_exposure_lots: string; max_lot: string; max_concurrent: number; current: boolean;
+      allow_unprotected?: boolean; valid_until_utc?: string;
     } | null;
     connection: { kind?: string; connected_utc?: string };
     kill_switch: boolean;
@@ -337,6 +340,7 @@ export const ALERT_KINDS = [
   "MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED", "MONITORING_RECOVERED",
   "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED",
   "EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",
+  "AUTO_TRADING_STARTED", "AUTO_TRADING_STOPPED", "TERMINAL_DISCONNECTED", "TERMINAL_RECOVERED",
   "POSITION_CLOSED_TARGET", "POSITION_CLOSED_STOP", "POSITION_CLOSED_OTHER",
   "RISK_LIMIT_REACHED", "DAILY_TRADES_REACHED", "MAX_POSITIONS_REACHED", "TP_COOLDOWN",
   "KILL_SWITCH_ENGAGED",

@@ -40,6 +40,13 @@ describe("gold settings", () => {
       sl_distance: "8", tp_distance: "12", risk_per_trade_pct: "0.3", max_trades_per_day: 2, reentry_mode: "RISK_LIMITED" });
     const usd = { ...s, strategy_profile: "BALANCED" as const, daily_limit_unit: "USD" as const, reentry_mode: "OFF" as const };
     expect(effective(usd, "H1")).toMatchObject({ reentry_mode: "OFF", daily_loss_limit_pct: "2", daily_limit_unit: "USD" });
+    expect(effective({ ...s, rr_ratio: "1" }, "M15")).toMatchObject({ sl_distance: "8", tp_distance: "8" });
+    expect(effective({ ...s, rr_ratio: "2", h1: { ...own, sl_distance: "10" } }, "H1"))
+      .toMatchObject({ sl_distance: "10", tp_distance: "20" });
+    expect(effective({ ...s, rr_ratio: "2", sl_distance: "4e-1" }, "H1").tp_distance).toBe("0.8");
+    expect(effective({ ...s, strategy_profile: "BALANCED", rr_ratio: "1" }, "H1"))
+      .toMatchObject({ sl_distance: "16", tp_distance: "16" });
+    expect(effective(s, "M15").tp_distance).toBe("6");
   });
 
   it("finds invalid values, hidden ones included", () => {
@@ -53,6 +60,7 @@ describe("gold settings", () => {
     expect(Object.keys(validate({ ...base, h1: { ...own, tp_distance: "0.5" } }))).toEqual(["h1.tp_distance"]);
     expect(Object.keys(validate({ ...base, sl_distance: "30", h1: { ...own, max_spread: "0.2" } }))).toEqual(["sl_distance"]);
     expect(validate({ ...base, session_mode: "CUSTOM", session_end: "08:00" })).toHaveProperty("session_end");
+    expect(validate({ ...base, rr_ratio: "2", m15: { ...own, sl_distance: "300" } })).toHaveProperty("rr_ratio");
   });
 
   it("keeps edits and takes everything else when the saved settings change", () => {

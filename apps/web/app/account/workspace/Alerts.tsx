@@ -10,28 +10,30 @@ import { Confirm, Field, input, Note, Panel, secondary, Select } from "./parts";
 
 type Kind = (typeof ALERT_KINDS)[number];
 const GROUPS: { id: string; title: string; kinds: readonly Kind[] }[] = [
-  { id: "signal", title: "Sinyal", kinds: ["SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY"] },
-  { id: "monitoring", title: "Pemantauan", kinds: ["MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED",
-    "MONITORING_RECOVERED", "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED"] },
-  { id: "execution", title: "Eksekusi", kinds: ["EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",
+  { id: "signal", title: "Signals", kinds: ["SIGNAL_ELIGIBLE", "BROKER_SIGNAL_OBSERVED", "SIGNAL_EXPIRED", "NO_TRADE_SUMMARY"] },
+  { id: "monitoring", title: "Monitoring", kinds: ["MONITORING_STARTED", "MONITORING_STOPPED", "MONITORING_DEGRADED",
+    "MONITORING_RECOVERED", "CANDLE_MISSED", "BROKER_DATA_STALE", "AGENT_NOT_REPORTING", "SESSION_EXPIRED",
+    "TERMINAL_DISCONNECTED", "TERMINAL_RECOVERED"] },
+  { id: "execution", title: "Execution", kinds: ["EXECUTION_FILLED", "EXECUTION_REJECTED", "EXECUTION_UNCERTAIN",
+    "AUTO_TRADING_STARTED", "AUTO_TRADING_STOPPED",
     "POSITION_CLOSED_TARGET", "POSITION_CLOSED_STOP", "POSITION_CLOSED_OTHER"] },
-  { id: "risk", title: "Risiko & keamanan", kinds: ["RISK_LIMIT_REACHED", "DAILY_TRADES_REACHED",
+  { id: "risk", title: "Risk and safety", kinds: ["RISK_LIMIT_REACHED", "DAILY_TRADES_REACHED",
     "MAX_POSITIONS_REACHED", "TP_COOLDOWN", "KILL_SWITCH_ENGAGED"] },
 ];
 
 // What each condition is, and what would clear it.
 const GATES: Record<string, { title: string; blocked: string }> = {
-  ENGINE_AUTHORIZED: { title: "Otorisasi kirim pada engine",
-    blocked: "Nonaktif. Pengiriman memerlukan UAT terkontrol yang disetujui pemilik secara terpisah." },
-  NATIVE_GRANT: { title: "Izin satu pesan dari VSignal.app",
-    blocked: "Belum berlaku. Hanya pemilik di Mac ini yang dapat memberikannya, paling lama 30 menit, dengan sesi baca saja aktif." },
-  DEVICE_PAIRED: { title: "MetaQuotes ID disiapkan", blocked: "Masukkan MetaQuotes ID dari aplikasi MT5 di ponsel Anda." },
-  HOST_BOUND: { title: "Host terikat", blocked: "Daftarkan satu host di Akun & Host, lalu siapkan ID lagi." },
-  HOST_REPORTING: { title: "Host melapor", blocked: "Host yang terikat sedang tidak melapor." },
-  HANDSET_VERIFIED: { title: "Penerimaan di ponsel", blocked: "Belum terbukti. Hanya pesan uji yang boleh dikirim lebih dulu." },
-  HOST_AUTHORIZED: { title: "Otorisasi kirim pada host", blocked: "Belum dilaporkan atau nonaktif. Disiapkan oleh panduan di VSignal." },
-  HOST_ID_HELD: { title: "Host memegang ID untuk perangkat ini", blocked: "Masukkan MetaQuotes ID melalui panduan di VSignal. Tombol uji tetap terkunci sampai host melapor." },
-  EA_READY: { title: "EA notifikasi dan izin push terminal", blocked: "EA khusus notifikasi (tanpa kode order) dan push terminal harus aktif." },
+  ENGINE_AUTHORIZED: { title: "Engine send authorization",
+    blocked: "Disabled. Sending requires separate, owner-approved controlled UAT." },
+  NATIVE_GRANT: { title: "Send permission from the Victory AI app",
+    blocked: "Not active for this account. Only the owner on this Mac can grant it in Victory AI, Smart Alerts." },
+  DEVICE_PAIRED: { title: "MetaQuotes ID configured", blocked: "Enter the MetaQuotes ID from the MT5 app on your phone." },
+  HOST_BOUND: { title: "Bound host", blocked: "Register one host in Accounts & Hosts, then configure the ID again." },
+  HOST_REPORTING: { title: "Host reporting", blocked: "The bound host is not reporting." },
+  HANDSET_VERIFIED: { title: "Phone receipt", blocked: "Not verified. Only a test message may be sent first." },
+  HOST_AUTHORIZED: { title: "Host send authorization", blocked: "Not reported or disabled. Configure it using the guide in Victory AI." },
+  HOST_ID_HELD: { title: "Host holds the ID for this device", blocked: "Provided by the Victory AI app when send permission is active. The test button becomes available after the host reports." },
+  EA_READY: { title: "Notification EA and terminal push permission", blocked: "Enabled by the Victory AI EA when send permission is active; terminal push (Tools, Options, Notifications) must be enabled." },
 };
 
 const PAGE = 20;
@@ -64,10 +66,10 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
       <div className="lg:col-span-2"><Note>
         <strong className="text-foreground">{label(alerts.delivery.state)}.</strong> {text(alerts.delivery.detail)}
-        {" "}Jenis yang belum diaktifkan tidak dicatat.
+        {" "}Alert types that are not enabled are not recorded.
       </Note></div>
-      <Panel title="Jenis peringatan yang dicatat" icon={<Bell size={18} />}
-        aside={<Badge>{alerts.opted_in.length} dari {ALERT_KINDS.length} aktif</Badge>}>
+      <Panel title="Recorded alert types" icon={<Bell size={18} />}
+        aside={<Badge>{alerts.opted_in.length} of {ALERT_KINDS.length} active</Badge>}>
         <div className="grid gap-5">
           <fieldset>
             <legend className="mb-1 text-xs font-semibold text-secondary-foreground">Timeframe</legend>
@@ -78,8 +80,8 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
                   <label key={item} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
                     <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={on} disabled={busy}
                       onChange={() => act("alerts-timeframe", { timeframe: item, enabled: !on },
-                        `Peringatan ${item} ${on ? "dimatikan" : "diaktifkan"}. Pemantauan tidak berubah.`)} />
-                    {`Peringatan ${item}`}
+                        `${item} alerts ${on ? "disabled" : "enabled"}. Monitoring is unchanged.`)} />
+                    {`${item} alerts`}
                   </label>
                 );
               })}
@@ -93,16 +95,16 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
                 const proposed = alerts.proposed?.includes(kind) ?? false;
                 return (
                   <label key={kind} className="flex min-h-11 cursor-pointer items-center gap-3 border-b border-border text-sm">
-                    <span className="flex-1">{label(kind)}{proposed && <span className="block text-xs text-secondary-foreground">Tidak tersedia: kontraknya tidak berlaku</span>}</span>
+                    <span className="flex-1">{label(kind)}{proposed && <span className="block text-xs text-secondary-foreground">Unavailable: the contract does not apply</span>}</span>
                     <input type="checkbox" className="size-5 shrink-0 accent-primary" checked={on} disabled={busy || proposed}
                       onChange={() => act("alerts-opt", { kind, enabled: !on },
-                        `Pencatatan "${label(kind)}" ${on ? "dimatikan" : "diaktifkan"}.`)} />
+                        `Recording of "${label(kind)}" ${on ? "disabled" : "enabled"}.`)} />
                   </label>
                 );
               })}
               {item.id === "signal" && <p className="mt-2 text-xs text-secondary-foreground">
-                Sinyal memenuhi syarat hanya untuk keputusan berstatus Terverifikasi. Pengamatan broker bersifat pemantauan
-                saja: bukan izin eksekusi. Ringkasan NO_TRADE hanya di aplikasi.
+                Eligible signals require a Verified decision. Broker observations are for monitoring
+                only; they do not authorize execution. NO_TRADE summaries stay in the app.
               </p>}
             </fieldset>
           ))}
@@ -111,28 +113,34 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
       <div className="flex min-w-0 flex-col gap-4">
         <Panel title="MT5 Mobile" icon={<Smartphone size={18} />}
           aside={<Badge kind={readiness?.state === "READY" ? "good" : "flat"}>
-            {readiness?.state === "READY" ? "Siap" : paired ? "Disiapkan, pengiriman nonaktif" : "Belum disiapkan"}</Badge>}>
+            {readiness?.state === "READY" ? "Ready" : readiness?.handset_verified_at ? "Phone verified, sending disabled"
+              : paired ? "ID saved, phone unverified" : "Not configured"}</Badge>}>
+          <ol className="mb-3 list-none space-y-1 p-0 text-sm" aria-label="MT5 Mobile status">
+            <li>1. MetaQuotes ID: {paired ? `saved (••••${alerts.mobile?.id_suffix ?? ""})` : "pending"}</li>
+            <li>2. Phone receipt: {readiness?.handset_verified_at ? `confirmed ${wib(readiness.handset_verified_at)} WIB` : "pending"}</li>
+            <li>3. Send permission: {alerts.authorization?.current ? `until ${wib(alerts.authorization.valid_until_utc)} WIB` : "none"}</li>
+          </ol>
           <p className="text-sm text-secondary-foreground">
-            Siapkan MetaQuotes ID milik Anda untuk peringatan seluler. Pengiriman tetap nonaktif sampai persetujuan dan uji penerimaan pada perangkat.
+            Configure a MetaQuotes ID for this broker account. The same ID may be used on other accounts, or you may use another phone ID; pairing and permission remain separate for each account. Sending stays disabled until approval and a device receipt test.
           </p>
-          {alerts.mobile?.id_suffix && <p className="mt-2 text-sm">ID tersimpan: ••••{alerts.mobile.id_suffix}
+          {alerts.mobile?.id_suffix && <p className="mt-2 text-sm">Saved ID: ••••{alerts.mobile.id_suffix}
             {readiness?.host && ` · host ${readiness.host}`}</p>}
           <div className="mt-3 grid gap-3">
             <Field label="MetaQuotes ID">
               <input type="password" autoComplete="off" value={mobileId} className={input} onChange={(event) => setMobileId(event.target.value)} />
             </Field>
-            {hosts.length > 1 && <Select label="Host terikat" value={host} onChange={setHost}
-              options={[{ value: "", label: "Pilih host" }, ...hosts.map((item) => ({ value: item.agent_id, label: item.label }))]} />}
+            {hosts.length > 1 && <Select label="Bound host" value={host} onChange={setHost}
+              options={[{ value: "", label: "Select host" }, ...hosts.map((item) => ({ value: item.agent_id, label: item.label }))]} />}
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || mobileId.length < 6 || (hosts.length > 1 && !host)}
-              onClick={() => onMobile(true, host || undefined)}>Siapkan ID</button>
-            <button type="button" className={secondary} disabled={busy || !paired} onClick={() => setAsk("revoke")}>Hapus ID</button>
+              onClick={() => onMobile(true, host || undefined)}>Save ID</button>
+            <button type="button" className={secondary} disabled={busy || !paired} onClick={() => setAsk("revoke")}>Remove ID</button>
           </div>
         </Panel>
-        {readiness && <Panel title="Kesiapan pengiriman" icon={<Send size={18} />}
+        {readiness && <Panel title="Send readiness" icon={<Send size={18} />}
           aside={<Badge kind={readiness.state === "READY" ? "good" : "warn"}>
-            {readiness.state === "READY" ? "Siap" : readiness.state === "DISABLED" ? "Nonaktif" : "Belum siap"}</Badge>}>
+            {readiness.state === "READY" ? "Ready" : readiness.state === "DISABLED" ? "Disabled" : "Not ready"}</Badge>}>
           <ul className="m-0 list-none divide-y divide-border p-0 text-sm">
             {readiness.gates.map((gate) => (
               <li key={gate.code} className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0">
@@ -141,40 +149,40 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
                   {gate.state !== "PASS" && <span className="block text-xs text-secondary-foreground">{GATES[gate.code]?.blocked}</span>}
                 </span>
                 <Badge kind={gate.state === "PASS" ? "good" : gate.state === "BLOCK" ? "warn" : "flat"}>
-                  {gate.state === "PASS" ? "Terpenuhi" : gate.state === "BLOCK" ? "Belum" : "Belum diketahui"}</Badge>
+                  {gate.state === "PASS" ? "Met" : gate.state === "BLOCK" ? "Pending" : "Unknown"}</Badge>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-sm">Izin pengiriman: {alerts.authorization?.current
-            ? `${alerts.authorization.scope === "MOBILE_ALERTS_BOUNDED" ? `paling banyak ${alerts.authorization.max_messages} peringatan` : "satu pesan uji"}, sampai ${wib(alerts.authorization.valid_until_utc)} WIB`
-            : "tidak ada. Izin hanya diberikan dari VSignal.app"}.</p>
-          {test && <p className="mt-3 text-sm">Uji terakhir {wib(test.created_utc)} WIB: {label(test.state)}{test.current_pairing ? "" : " (perangkat sebelumnya)"}.</p>}
+          <p className="mt-3 text-sm">Send permission: {alerts.authorization?.current
+            ? `${alerts.authorization.scope === "MOBILE_ALERTS_BOUNDED" ? `up to ${alerts.authorization.max_messages} alerts` : "one test message"}, until ${wib(alerts.authorization.valid_until_utc)} WIB`
+            : "none. Permission is granted only in the Victory AI app"}.</p>
+          {test && <p className="mt-3 text-sm">Last test {wib(test.created_utc)} WIB: {label(test.state)}{test.current_pairing ? "" : " (previous device)"}.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || !readiness.can_test} aria-describedby="mobile-test-note"
-              onClick={() => setAsk("test")}>Kirim pesan uji</button>
+              onClick={() => setAsk("test")}>Send test message</button>
             {test?.state === "TERMINAL_ACCEPTED_UNVERIFIED" && test.current_pairing && <button type="button" className={secondary} disabled={busy}
-              onClick={() => act("alerts-mobile-confirm", { alert_id: test.alert_id }, "Penerimaan di ponsel dicatat.")}>
-              Pesan uji tampil di ponsel saya</button>}
+              onClick={() => act("alerts-mobile-confirm", { alert_id: test.alert_id }, "Phone receipt recorded.")}>
+              The test message appeared on my phone</button>}
           </div>
           <p id="mobile-test-note" className="mt-2 text-xs text-secondary-foreground">
             {readiness.can_test
-              ? "Pesan uji tidak memuat data akun atau order. Diterima terminal belum berarti sampai di ponsel."
-              : "Pesan uji belum dapat dikirim karena syarat di atas belum terpenuhi. Tidak ada pesan yang keluar dari host ini, dan izin satu pesan tidak terpakai. Buka VSignal > Uji notifikasi ponsel (terpandu)."}
+              ? "The test message contains no account or order data. Terminal acceptance does not prove phone delivery."
+              : "A test message cannot be sent until the above conditions are met. No message leaves this host, and one-message permission is not consumed. Open Victory AI app, Smart Alerts."}
           </p>
         </Panel>}
       </div>
-      <Panel className="lg:col-span-2" title="Peringatan terbaru" icon={<Inbox size={18} />}
-        aside={<Badge kind={unread ? "warn" : "flat"}>{unread} belum dibaca</Badge>}>
+      <Panel className="lg:col-span-2" title="Recent alerts" icon={<Inbox size={18} />}
+        aside={<Badge kind={unread ? "warn" : "flat"}>{unread} unread</Badge>}>
         <div className="mb-4 grid gap-3 sm:grid-cols-3">
-          <Select label="Kategori" value={group} onChange={filter(setGroup)}
-            options={[{ value: "all", label: "Semua" }, ...GROUPS.map((item) => ({ value: item.id, label: item.title }))]} />
-          <Select label="Timeframe peringatan" value={frame} onChange={filter(setFrame)}
-            options={[{ value: "all", label: "Semua" }, { value: "M15", label: "M15" }, { value: "H1", label: "H1" }]} />
-          <Select label="Status peringatan" value={state} onChange={filter(setState)}
-            options={[{ value: "all", label: "Semua" }, { value: "unread", label: "Belum dibaca" }, { value: "important", label: "Peringatan & kritis" }]} />
+          <Select label="Category" value={group} onChange={filter(setGroup)}
+            options={[{ value: "all", label: "All" }, ...GROUPS.map((item) => ({ value: item.id, label: item.title }))]} />
+          <Select label="Alert timeframe" value={frame} onChange={filter(setFrame)}
+            options={[{ value: "all", label: "All" }, { value: "M15", label: "M15" }, { value: "H1", label: "H1" }]} />
+          <Select label="Alert status" value={state} onChange={filter(setState)}
+            options={[{ value: "all", label: "All" }, { value: "unread", label: "Unread" }, { value: "important", label: "Warning & critical" }]} />
         </div>
         <button type="button" className={`${secondary} mb-3`} disabled={busy || !unread}
-          onClick={() => act("alerts-read", { read: true }, "Semua peringatan ditandai sudah dibaca.")}>Tandai semua dibaca</button>
+          onClick={() => act("alerts-read", { read: true }, "All alerts marked read.")}>Mark all read</button>
         <ul className="m-0 list-none divide-y divide-border p-0 text-sm">
           {rows.slice(0, shown).map((alert) => (
             <li key={alert.id} className="py-3 first:pt-0">
@@ -182,34 +190,34 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
                 <Badge kind={alert.severity === "CRITICAL" ? "bad" : alert.severity === "INFO" ? "flat" : "warn"}>{label(alert.severity)}</Badge>
                 {alert.context?.evidence && <Badge>{label(alert.context.evidence)}</Badge>}
                 <span className={`min-w-0 break-words ${alert.read_utc ? "" : "font-semibold"}`}>{label(alert.kind)}</span>
-                {!alert.read_utc && <span className="text-xs text-primary">Baru</span>}
+                {!alert.read_utc && <span className="text-xs text-primary">New</span>}
               </div>
-              <p className="mt-1 break-words" lang={alert.kind === "BROKER_SIGNAL_OBSERVED" ? "id" : "en"}>{alert.subject}</p>
-              <p className="mt-1 break-words text-secondary-foreground" lang={alert.kind === "BROKER_SIGNAL_OBSERVED" ? "id" : "en"}>{alert.detail}</p>
+              <p className="mt-1 break-words" lang="en">{alert.subject}</p>
+              <p className="mt-1 break-words text-secondary-foreground" lang="en">{alert.detail}</p>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-secondary-foreground">{wib(alert.context?.occurred_utc ?? alert.created_utc)} WIB · {label(alert.delivery)}
-                  {alert.mobile_state ? ` · Ponsel: ${label(alert.mobile_state)}` : ""}{alert.last_error ? ` · ${alert.last_error}` : ""}</p>
+                  {alert.mobile_state ? ` · Phone: ${label(alert.mobile_state)}` : ""}{alert.last_error ? ` · ${alert.last_error}` : ""}</p>
                 <button type="button" className={`min-h-11 cursor-pointer rounded-md border-0 bg-transparent px-2 text-xs text-foreground underline disabled:opacity-45 ${focusRing}`} disabled={busy}
-                  aria-label={`${alert.read_utc ? "Tandai belum dibaca" : "Tandai dibaca"}: ${label(alert.kind)}`}
+                  aria-label={`${alert.read_utc ? "Mark unread" : "Mark read"}: ${label(alert.kind)}`}
                   onClick={() => act("alerts-read", { ids: [alert.id], read: !alert.read_utc })}>
-                  {alert.read_utc ? "Tandai belum dibaca" : "Tandai dibaca"}</button>
+                  {alert.read_utc ? "Mark unread" : "Mark read"}</button>
               </div>
             </li>
           ))}
           {rows.length === 0 && <li className="text-secondary-foreground">{alerts.recent.length === 0
-            ? "Belum ada peringatan. Aktifkan jenis peringatan yang ingin dicatat."
-            : "Tidak ada peringatan yang cocok dengan filter."}</li>}
+            ? "No alerts yet. Enable the alert types you want to record."
+            : "No alerts match the filters."}</li>}
         </ul>
         {rows.length > shown && <button type="button" className={`${secondary} mt-3`} onClick={() => setShown(shown + PAGE)}>
-          Tampilkan lebih banyak</button>}
-        <p className="mt-3 text-xs text-secondary-foreground">Hingga 100 peringatan terakhir; disimpan 30 hari.</p>
+          Show more</button>}
+        <p className="mt-3 text-xs text-secondary-foreground">Up to 100 recent alerts; retained for 30 days.</p>
       </Panel>
-      {ask === "test" && <Confirm title="Kirim satu pesan uji?" action="Kirim pesan uji" onCancel={() => setAsk(null)}
-        onConfirm={() => { setAsk(null); act("alerts-mobile-test", {}, "Pesan uji diantrekan. Hasil menunggu jawaban terminal."); }}>
-        <p>Satu pesan tanpa data akun atau order akan diserahkan ke terminal yang terikat. Izin ini hanya untuk satu pesan.</p></Confirm>}
-      {ask === "revoke" && <Confirm title="Hapus MetaQuotes ID?" action="Hapus" onCancel={() => setAsk(null)}
+      {ask === "test" && <Confirm title="Send one test message?" action="Send test message" onCancel={() => setAsk(null)}
+        onConfirm={() => { setAsk(null); act("alerts-mobile-test", {}, "Test message queued. Awaiting the terminal result."); }}>
+        <p>One message without account or order data will be handed to the bound terminal. This permission covers one message only.</p></Confirm>}
+      {ask === "revoke" && <Confirm title="Remove MetaQuotes ID?" action="Remove" onCancel={() => setAsk(null)}
         onConfirm={() => { setAsk(null); onMobile(false); }}>
-        <p>Pesan yang masih ditahan dibatalkan dan bukti penerimaan tidak berlaku lagi. Pesan yang sudah diserahkan ke terminal tidak dapat ditarik; hasilnya tetap dicatat. Riwayat peringatan di aplikasi tetap ada.</p></Confirm>}
+        <p>Messages still held are cancelled and receipt evidence is invalidated. Messages already handed to the terminal cannot be recalled; their results remain recorded. In-app alert history is preserved.</p></Confirm>}
     </div>
   );
 }

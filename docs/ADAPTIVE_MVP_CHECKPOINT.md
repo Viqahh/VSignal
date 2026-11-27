@@ -98,9 +98,9 @@ Row 17 and the older "authorize Strategy Intelligence" text below are closed by 
 | P1 | Smart Alerts and MT5 Mobile notifications (row 18) | installed; one handset test live verified (`CONTINUOUS_OPERATION_P4.md`) |
 | P2 | Multi-broker MT5 integration | installed, Monex and Markets4you live read-only verified: `MULTI_BROKER_P2.md` |
 | P3 | Self-service operation (row 19), plus the P1 notification defects | complete, installed, live verified: `SELF_SERVICE_P3.md` |
-| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | installed, short live verification passed, 24 h soak not started: `CONTINUOUS_OPERATION_P4.md` |
-| P5 | Windows VPS infrastructure (row 13) | not started |
-| P6 | Production readiness and compliance (row 6) | not started |
+| P4 | 24/7 monitoring and recovery (row 12), desktop control panel | installed, short live verification passed; 24 h soak DEFERRED until Windows VPS deployment: `CONTINUOUS_OPERATION_P4.md` |
+| P5 | Integrated MVP: MT5 multi-asset market data, Binance integration, centralized API, Windows VPS deployment readiness | LOCKED until P4X owner acceptance and explicit PR #111 merge approval |
+| P6 | Production readiness and compliance (row 6); no public historical dashboard development | not started |
 
 Supervisor requirement for P2, recorded during P1 and not implemented there: add Markets4you (E-Global MT5 Demo) beside
 Monex, including a USD 1,000 Demo account, and allow future compatible MT5 brokers. Keep Monex working, accounts isolated

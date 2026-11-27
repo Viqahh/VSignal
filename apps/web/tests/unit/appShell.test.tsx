@@ -100,7 +100,7 @@ describe("AppShell", () => {
     renderShell("/");
     // The brand splits its accent letter into its own element, so the name
     // is asserted on rendered text rather than a single text node.
-    expect(document.body.textContent).toContain("VSignal");
+    expect(document.body.textContent).toContain("Victory AI");
     expect(screen.getByRole("main")).toHaveTextContent("konten");
   });
 

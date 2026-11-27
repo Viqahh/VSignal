@@ -20,22 +20,22 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "monitoring", label: "Monitoring" },
   { id: "auto-trading", label: "Auto Trading" },
-  { id: "kinerja", label: "Kinerja" },
-  { id: "peringatan", label: "Peringatan Pintar" },
+  { id: "kinerja", label: "Performance" },
+  { id: "peringatan", label: "Smart Alerts" },
 ];
 
 // Every message names what the account holder can do about it, and none of
 // them implies anything was verified.
 function failure(status: number, detail: string): string {
   if (detail) return detail;
-  if (status === 401) return "Masuk untuk melanjutkan";
-  if (status === 403) return "Lingkungan ini menolak permintaan";
-  if (status === 404) return "Platform akun tidak aktif di lingkungan ini";
-  if (status === 409) return "Perubahan bertentangan dengan status akun saat ini";
-  if (status === 422) return "Pengaturan ditolak karena tidak konsisten";
-  if (status === 429) return "Batas permintaan tercapai; coba lagi sebentar lagi";
-  if (status === 503) return "Mesin tidak tersedia; jalankan lalu coba lagi";
-  return "Permintaan ditolak";
+  if (status === 401) return "Sign in to continue";
+  if (status === 403) return "This environment refused the request";
+  if (status === 404) return "The account platform is unavailable in this environment";
+  if (status === 409) return "This change conflicts with the current account state";
+  if (status === 422) return "Settings rejected because they are inconsistent";
+  if (status === 429) return "Request limit reached; try again shortly";
+  if (status === 503) return "Engine unavailable; start it and try again";
+  return "Request refused";
 }
 
 class Refused extends Error {
@@ -90,7 +90,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     try {
       await work();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Permintaan ditolak");
+      setError(cause instanceof Error ? cause.message : "Request refused");
       if (cause instanceof Refused && cause.status === 401) {
         setSignedIn(false);
         setDashboard(null);
@@ -159,6 +159,24 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   }, [observe, signedIn, dashboard?.monitoring.M15.enabled, dashboard?.monitoring.H1.enabled,
     dashboard?.execution.settings.auto_execute]);
 
+  // A link into a page that is already open, and a page that was hidden, show what is true now.
+  useEffect(() => {
+    if (!signedIn) return;
+    const follow = () => {
+      const found = TABS.find((item) => item.id === window.location.hash.slice(1));
+      if (found) setTab(found.id);
+    };
+    const shown = () => { if (document.visibilityState === "visible") observe(); };
+    window.addEventListener("hashchange", follow);
+    document.addEventListener("visibilitychange", shown);
+    const timer = window.setInterval(shown, 30_000);
+    return () => {
+      window.removeEventListener("hashchange", follow);
+      document.removeEventListener("visibilitychange", shown);
+      window.clearInterval(timer);
+    };
+  }, [signedIn, observe]);
+
   // Follows what is on screen, so a write always names the account the owner was looking at.
   useEffect(() => { shownAccount = dashboard?.account_id; }, [dashboard?.account_id]);
 
@@ -179,7 +197,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   if (!dashboard) {
     return (
       <div className="gm p-4">
-        <p role="status" className="text-sm text-secondary-foreground">Memuat akun…</p>
+        <p role="status" className="text-sm text-secondary-foreground">Loading account…</p>
       </div>
     );
   }
@@ -211,10 +229,10 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
     </div>
   );
   const session = <>
-    <button type="button" className={`${secondary} !px-3`} disabled={busy} aria-label="Muat ulang" onClick={() => void run(refresh)}>
-      <RefreshCw size={16} aria-hidden="true" /><span className="max-xl:hidden">Muat ulang</span></button>
-    <button type="button" className={`${secondary} !px-3`} disabled={busy} aria-label="Keluar"
-      onClick={() => void act("logout", {}, "Sesi diakhiri.")}><LogOut size={16} aria-hidden="true" /><span className="max-xl:hidden">Keluar</span></button>
+    <button type="button" className={`${secondary} !px-3`} disabled={busy} aria-label="Refresh" onClick={() => void run(refresh)}>
+      <RefreshCw size={16} aria-hidden="true" /><span className="max-xl:hidden">Refresh</span></button>
+    <button type="button" className={`${secondary} !px-3`} disabled={busy} aria-label="Sign out"
+      onClick={() => void act("logout", {}, "Session ended.")}><LogOut size={16} aria-hidden="true" /><span className="max-xl:hidden">Sign out</span></button>
   </>;
 
   const messages = <>
@@ -225,21 +243,21 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
   return (
     <div className="gm flex min-w-0 flex-col gap-4 [&>:first-child]:mb-0 lg:[&>:first-child]:mb-2">
       <PageHeader
-        title={accountOnly ? "Akun VSignal" : "Gold Monitor"}
-        lead={accountOnly ? `Masuk sebagai ${dashboard.email}. Kelola akses host di sini.`
-          : ["XAU/USD · M15 dan H1", ...(shown ? [accountName(shown)] : [])].join(" · ")}
+        title={accountOnly ? "Victory AI Account" : "Gold Monitor"}
+        lead={accountOnly ? `Signed in as ${dashboard.email}. Manage host access here.`
+          : ["XAU/USD · M15 and H1", ...(shown ? [accountName(shown)] : [])].join(" · ")}
         action={<div className="flex flex-wrap items-center gap-2">
           {!accountOnly && <>
             <ExecutionBadge execution={execution} />
           </>}
-          <Link href={accountOnly ? "/gold" : "/account"} className={`${secondary} !px-3 ${accountOnly ? "" : "max-xl:hidden"}`}>{accountOnly ? "Gold Monitor" : "Akun & Host"}</Link>
+          <Link href={accountOnly ? "/gold" : "/account"} className={`${secondary} !px-3 ${accountOnly ? "" : "max-xl:hidden"}`}>{accountOnly ? "Gold Monitor" : "Account & Host"}</Link>
           {session}
         </div>}
       />
       {dashboard.synthetic_deployment && (
         <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-amber-100">
-          <strong>Lingkungan sintetis.</strong> Data pasar dan persetujuan di sini hanya untuk simulasi.
-          Tidak ada pengamatan pasar nyata atau order yang dikirim ke broker.
+          <strong>Synthetic environment.</strong> Market data and approvals here are for simulation only.
+          No live market observation or broker order is sent.
         </p>
       )}
       {accountOnly && messages}
@@ -248,13 +266,13 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
         {/* Stays on screen on every tab, so the emergency control is never scrolled away. */}
         <div className="sticky top-14 z-20 -mx-4 flex flex-col gap-2 bg-background px-4 py-2 lg:top-0 lg:-mx-2 lg:px-2">
           <div className="flex min-w-0 items-center gap-2">
-            <Tabs label="Bagian Gold Monitor" prefix="gold" items={TABS} value={tab} onChange={go} className="flex-1" />
+            <Tabs label="Gold Monitor sections" prefix="gold" items={TABS} value={tab} onChange={go} className="flex-1" />
             {execution.kill_switch
-              ? <Badge kind="bad">Darurat aktif</Badge>
-              : <button type="button" className={`${danger} !min-h-13 shrink-0 !px-2.5`} disabled={busy} aria-label="Aktifkan penghentian darurat"
+              ? <Badge kind="bad">Emergency stop active</Badge>
+              : <button type="button" className={`${danger} !min-h-13 shrink-0 !px-2.5`} disabled={busy} aria-label="Engage emergency stop"
                 onClick={() => void act("exec-kill", { engaged: true },
-                  "Penghentian darurat aktif. Tidak ada entri baru; posisi tidak ditutup.")}>
-                <OctagonX size={16} aria-hidden="true" /><span className="max-xl:hidden">Penghentian darurat</span><span className="xl:hidden">Darurat</span></button>}
+                  "Emergency stop engaged. No new entries; open positions are not closed.")}>
+                <OctagonX size={16} aria-hidden="true" /><span className="max-xl:hidden">Emergency stop</span><span className="xl:hidden">Emergency</span></button>}
           </div>
           {messages}
         </div>
@@ -268,7 +286,7 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
             preview={smokePreview} onPreview={() => void run(async () => {
               setSmokePreview(null);
               setSmokePreview(await call<SmokePreview>("demo-smoke-preview", { side: "BUY" }));
-              setNotice("Pratinjau dibaca. Belum ada order atau persetujuan pengiriman.");
+              setNotice("Preview read. No order or sending approval has been made.");
             })} />}
         </AutoTrading>)}
         {panel("kinerja", <Performance dashboard={dashboard} />)}
@@ -279,19 +297,19 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
               ? { enabled, metaquotes_id: mobileId, ...(agentId ? { agent_id: agentId } : {}) } : { enabled });
             setMobileId("");
             await refresh();
-            setNotice(enabled ? "MT5 Mobile disiapkan. Pengiriman tetap nonaktif." : "MT5 Mobile dinonaktifkan dan ID dihapus.");
+            setNotice(enabled ? "MT5 Mobile configured. Sending remains disabled." : "MT5 Mobile disabled and ID removed.");
           })} />)}
       </Fragment>}
 
       {accountOnly && <Card
-        title="Host akun ini"
+        title="Hosts for this account"
         aside={<Badge kind={dashboard.agents.some((a) => a.state === "LIVE") ? "good" : "warn"}>
-          {dashboard.agents.filter((a) => a.state === "LIVE").length} melapor
+          {dashboard.agents.filter((a) => a.state === "LIVE").length} reporting
         </Badge>}
       >
         <p className="text-sm text-secondary-foreground">
-          Pemantauan berjalan pada host Anda meski halaman ini ditutup. Daftarkan host sekali;
-          aksesnya terikat pada perangkat tersebut dan dapat dicabut di sini.
+          Monitoring runs on your host even when this page is closed. Enroll the host once;
+          access is bound to that device and can be revoked here.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button
@@ -304,22 +322,22 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
                   label: "my host",
                 });
                 setEnrollment(issued.enrollment_code);
-                setNotice("Kode sekali pakai diterbitkan dan berlaku 15 menit.");
+                setNotice("One-time code issued; valid for 15 minutes.");
                 await refresh();
               })
             }
           >
-            Daftarkan host
+            Enroll host
           </button>
         </div>
         {enrollment && (
           <div className="mt-3 rounded-md border border-border bg-muted p-3 text-sm">
-            <p className="font-semibold">Biasanya tidak diperlukan: VSignal menghubungkan Mac ini saat sesi pertama dimulai. Untuk host lain:</p>
+            <p className="font-semibold">Usually unnecessary: Victory AI connects this Mac when the first session starts. For another host:</p>
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all text-xs">
 {`python -m mt5.vsignal_agent enroll --code ${enrollment}`}
             </pre>
             <p className="mt-2 text-xs text-secondary-foreground">
-              Kode hanya dapat digunakan sekali. Token agen muncul di host Anda dan tidak melewati halaman ini.
+              The code can be used once. The agent token appears on your host and does not pass through this page.
             </p>
           </div>
         )}
@@ -329,10 +347,10 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
               <Badge kind={badge(agent.state)}>{agent.state}</Badge>
               <span className="font-medium">{agent.label}</span>
               <span className="text-xs text-secondary-foreground">
-                host {agent.device}… · terakhir terlihat {agent.last_seen_utc ?? "belum pernah"}
+                host {agent.device}… · last seen {agent.last_seen_utc ?? "never"}
                 {agent.last_status ? ` · ${agent.last_status}` : ""}
               </span>
-              {agent.state === "NOT_REPORTING" && <span className="text-xs text-amber-200">{agent.last_seen_utc ? "Tidak melapor lebih dari 5 menit; periksa proses agen dan koneksi host." : "Belum pernah melapor; jalankan agen di host."}</span>}
+              {agent.state === "NOT_REPORTING" && <span className="text-xs text-amber-200">{agent.last_seen_utc ? "Not reporting for over five minutes; check the agent process and host connection." : "Never reported; start the agent on the host."}</span>}
               {agent.state !== "REVOKED" && (
                 <button
                   type="button"
@@ -342,17 +360,17 @@ export function AccountConsole({ accountOnly = false }: { accountOnly?: boolean 
                     void act(
                       "agents-revoke",
                       { agent_id: agent.agent_id },
-                      "Akses host dicabut.",
+                      "Host access revoked.",
                     )
                   }
                 >
-                  Cabut akses
+                  Revoke access
                 </button>
               )}
             </li>
           ))}
           {dashboard.agents.length === 0 && (
-            <li className="py-2 text-secondary-foreground">Belum ada host yang terdaftar.</li>
+            <li className="py-2 text-secondary-foreground">No host is enrolled.</li>
           )}
         </ul>
       </Card>}
@@ -378,9 +396,9 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
     try {
       await call(mode, { email, password });
       setPassword("");
-      onDone(mode === "register" ? "Akun dibuat dan sesi dimulai." : "Berhasil masuk.");
+      onDone(mode === "register" ? "Account created and session started." : "Signed in.");
     } catch (cause) {
-      onError(cause instanceof Error ? cause.message : "Upaya masuk ditolak");
+      onError(cause instanceof Error ? cause.message : "Sign-in attempt refused");
     } finally {
       setBusy(false);
     }
@@ -389,8 +407,8 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
   return (
     <div className="gm mx-auto max-w-md p-4">
       <PageHeader
-        title="VSignal"
-        lead="Masuk ke akun, host, pengaturan, dan jurnal Anda."
+        title="Victory AI"
+        lead="Sign in to access your account, hosts, settings, and journal."
       />
       {error && (
         <p role="alert" className="mt-4 rounded-md border border-red-500 bg-red-500/10 p-3 text-sm">
@@ -410,7 +428,7 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
           />
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          <span>Kata sandi</span>
+          <span>Password</span>
           <input
             type="password"
             autoComplete={mode === "register" ? "new-password" : "current-password"}
@@ -421,7 +439,7 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
             className={`${control} border border-border bg-background`}
           />
           {mode === "register" && (
-            <span className="text-xs text-secondary-foreground">Minimal 12 karakter.</span>
+            <span className="text-xs text-secondary-foreground">At least 12 characters.</span>
           )}
         </label>
         <button
@@ -429,14 +447,14 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
           disabled={busy}
           className={`${control} border border-ring bg-muted font-semibold`}
         >
-          {mode === "register" ? "Buat akun" : "Masuk"}
+          {mode === "register" ? "Create account" : "Sign in"}
         </button>
         <button
           type="button"
           className={`${control} border border-border`}
           onClick={() => setMode(mode === "login" ? "register" : "login")}
         >
-          {mode === "login" ? "Buat akun baru" : "Saya sudah punya akun"}
+          {mode === "login" ? "Create an account" : "I already have an account"}
         </button>
       </form>
     </div>

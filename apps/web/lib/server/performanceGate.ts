@@ -43,6 +43,10 @@
  * cannot be read -- also refuses, since absence must be proved rather
  * than inferred from a failure (the D196 lesson).
  *
+ * This P4X release also refuses the entire page on Vercel, including
+ * a stale Showcase configuration. Other public hosts still require an
+ * operator reachability boundary.
+ *
  * The flag is never `NEXT_PUBLIC_`, so it cannot reach the browser
  * bundle, and it is read at request time, so `next build` never bakes
  * the decision into the output.
@@ -50,13 +54,10 @@
  * ## The limitation this does not close
  *
  * This establishes the activation's **provenance**, not the
- * environment's **reachability**. An operator who exports the variable
- * in a publicly reachable deployment's process -- a hosting dashboard's
- * environment settings, for instance -- still enables the surface, and
- * no check inside the application can tell a restricted host from a
- * public one. **Restricting reachability remains an operator and A13
- * responsibility**, and is recorded as the open item rather than
- * presented as solved here.
+ * environment's **reachability** on hosts other than Vercel. An operator
+ * who exports the variable on another publicly reachable host can still
+ * enable the surface. Restricting those hosts remains an operator and A13
+ * responsibility.
  *
  * Hiding the nav link is cosmetic and is *not* the boundary: proxy.ts
  * returns HTTP 404 before streaming, and the page also calls `notFound()`
@@ -177,6 +178,8 @@ export function isPerformanceShowcaseEnabled(): boolean {
 }
 
 export function performanceMode(root?: string): PerformanceMode {
+  // This release keeps Signal Performance on the restricted local Mac only.
+  if (process.env.VERCEL) return "off";
   /*
     The conflict is read from the **raw** values, before the authorized
     gate's own provenance check runs.

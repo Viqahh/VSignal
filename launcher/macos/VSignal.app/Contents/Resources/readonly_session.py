@@ -211,13 +211,99 @@ def unsafe(user: str) -> str:
     return ""
 
 
+def make_safe(user: str) -> dict:
+    """The safe direction only: kill switch on, execution off. Part of the owner's own start of
+    anything that requires it, so no control elsewhere has to be found first. Never under a
+    Demo session, and never the other way."""
+    if (support() / "demo-session.json").exists():
+        raise Refused("DEMO_SESSION_PRESENT")
+    store = ledger_store(user)
+    settings = store.settings()
+    changed = not store.killed() or settings.mode != "DISABLED" or settings.auto_execute
+    if changed:
+        store.set_killed(True)
+        store.save_settings(settings.model_copy(
+            update={"mode": "DISABLED", "auto_execute": False}))
+    return {"safe": True, "changed": changed}
+
+
+# The owner reads these. A code or sentence with no entry is shown as it is.
+WORDS = (
+    ("KILL_OR_MODE_CHANGED", "emergency stop is off or execution mode is not disabled"),
+    ("DEMO_SESSION_PRESENT", "Demo session is active; end it in Demo Auto Trading first"),
+    ("ORDER_CAPABILITY_PRESENT", "order permission exists; select 'also during Demo Auto Trading'"),
+    ("EXECUTION_GRANT_PRESENT", "execution permission exists; end the Demo session first"),
+    ("EXECUTION_AUTHORIZATION_CONFIGURED", "legacy execution configuration is still active"),
+    ("UNRESOLVED_ORDER", "an order outcome is uncertain; resolve it in Demo Auto Trading"),
+    ("FOREIGN_POSITION", "a position not owned by Victory AI exists; close it yourself in MetaTrader"),
+    ("LEDGER_POSITION_MISSING", "waiting for broker history for a closed position; "
+                                "try again in one minute"),
+    ("TRADER_NOT_UP", "the trading component is not running in the terminal; ensure the terminal is open "
+                      "and the Victory AI EA is attached"),
+    ("HUB_MISSING", "Victory AI EA is not attached in this terminal"),
+    ("HUB_OUTDATED", "Terminal EA is outdated; select Upgrade to one EA in Broker & Accounts"),
+    ("HUB_NOT_READY", "Victory AI EA is not registered for this account; open Broker & Accounts"),
+    ("HUB_WRONG_ACCOUNT", "terminal is signed in to another account or is not Demo"),
+    ("TERMINAL_OFFLINE", "terminal is not connected to broker"),
+    ("ALGO_TRADING_OFF", "enable Algo Trading in MetaTrader"),
+    ("SYMBOL_NOT_TRADABLE", "symbol cannot be traded or commission is missing"),
+    ("PAGE_SHOWS_ANOTHER_ACCOUNT", "active terminal does not belong to the selected account"),
+    ("EA_NOT_PREPARED", "notification EA for this version was not found; update Victory AI"),
+    ("TERMINAL_FOLDER_MISSING", "broker terminal folder was not found"),
+    ("ALREADY_AUTHORIZED", "previous notification permission remains active; revoke it first"),
+    ("a session or cutoff job already exists; end it first",
+     "monitoring is already active; end it first"),
+    ("a Demo execution session or its cutoff already exists; end it first",
+     "Demo session is already active"),
+    ("a read-only monitoring session is active; end it first",
+     "read-only monitoring is active; end it first"),
+    ("a mobile test authorization already exists; revoke it first",
+     "previous notification permission remains active; revoke it first"),
+    ("a pending command or stale challenge exists in the terminal folder",
+     "an old command remains in the terminal folder; wait one minute and try again"),
+    ("is not a fresh, flat, bound", "stale, not flat, or not the registered account:"),
+    ("is not a fresh, bound", "stale or not the registered account:"),
+    ("the isolated terminal book", "terminal data"),
+    ("this Mac is not enrolled for this broker account", "this Mac is not connected to this account"),
+    ("this device is not bound to exactly one account", "this Mac is not bound to one account"),
+    ("no owner-placed policy template", "monitoring for this account is not approved; select Renew "
+                                        "approval in Broker & Accounts"),
+    ("the owner's policy template has expired", "monitoring approval expired; select Renew "
+                                                "approval in Broker & Accounts"),
+    ("monitoring must be OFF before a new session", "prior monitoring remains active; stop it "
+                                                    "on the website first"),
+    ("the Demo execution policy is bound to another host", "Demo authorization belongs to another Mac"),
+    ("the Demo execution policy is bound to another account", "Demo authorization belongs to another account"),
+    ("no Demo execution session is active", "no Demo session"),
+    ("the host did not take the ID", "host has not taken the ID; your ID is correct and saved, so do not enter it again"),
+    ("this ID differs from the one prepared on the page", "ID differs from the one prepared on "
+                                                          "Smart Alerts"),
+    ("prepare the ID on the Smart Alerts page first", "prepare MetaQuotes ID in Smart "
+                                                           "Alerts first"),
+    ("the mobile test window is not open", "notification permission is not yet active or has expired"),
+    ("invalid input", "invalid input"),
+)
+
+
+def explain(text: str) -> str:
+    """The owner's words for a refusal."""
+    for code, words in WORDS:
+        text = text.replace(code, words)
+    return text
+
+
+def refusal(failure) -> str:
+    return json.dumps({"refused": explain(str(failure))}, ensure_ascii=False)
+
+
 def ntp_offset() -> float:
     out = run(["sntp", "time.apple.com"], capture_output=True, text=True, timeout=20).stdout
     return abs(float(out.strip().splitlines()[-1].split()[0]))
 
 
-def fresh_book(now: datetime, expected: dict | None = None) -> dict:
-    """The bound terminal's own current book. `expected` is a running session's identity."""
+def fresh_book(now: datetime, expected: dict | None = None, *, flat: bool = True) -> dict:
+    """The bound terminal's own current book. `expected` is a running session's identity.
+    Only a Demo session may begin beside positions, and only its own (`demo_session.py`)."""
     files = Path(os.environ.get("VSIGNAL_MT5_FILES", ""))
     if not files.is_dir():
         raise Refused("VSIGNAL_MT5_FILES is not a directory")
@@ -238,9 +324,10 @@ def fresh_book(now: datetime, expected: dict | None = None) -> dict:
                  and len(login) >= 3 and book.get("login_masked", "").endswith(login[-3:]))
     if not (book.get("is_demo") is True and book.get("server") == server and bound
             and book.get("symbol_spec", {}).get("symbol") == symbol
-            and book.get("positions_total") == 0 and book.get("pending_orders_total") == 0
+            and (not flat or book.get("positions_total") == 0)
+            and book.get("pending_orders_total") == 0
             and -5 <= age <= 30):  # the tick may lead a whole-second clock
-        raise Refused(f"the isolated terminal book is not a fresh, flat, bound {server} {symbol}")
+        raise Refused(f"the isolated terminal book is not a fresh, {'flat, ' if flat else ''}bound {server} {symbol}")
     return book
 
 
@@ -254,7 +341,7 @@ def max_minutes() -> int:
 WATCHER_ENV = ("PYTHONPATH", "VSIGNAL_PLATFORM_ENABLED", "VSIGNAL_PLATFORM_DB",
                "VSIGNAL_PLATFORM_WORKSPACES", "VSIGNAL_STATE_DIR", "VSIGNAL_SUPPORT",
                "VSIGNAL_MT5_FILES", "VSIGNAL_AGENT_DIR", "VSIGNAL_POLICY_TEMPLATE",
-               "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL")
+               "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL", "VSIGNAL_ENGINE_URL")
 
 
 def register_job(label: str, plist: Path, log_file: Path, modules: tuple[Path, ...]) -> None:
@@ -499,7 +586,7 @@ def status() -> dict:
     left = max(0, int((deadline - now_utc()).total_seconds() // 60))
     local = deadline.astimezone().strftime("%H:%M")
     return {"active": True, "deadline_utc": record["deadline_utc"], "minutes_left": left,
-            "line": f"active until {local} ({left} min left)"}
+            "line": f"active until {deadline.astimezone():%d/%m} {local}"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -509,8 +596,8 @@ def main(argv: list[str] | None = None) -> int:
     begin.add_argument("--minutes", type=int, default=DEFAULT_MAX_MINUTES)
     stop = sub.add_parser("end")
     stop.add_argument("--reason", default="OWNER_ENDED")
-    sub.add_parser("watch")
-    sub.add_parser("status")
+    for name in ("watch", "status", "make-safe", "flat"):
+        sub.add_parser(name)
     args = parser.parse_args(argv)
     try:
         if args.command == "start":
@@ -522,10 +609,15 @@ def main(argv: list[str] | None = None) -> int:
                 end(args.reason)
         elif args.command == "watch":
             watch()
+        elif args.command == "make-safe":
+            print(json.dumps(make_safe(bound_user()[0])))
+        elif args.command == "flat":
+            fresh_book(now_utc())
+            print(json.dumps({"flat": True}))
         else:
             print(json.dumps(status()))
-    except Refused as refusal:
-        print(json.dumps({"refused": str(refusal)}))
+    except Refused as failure:
+        print(refusal(failure))
         return 2
     return 0
 

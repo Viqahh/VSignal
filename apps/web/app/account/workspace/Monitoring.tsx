@@ -12,18 +12,18 @@ const approved = (item: MonitoringItem) => item.approval?.active === true;
 export const monitoringState = (item: MonitoringItem): string => approved(item) ? item.state : "BLOCKED";
 
 const OPERATION: Record<string, [string, string]> = {
-  OBSERVING: ["Mengamati", "Candle yang selesai dianalisis otomatis."],
-  MARKET_CLOSED: ["Pasar tutup", "Jadwal broker sedang tutup. Tidak ada candle yang jatuh tempo."],
-  DATA_STALE: ["Data pasar tidak segar", "Terminal hidup, harga tidak bergerak. Tidak ada keputusan dari data lama."],
-  TERMINAL_DISCONNECTED: ["Terminal terputus", "Terminal tidak menulis data. Buka terminal dan periksa EA."],
-  HOST_UNAVAILABLE: ["Host tidak tersedia", "Host tidak melapor. Selama sesi berkelanjutan aktif, VSignal mencoba memulihkan."],
-  PAUSED: ["Pemantauan dijeda", "Izin masih berlaku, kedua timeframe dimatikan."],
-  AUTHORIZATION_EXPIRED: ["Izin berakhir", "Mulai sesi baru dari VSignal.app. Tidak ada perpanjangan otomatis."],
-  NOT_AUTHORIZED: ["Belum diizinkan", "Mulai pemantauan dari VSignal.app."],
-  CANDLE_MISSED: ["Candle terlewat", "Candle yang terlewat tidak dianalisis mundur. Candle berikutnya tetap diproses."],
+  OBSERVING: ["Observing", "Completed candles are analyzed automatically."],
+  MARKET_CLOSED: ["Market closed", "The broker session is closed. No candle is due."],
+  DATA_STALE: ["Market data stale", "The terminal is alive but quotes are not moving. Stale data produces no decision."],
+  TERMINAL_DISCONNECTED: ["Terminal disconnected", "The terminal is not publishing data. Open it and check the EA."],
+  HOST_UNAVAILABLE: ["Host unavailable", "Host is not reporting. During an active continuous session, Victory AI attempts recovery."],
+  PAUSED: ["Monitoring paused", "Authorization is still valid; both timeframes are off."],
+  AUTHORIZATION_EXPIRED: ["Authorization expired", "Start a new session in the Victory AI app. It does not renew automatically."],
+  NOT_AUTHORIZED: ["Not authorized", "Start monitoring in the Victory AI app."],
+  CANDLE_MISSED: ["Candle missed", "Missed candles are not analyzed retroactively. The next candle is processed normally."],
 };
-const RECOVERY: Record<string, string> = { NONE: "tidak ada gangguan", RECOVERED: "pulih", RECOVERING: "sedang memulihkan",
-  BACKOFF: "menunggu sebelum mencoba lagi", WAITING: "menunggu data aman" };
+const RECOVERY: Record<string, string> = { NONE: "no disruption", RECOVERED: "recovered", RECOVERING: "recovering",
+  BACKOFF: "waiting before retry", WAITING: "waiting for safe data" };
 
 /** The same answer the desktop panel shows, from the same engine view. */
 function Operation({ item }: { item: NonNullable<Dashboard["operation"]> }) {
@@ -31,14 +31,14 @@ function Operation({ item }: { item: NonNullable<Dashboard["operation"]> }) {
   const good = item.state === "OBSERVING" || item.state === "MARKET_CLOSED";
   const until = item.session.ended_reason ? null : item.session.deadline_utc;
   return (
-    <Panel title="Status operasi" icon={<Activity size={18} />} aside={<Badge kind={good ? "ok" : "warn"}>{title}</Badge>}>
+    <Panel title="Operational status" icon={<Activity size={18} />} aside={<Badge kind={good ? "ok" : "warn"}>{title}</Badge>}>
       <p className="text-sm text-secondary-foreground">{detail}</p>
       <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Figure label="Izin sampai" value={until ? `${wib(until)} WIB` : "tidak ada sesi"}
-          note={item.session.max_until_utc ? `batas perpanjangan ${wib(item.session.max_until_utc)} WIB` : undefined} />
-        <Figure label="Pasar" value={item.market === "OPEN" ? "buka" : item.market === "CLOSED" ? "tutup" : "tidak diketahui"} />
-        <Figure label="Pemulihan" value={RECOVERY[item.recovery.state] ?? item.recovery.state} note={item.recovery.reason} />
-        <Figure label="Pengamatan berikutnya" value={TIMEFRAMES.map((frame) =>
+        <Figure label="Authorization until" value={until ? `${wib(until)} WIB` : "no session"}
+          note={item.session.max_until_utc ? `extension limit ${wib(item.session.max_until_utc)} WIB` : undefined} />
+        <Figure label="Market" value={item.market === "OPEN" ? "open" : item.market === "CLOSED" ? "closed" : "unknown"} />
+        <Figure label="Recovery" value={RECOVERY[item.recovery.state] ?? item.recovery.state} note={item.recovery.reason} />
+        <Figure label="Next observation" value={TIMEFRAMES.map((frame) =>
           `${frame} ${item.timeframes[frame].next_utc ? wib(item.timeframes[frame].next_utc!) : "—"}`).join(" · ")} />
       </dl>
     </Panel>
@@ -50,8 +50,8 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
   return (
     <div className="grid min-w-0 gap-4">
       <p className="text-sm text-secondary-foreground">
-        Pemantauan mengamati candle dan mencatat analisis. Ia tidak mengirim order; entri diatur terpisah di Auto Trading.
-        {" "}Host: <strong className="text-foreground">{live ? "melapor" : "tidak melapor"}</strong>.
+        Monitoring observes candles and records analysis. It sends no orders; entries are controlled separately in Auto Trading.
+        {" "}Host: <strong className="text-foreground">{live ? "reporting" : "not reporting"}</strong>.
       </p>
       {dashboard.operation && <Operation item={dashboard.operation} />}
       <div className="grid min-w-0 gap-4 xl:grid-cols-2">
@@ -61,70 +61,70 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
           const state = monitoringState(item);
           const decision = item.decision;
           return (
-            <Panel key={frame} title={`Pemantauan ${frame}`} icon={<Activity size={18} />}
+            <Panel key={frame} title={`Monitoring ${frame}`} icon={<Activity size={18} />}
               aside={<Badge kind={badge(state)}>{label(state)}</Badge>}>
               {!ok ? <Note tone="warn">
-                <strong>Otorisasi {frame} diperlukan; pemantauan tidak aktif.</strong>{" "}
-                {dashboard.synthetic_deployment ? "Pasang persetujuan sintetis untuk mencoba."
-                  : "Mulai sesi pemantauan dari VSignal.app. Halaman ini tidak dapat membuat izin."}
+                <strong>Authorization for {frame} is required; monitoring is inactive.</strong>{" "}
+                {dashboard.synthetic_deployment ? "Install a synthetic approval to test."
+                  : "Start a monitoring session in the Victory AI app. This page cannot grant authorization."}
               </Note> : <p className="text-sm text-secondary-foreground">{text(item.detail)}</p>}
               {item.state === "DEGRADED" && <div className="mt-3"><Note tone="warn" role="status">
                 {item.capture
-                  ? "Candle broker sudah diterima secara lokal. Pemetaan waktu broker dan pembanding belum diverifikasi; tidak ada keputusan atau entri otomatis."
+                  ? "Broker candles have been received locally. Broker time mapping and the reference have not been verified; there are no decisions or automatic entries."
                   : live
-                    ? "Host saat ini melapor. Status ini berasal dari siklus verifikasi terakhir yang gagal; periksa waktu dan alasannya di riwayat. Verifikasi baru diperlukan sebelum entri otomatis."
-                    : "Tidak ada host yang melapor dalam 5 menit terakhir. Pemantauan tidak menerima pengamatan baru; periksa agen pada halaman Akun & Host."}
+                    ? "The host is reporting. This state comes from the last failed verification cycle; check its time and reason in history. A new verification is required before automatic entry."
+                    : "No host has reported in the last five minutes. Monitoring is receiving no new observations; check the agent on Account & Host."}
               </Note></div>}
-              <div role="group" aria-label={`Kontrol pemantauan ${frame}`} className="mt-4 flex flex-wrap gap-2">
+              <div role="group" aria-label={`Monitoring controls ${frame}`} className="mt-4 flex flex-wrap gap-2">
                 <button type="button" className={gold} disabled={busy || item.enabled || !ok}
                   onClick={() => act("monitoring", { timeframe: frame, enabled: true },
-                    `Pemantauan otomatis ${frame} aktif. Agen pada host Anda melakukan pengamatan.`)}>
-                  <Play size={16} aria-hidden="true" />Mulai pemantauan otomatis</button>
-                <button type="button" className={secondary} disabled={busy || !item.enabled} aria-label={`Hentikan pemantauan ${frame}`}
-                  onClick={() => act("monitoring", { timeframe: frame, enabled: false }, `Pemantauan otomatis ${frame} nonaktif.`)}>
-                  <Square size={16} aria-hidden="true" />Hentikan</button>
+                    `Automatic ${frame} monitoring is on. The agent on your host is observing.`)}>
+                  <Play size={16} aria-hidden="true" />Start automatic monitoring</button>
+                <button type="button" className={secondary} disabled={busy || !item.enabled} aria-label={`Stop monitoring ${frame}`}
+                  onClick={() => act("monitoring", { timeframe: frame, enabled: false }, `Automatic ${frame} monitoring is off.`)}>
+                  <Square size={16} aria-hidden="true" />Stop</button>
                 {!dashboard.synthetic_deployment && <button type="button" className={secondary} disabled={busy || !ok}
-                  onClick={() => act(`check-now?timeframe=${frame}`, {}, `${frame} diperiksa ulang.`)}>
-                  <RefreshCw size={16} aria-hidden="true" />Periksa sekarang</button>}
+                  onClick={() => act(`check-now?timeframe=${frame}`, {}, `${frame} checked again.`)}>
+                  <RefreshCw size={16} aria-hidden="true" />Check now</button>}
                 {dashboard.synthetic_deployment && !ok && <button type="button" className={secondary} disabled={busy}
-                  onClick={() => act("approval-synthetic", { timeframe: frame }, `Persetujuan sintetis berlabel untuk ${frame} terpasang.`)}>
-                  Pasang persetujuan sintetis</button>}
+                  onClick={() => act("approval-synthetic", { timeframe: frame }, `Labeled synthetic approval for ${frame} installed.`)}>
+                  Install synthetic approval</button>}
               </div>
               <dl className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
-                <Figure label="Keputusan terakhir" value={label(decision?.direction)}
+                <Figure label="Latest decision" value={label(decision?.direction)}
                   tone={decision?.direction === "BUY" ? "positive" : decision?.direction === "SELL" ? "negative" : undefined}
-                  note={decision?.reason ? label(decision.reason) : "Belum ada keputusan"} />
-                <Figure label="Verifikasi" value={label(decision?.verification)}
-                  note={decision?.bar_open_utc ? `candle ${wib(decision.bar_open_utc)} WIB` : "Belum ada candle"} />
-                <Figure label="Harga masuk analisis" value={decision?.entry ?? "—"}
-                  note={decision?.quote_eligibility ? `kelayakan harga: ${label(decision.quote_eligibility)}` : undefined} />
-                <Figure label="Pemeriksaan terakhir" value={decision?.checked_at_utc ? `${wib(decision.checked_at_utc)} WIB` : "—"} />
-                <Figure label={item.capture ? "Data pembanding" : "Data pasar"}
+                  note={decision?.reason ? label(decision.reason) : "No decision yet"} />
+                <Figure label="Verification" value={label(decision?.verification)}
+                  note={decision?.bar_open_utc ? `candle ${wib(decision.bar_open_utc)} WIB` : "No candle yet"} />
+                <Figure label="Analysis entry price" value={decision?.entry ?? "—"}
+                  note={decision?.quote_eligibility ? `quote eligibility: ${label(decision.quote_eligibility)}` : undefined} />
+                <Figure label="Latest check" value={decision?.checked_at_utc ? `${wib(decision.checked_at_utc)} WIB` : "—"} />
+                <Figure label={item.capture ? "Reference data" : "Market data"}
                   value={label(dashboard.market_data.provenance ?? dashboard.market_data.state)}
-                  note={dashboard.market_data.detail ?? "Setiap keputusan mencatat asal data"} />
-                <Figure label="Persetujuan" value={ok ? "Aktif" : "Tidak ada"}
+                  note={dashboard.market_data.detail ?? "Each decision records data provenance"} />
+                <Figure label="Approval" value={ok ? "Active" : "None"}
                   note={item.approval?.approval_id ? `${item.approval.approval_id}${item.approval.valid_until_utc
-                    ? ` · berakhir ${wib(item.approval.valid_until_utc)} WIB` : ""}` : "Belum ada persetujuan untuk timeframe ini"} />
+                    ? ` · expires ${wib(item.approval.valid_until_utc)} WIB` : ""}` : "No approval for this timeframe"} />
               </dl>
-              {item.capture && <dl aria-label={`Data broker ${frame}`} className="mt-4 grid grid-cols-2 gap-4 rounded-lg border border-border bg-background p-4 sm:grid-cols-3">
-                <Figure label="Candle selesai (waktu broker)" value={item.capture.closed_open_server} />
-                <Figure label="Tick (waktu broker)" value={item.capture.tick_time_server} />
-                <Figure label="Basis harga" value={item.capture.chart_price_basis ?? "belum diketahui"} />
+              {item.capture && <dl aria-label={`Broker data ${frame}`} className="mt-4 grid grid-cols-2 gap-4 rounded-lg border border-border bg-background p-4 sm:grid-cols-3">
+                <Figure label="Closed candle (broker time)" value={item.capture.closed_open_server} />
+                <Figure label="Tick (broker time)" value={item.capture.tick_time_server} />
+                <Figure label="Price basis" value={item.capture.chart_price_basis ?? "unknown"} />
                 <Figure label="Spread" value={item.capture.spread} />
-                <Figure label="Diterima host" value={item.capture.host_observed_after_utc ? `${wib(item.capture.host_observed_after_utc)} WIB` : "belum diketahui"} />
-                <Figure label="Kesegaran tick terhadap UTC" value="belum terverifikasi" />
+                <Figure label="Received by host" value={item.capture.host_observed_after_utc ? `${wib(item.capture.host_observed_after_utc)} WIB` : "unknown"} />
+                <Figure label="Tick freshness against UTC" value="unverified" />
               </dl>}
-              <h3 className="mb-2 mt-5 text-sm font-semibold">Riwayat siklus</h3>
+              <h3 className="mb-2 mt-5 text-sm font-semibold">Cycle history</h3>
               {(item.cycles ?? []).length === 0
-                ? <p className="text-sm text-secondary-foreground">Belum ada siklus yang tercatat untuk timeframe ini.</p>
+                ? <p className="text-sm text-secondary-foreground">No cycle has been recorded for this timeframe.</p>
                 : <table className="gm-table">
-                  <caption className="sr-only">Siklus pemantauan {frame} tercatat</caption>
-                  <thead><tr>{["Candle (WIB)", "Verifikasi", "Arah", "Alasan"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
+                  <caption className="sr-only">Monitoring cycles {frame} recorded</caption>
+                  <thead><tr>{["Candle (WIB)", "Verification", "Direction", "Reason"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
                   <tbody>{item.cycles!.slice(0, 12).map((cycle) => <tr key={`${cycle.bar_open_utc}-${cycle.recorded_utc}`}>
                     <td data-label="Candle (WIB)">{wib(cycle.bar_open_utc)}</td>
-                    <td data-label="Verifikasi"><Badge kind={badge(cycle.verification)}>{label(cycle.verification)}</Badge></td>
-                    <td data-label="Arah">{label(cycle.direction)}</td>
-                    <td data-label="Alasan" className="text-secondary-foreground">{label(cycle.reason)}</td>
+                    <td data-label="Verification"><Badge kind={badge(cycle.verification)}>{label(cycle.verification)}</Badge></td>
+                    <td data-label="Direction">{label(cycle.direction)}</td>
+                    <td data-label="Reason" className="text-secondary-foreground">{label(cycle.reason)}</td>
                   </tr>)}</tbody>
                 </table>}
             </Panel>

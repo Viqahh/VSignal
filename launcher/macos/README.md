@@ -1,4 +1,6 @@
-# VSignal owner-local macOS launcher — Phase 4A
+# Victory AI owner-local macOS launcher — Phase 4A
+
+The app appears as **Victory AI** in Finder, the Dock, dialogs, and its window. It remains installed at `~/Applications/VSignal.app` with the existing bundle ID and `vsignal://` URL scheme, so upgrading does not create a second app or move accounts, broker profiles, Keychain data, or history.
 
 ## Phase 4A PASS (20 November 2026)
 
@@ -11,7 +13,7 @@ The source bundle here is the portable copy of that launcher. It has no web, eng
 1. Copy `launcher/macos/VSignal.app` from an approved checkout to a stable location such as `/Applications` or your Applications folder. Keep the existing owner-local runtime and state. If this is a new Mac with no runtime, this app cannot start until an owner-local runtime is installed.
 2. Keep `config.env` and `state/` in `~/Library/Application Support/VSignal/`, owner only (config mode 0600, directories 0700). On first launch the app creates a safe default config; review it before use. `VSIGNAL_RUNTIME_DIR` and `VSIGNAL_STATE_DIR` must point to those absolute owner-local paths. Keep `VSIGNAL_MT5_MODE=off`, `VSIGNAL_AGENT_ENABLED=false`, `VSIGNAL_MT5_DEMO_BRIDGE=off`, `VSIGNAL_EXECUTION_AUTHORIZATION=""`, and ports 3017/8018.
 3. Double-click `VSignal.app`. It opens `http://127.0.0.1:3017/gold`. Select **Buat akun baru**, enter an email and a password of at least 12 characters, then log in. **Keluar** logs out. Registration is open only on the loopback owner-local backend. After the first account is created, the owner may set `VSIGNAL_REGISTRATION=closed` in the local config.
-4. Double-click again to reopen the page or choose **Stop VSignal**. The app reports missing services and unavailable broker state without starting MT5.
+4. Double-click again to reopen the page or choose **Stop Victory AI**. The app reports missing services and unavailable broker state without starting MT5.
 
 The `vsignal-launcher` script inside the bundle also accepts `check`, `start`, `status`, and `stop`. It refuses occupied ports it does not own and stops only its recorded processes after checking their identity. `config.env`, SQLite databases, virtual environments, `node_modules`, runtime releases, and logs are never stored in Git.
 
@@ -26,7 +28,7 @@ python3.13 launcher/macos/refresh_runtime.py FULL_40_CHARACTER_APPROVED_COMMIT_S
 
 Prerequisites: macOS, Python 3.13, Node.js, pnpm matching `apps/web/package.json`, Git, the existing owner-local runtime, and ports 3017/8018 available or occupied only by this launcher's healthy owned processes. Run from an approved checkout containing the launcher source and selected commit. The refresh refuses an active agent, monitoring ON, a released kill switch, enabled execution, an execution gate, an active unreceipted broker command, or an unknown port owner. A failed dependency build leaves the current runtime running. A failed activation restores the previous runtime and restarts previously running owned services. A failed build may leave a candidate directory in `runtime-releases/`; remove it manually only after inspecting it.
 
-To update the **app bundle source** after this PR is approved, stop VSignal, copy the approved `VSignal.app` bundle into the same install location, and launch it again. Do not copy `config.env`, `state/`, or a built runtime from the checkout. The runtime refresh is a separate explicit step using an approved SHA.
+To update the **app bundle source** after this PR is approved, stop Victory AI, copy the approved `VSignal.app` bundle into the same install location, and launch it again. Do not copy `config.env`, `state/`, or a built runtime from the checkout. The runtime refresh is a separate explicit step using an approved SHA.
 
 ## Phase 4B prerequisites
 

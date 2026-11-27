@@ -1,4 +1,8 @@
-# MT5-2A: local Monex demo snapshot
+# Victory AI MT5 integration
+
+The installed EA files retain their `VSignal*.ex5` names so existing broker charts and templates keep loading. Their visible descriptions, chart comments, and new notification text use **Victory AI**. No broker re-enrollment or manual EA reattachment is required for the branding upgrade.
+
+## MT5-2A: local Monex demo snapshot
 
 ## MT5-2C1 synthetic offline simulator
 

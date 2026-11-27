@@ -4,7 +4,7 @@
  * Three rules this copy exists to enforce:
  *
  * 1. The assets are NOT "coming soon". They are part of the official
- *    VSignal market universe today; only the signal calibration and, for
+ *    Victory AI market universe today; only the signal calibration and, for
  *    some instruments, the data integration are pending.
  * 2. No performance language. There is no cross-asset win rate, accuracy,
  *    Signal Coverage or historical evidence, so none is implied.
@@ -34,9 +34,9 @@ export function crossAssetProviderStatusLabel(
 
 export const CROSS_ASSET_DATA_STATUS_DETAIL = {
   PROVIDER_CONFIGURED:
-    "This instrument is part of the VSignal market universe and its data provider is configured.",
+    "This instrument is part of the Victory AI market universe and its data provider is configured.",
   PROVIDER_NOT_AVAILABLE:
-    "This instrument is part of the VSignal market universe, but its production provider is not assigned. Verified free-data capability is shown separately; no price is displayed or estimated.",
+    "This instrument is part of the Victory AI market universe, but its production provider is not assigned. Verified free-data capability is shown separately; no price is displayed or estimated.",
 } as const;
 
 export function crossAssetProviderStatusDetail(
@@ -60,7 +60,7 @@ export function crossAssetProviderStatusDetail(
  *
  * Two independent facts, never merged (D160):
  *
- * - **Production provider mapping** -- whether VSignal has frozen a vendor
+ * - **Production provider mapping** -- whether Victory AI has frozen a vendor
  *   for this instrument. `PROVIDER_NOT_AVAILABLE` here is a statement
  *   about the *production* integration.
  * - **Verified zero-cost capability** -- what a controlled preflight
