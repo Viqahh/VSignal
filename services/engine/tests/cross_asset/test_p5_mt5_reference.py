@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -120,6 +121,21 @@ def test_changed_overlap_is_rejected_without_replacing_cached_bar(configured):
     write_page(configured, bars=changed)
     with pytest.raises(CrossAssetDataInvalid, match="overlap conflict"):
         fetch()
+
+
+def test_cache_gap_rejection_rolls_back_new_bars(configured):
+    write_page(configured)
+    assert len(fetch()) == 2
+    later = [
+        {"time": BASE + 900 * index + 7200,
+         "open": "10", "high": "11", "low": "9", "close": "10.5"}
+        for index in (3,)
+    ]
+    write_page(configured, bars=later)
+    with pytest.raises(CrossAssetDataInvalid, match="cached history has an unverified gap"):
+        fetch()
+    with sqlite3.connect(configured.parents[1] / "reference-cache.sqlite3") as db:
+        assert db.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 2
 
 
 def test_missing_export_and_daily_are_unavailable(configured):

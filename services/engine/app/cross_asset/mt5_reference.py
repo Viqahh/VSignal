@@ -229,27 +229,28 @@ class Mt5ReferenceProvider:
                     ORDER BY open_epoch DESC LIMIT ?""",
                     (*key, limit),
                 ).fetchall()
-            history = tuple(
-                CrossAssetCandle(
-                    provider=CrossAssetProviderId.MT5_REFERENCE,
-                    instrument=first.instrument, asset_class=first.asset_class,
-                    timeframe=first.timeframe, open_time=datetime.fromtimestamp(row[0], UTC),
-                    source_symbol=row[1], quote_basis=row[2],
-                    open=row[3], high=row[4], low=row[5], close=row[6],
-                    volume=None, is_closed=True,
-                ) for row in reversed(rows)
-            )
-            if any(
-                item.source_symbol != first.source_symbol or item.quote_basis != first.quote_basis
-                for item in history
-            ):
-                raise CrossAssetDataInvalid("MT5 cached history mixes broker sources")
-            if any(
-                (current.open_time - previous.open_time).total_seconds()
-                != interval_seconds(first.timeframe)
-                for previous, current in zip(history, history[1:], strict=False)
-            ):
-                raise CrossAssetDataInvalid("MT5 cached history has an unverified gap")
-            return history
+                history = tuple(
+                    CrossAssetCandle(
+                        provider=CrossAssetProviderId.MT5_REFERENCE,
+                        instrument=first.instrument, asset_class=first.asset_class,
+                        timeframe=first.timeframe, open_time=datetime.fromtimestamp(row[0], UTC),
+                        source_symbol=row[1], quote_basis=row[2],
+                        open=row[3], high=row[4], low=row[5], close=row[6],
+                        volume=None, is_closed=True,
+                    ) for row in reversed(rows)
+                )
+                if any(
+                    item.source_symbol != first.source_symbol
+                    or item.quote_basis != first.quote_basis
+                    for item in history
+                ):
+                    raise CrossAssetDataInvalid("MT5 cached history mixes broker sources")
+                if any(
+                    (current.open_time - previous.open_time).total_seconds()
+                    != interval_seconds(first.timeframe)
+                    for previous, current in zip(history, history[1:], strict=False)
+                ):
+                    raise CrossAssetDataInvalid("MT5 cached history has an unverified gap")
+                return history
         except sqlite3.Error as exc:
             raise CrossAssetDataUnavailable("MT5 reference cache is unavailable") from exc
