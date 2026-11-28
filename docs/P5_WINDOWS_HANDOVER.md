@@ -87,6 +87,7 @@ documentation; neither loads itself into a process. The source defaults to
    firewall and Vercel changes are separate owner-authorized actions. The P4
    24-hour soak starts only after the Windows deployment is accepted.
 
-No market/timeframe is claimed live by this document. The current adapter has
-not been observed against a dedicated reference terminal, and no Windows host
-acceptance has been performed.
+No market/timeframe is claimed live by this document. A dedicated local
+macOS/Wine Demo terminal exported raw XAUUSD intraday history, but broker
+UTC/DST and exceptional-session proof has not yet validated it through the
+adapter. No Windows host acceptance has been performed.

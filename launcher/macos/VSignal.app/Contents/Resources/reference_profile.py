@@ -69,6 +69,17 @@ def prepare(source: Path, expert: Path, root: Path, support: Path,
     private(root / "launch-reference.command", f'''#!/bin/zsh
 set -euo pipefail
 root="${{0:A:h}}"
+umask 077
+chart_symbol=""
+config="$root/terminal/MQL5/Files/VSignalReference.txt"
+if [[ -f "$config" ]]; then
+  chart_symbol=$(awk -F'|' '/^market=/{'{'}print $2; exit{'}'}' "$config")
+  [[ "$chart_symbol" =~ '^[A-Za-z0-9._#-]{{1,32}}$' ]] || exit 2
+fi
+printf '[Experts]\\r\\nEnabled=1\\r\\nAllowLiveTrading=0\\r\\nAllowDllImport=0\\r\\n[StartUp]\\r\\nExpert=VSignalReference\\r\\nPeriod=M15\\r\\n' > "$root/wine-prefix/drive_c/vsignal-reference.ini"
+if [[ -n "$chart_symbol" ]]; then
+  printf 'Symbol=%s\\r\\n' "$chart_symbol" >> "$root/wine-prefix/drive_c/vsignal-reference.ini"
+fi
 cd "$root/terminal"
 exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" WINEARCH=win64 \\
   WINEDEBUG=-all LANG=C PATH=/usr/bin:/bin sandbox-exec -f "$root/sandbox.sb" \\

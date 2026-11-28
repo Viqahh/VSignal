@@ -7,6 +7,7 @@ const string PERIOD_NAMES[6] = {"M1","M5","M15","M30","H1","H4"};
 string names[32], broker_symbols[32];
 int market_count = 0, cursor = 0;
 datetime last_backfill[192];
+datetime last_exported_bar[192];
 long approved_login = 0;
 string approved_server = "";
 
@@ -104,6 +105,12 @@ void ExportPage(const int market,const int period)
    MqlRates bars[];
    int slot=market*6+period;
    bool backfill=last_backfill[slot]==0 || TimeGMT()-last_backfill[slot]>=900;
+   if(!backfill)
+   {
+      MqlRates latest[];
+      if(CopyRates(symbol,PERIODS[period],1,1,latest)!=1
+         || latest[0].time==last_exported_bar[slot]) return;
+   }
    int requested=backfill ? 121 : 3;
    int count=CopyRates(symbol,PERIODS[period],1,requested,bars);
    if(count<1 || count>requested) return;
@@ -141,12 +148,17 @@ void ExportPage(const int market,const int period)
    FileClose(file);
    if(written!=StringLen(payload)) { FileDelete(temporary); return; }
    if(!FileMove(temporary,0,target,FILE_REWRITE)) FileDelete(temporary);
-   else if(backfill) last_backfill[slot]=TimeGMT();
+   else
+   {
+      last_exported_bar[slot]=bars[count-1].time;
+      if(backfill) last_backfill[slot]=TimeGMT();
+   }
 }
 
 int OnInit()
 {
-   if(!Configured()) return INIT_FAILED;
+   if(MQLInfoInteger(MQL_TESTER) || MQLInfoInteger(MQL_OPTIMIZATION)
+      || !FileIsExist("VSignalReferenceOnly.marker")) return INIT_FAILED;
    return EventSetTimer(1) ? INIT_SUCCEEDED : INIT_FAILED;
 }
 

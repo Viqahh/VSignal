@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,6 +37,11 @@ def test_reference_profile_is_isolated_and_starts_without_trading(tmp_path):
     app = root / "ReferenceTerminal.app"
     assert (app / "Contents/MacOS/ReferenceTerminal").stat().st_mode & 0o111
     assert "com.vsignal.reference-mt5" in (app / "Contents/Info.plist").read_text()
+    launcher = (root / "launch-reference.command").read_text()
+    assert "chart_symbol=$(awk" in launcher
+    assert "Symbol=%s" in launcher
+    assert "AllowLiveTrading=0" in launcher
+    subprocess.run(["zsh", "-n", str(root / "launch-reference.command")], check=True)
 
 
 def test_reference_profile_rejects_unmarked_wine_template(tmp_path):
