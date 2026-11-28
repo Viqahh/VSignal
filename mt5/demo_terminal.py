@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -15,6 +14,7 @@ from pathlib import Path
 
 from app.local_gold_mt5_exec import classify_retcode
 from app.platform.alerts import mobile_id_matches
+from app.platform.host_fs import lock, open_private, owned, private_mode
 from app.platform.mobile_grant import NAME as MOBILE_GRANT
 from app.platform.mobile_grant import load as load_mobile_grant
 
@@ -41,7 +41,7 @@ HOST_MOBILE_SEND_AUTHORIZED = False
 
 
 def _read(path: Path, limit: int) -> bytes:
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = open_private(path, os.O_RDONLY)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
@@ -61,11 +61,14 @@ def read_session_grant(path: Path | None):
     if path is None:
         return None
     try:
-        info = os.lstat(path)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) != 0o600):
-            return None
-        return DemoSessionGrant.model_validate_json(_read(path, 4096))
+        fd = open_private(path, os.O_RDONLY)
+        try:
+            info = os.fstat(fd)
+            if not owned(fd, info) or not private_mode(info) or info.st_size > 4096:
+                return None
+            return DemoSessionGrant.model_validate_json(os.read(fd, 4097))
+        finally:
+            os.close(fd)
     except (OSError, ValueError):
         return None
 
@@ -322,10 +325,10 @@ class TerminalBridge:
         if self.session_path is None:
             (self.directory / SESSION_FILE).unlink(missing_ok=True)
             return None
-        fd = os.open(self.session_path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fd = open_private(self.session_path.with_suffix(".lock"), os.O_RDWR | os.O_CREAT, 0o600)
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock(fd, nonblocking=True)
             except BlockingIOError:
                 return None  # a revocation is in progress; it owns the EA's file
             return self._sync_session_locked()
@@ -568,7 +571,7 @@ class TerminalBridge:
         """The grant's own message count, on this host too, across restarts."""
         marker = self.mobile_state / f"mobile-used-{grant.grant_id}"
         if grant.scope != "MOBILE_TEST_ONLY":
-            fd = os.open(marker, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+            fd = open_private(marker, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 used = os.read(fd, 4096).decode("ascii").split()
                 if len(used) >= grant.max_messages:
@@ -579,7 +582,7 @@ class TerminalBridge:
                 os.close(fd)
             return True
         try:
-            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = open_private(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
             return _read(marker, 32) == str(alert_id).encode()
         try:

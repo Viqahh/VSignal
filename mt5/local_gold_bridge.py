@@ -20,6 +20,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from app.platform.host_fs import open_private
+
 from mt5.offline_compare import IDENTITY, parse_snapshot
 
 
@@ -41,7 +43,7 @@ def collect(
     """
     now = clock or (lambda: datetime.now(UTC))
     before = before or now()
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    fd = open_private(path, os.O_RDONLY)
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:
@@ -183,7 +185,7 @@ def write_challenge(directory: Path, challenge: str, timeframe: str = "M15") -> 
     if len(challenge) != 32 or any(c not in "0123456789abcdef" for c in challenge):
         raise ValueError("invalid challenge")
     path = directory / CHALLENGE_FILES[timeframe]
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    fd = open_private(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         os.write(fd, challenge.encode("ascii"))
         os.fsync(fd)

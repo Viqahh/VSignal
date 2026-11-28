@@ -1,8 +1,10 @@
-# P5 Windows VPS handover — preparation only
+# P5 Windows VPS handover — company inputs
 
-P5 cannot yet be installed as a complete Windows release. This page names the
-inputs and acceptance evidence needed for the single P5 PR. Do not deploy this
-branch or turn on order or notification sending.
+The executable installation, configuration, startup, shutdown, recovery,
+backup and rollback commands are in [the Windows runbook](P5_WINDOWS_INSTALL.md).
+This page records the company inputs and acceptance evidence. Native Windows
+execution is still pending; do not deploy this branch or turn on order or
+notification sending.
 
 ## Company inputs
 
@@ -62,15 +64,15 @@ documentation; neither loads itself into a process. The source defaults to
 
 ## Release gates for the same PR
 
-1. Port the existing host, launcher, platform workspace and file protections
-   to Windows. Preserve single-instance ownership, account isolation, the
-   independent cutoff, kill switches and the default-off send gates. Install
-   the signed EA binaries in an isolated terminal only through the existing
-   idle/flat upgrade gate. The present macOS launcher and POSIX-only file APIs
-   are not a Windows service.
-2. Add pinned Windows dependency installation, configuration validation,
-   startup/shutdown and recovery scripts, log rotation, health checks, backups
-   and rollback. Prove a restored backup and safe stopped state before rollout.
+1. Verify the Windows host/workspace file port and all default-off send gates
+   on a native Windows runner and the company host. The package does not
+   authorize execution or replace the native Demo-session cutoff workflow.
+   Install EA binaries in isolated terminals only through the existing
+   idle/flat upgrade gate.
+2. Execute the pinned Windows dependency installation, configuration
+   validation, startup/shutdown, recovery, log rotation, health, backup and
+   rollback script in the runbook. Prove a restored backup and safe stopped
+   state before rollout.
    Document whether the chosen MT5 build requires an interactive user session;
    an unattended service must not assume a GUI terminal is available.
 3. Export broker trading sessions and UTC/DST evidence, then verify closure
@@ -88,7 +90,8 @@ documentation; neither loads itself into a process. The source defaults to
    24-hour soak starts only after the Windows deployment is accepted.
 
 No market/timeframe is claimed live by this document. A dedicated local
-macOS/Wine Demo terminal exported raw XAUUSD and EURUSD intraday history, but broker
-UTC/DST and exceptional-session proof has not yet validated it through the
-adapter. The gold product also fails canonical currency identity. No Windows
-host acceptance has been performed.
+macOS/Wine Demo terminal exported raw XAUUSD and EURUSD intraday history, but
+broker UTC/DST and exceptional-session proof has not yet validated it through
+the adapter. The reviewed gold CFD identity path resolves the overly strict
+currency rule without approving this account's product proof. No Windows host
+acceptance has been performed.

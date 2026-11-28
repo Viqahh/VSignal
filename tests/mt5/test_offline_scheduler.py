@@ -73,6 +73,7 @@ from mt5.local_gold_scheduler import (
     SchedulerError,
     SingleInstance,
     State,
+    _stop_requested,
     close_session,
     completed_bar,
     halted_reason,
@@ -87,6 +88,16 @@ from mt5.local_gold_scheduler import (
     trim_log,
     trim_logs,
 )
+
+
+def test_windows_stop_request_is_bound_to_the_current_holder(tmp_path):
+    state = tmp_path / "scheduler.json"
+    request = tmp_path / "scheduler.json.stop"
+    request.write_text("1\n")
+    assert not _stop_requested(state)
+    request.write_text(f"{os.getpid()}\n")
+    assert _stop_requested(state)
+    assert not request.exists()
 
 OWNER_TOKEN = "synthetic-owner-token-for-offline-tests-02"
 # 12:00:30 UTC: the M15 candle 11:45 and the H1 candle 11:00 are both complete

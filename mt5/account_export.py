@@ -25,6 +25,8 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from app.platform.host_fs import open_private, restrict
+
 from mt5.offline_compare import InvalidInput
 
 HEADER = "VSignal MT5 account read-only snapshot"
@@ -66,7 +68,7 @@ CENT = Decimal("0.01")
 def read_export(path: Path, limit: int = SIZE_LIMIT) -> tuple[str, datetime]:
     """Return the file's text and its mtime, read through one fd (no symlink follow)."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = open_private(path, os.O_RDONLY)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
@@ -331,12 +333,12 @@ def write_owner_only(path: Path, payload: dict) -> None:
     if parent.is_symlink() or not parent.is_dir():
         raise InvalidInput("broker JSON parent directory is missing or a symlink")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o600)
+    fd = open_private(path, flags, 0o600)
     try:
         # The umask can only clear bits from the create mode, never add them, so
         # this is what makes the mode exactly 0600 rather than at most 0600.
         if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
+            restrict(fd)
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise InvalidInput("broker JSON target is not a fresh regular file")

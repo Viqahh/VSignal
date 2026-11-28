@@ -20,7 +20,6 @@ Both fail closed.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -35,6 +34,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
+
+from app.platform.host_fs import lock, unlock
 
 __all__ = [
     "MAX_SMOKE_REQUESTS",
@@ -148,11 +149,11 @@ def _locked(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     lock_path = path.with_suffix(path.suffix + ".lock")
     with open(lock_path, "a+") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        lock(handle.fileno())
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            unlock(handle.fileno())
 
 
 def _read(path: Path) -> list[dict]:

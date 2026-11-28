@@ -119,6 +119,18 @@ def test_product_identity_requires_reviewed_exact_spec(configured, monkeypatch):
         fetch()
 
 
+def test_reviewed_gold_cfd_uses_cfd_identity_not_metal_currency(configured, monkeypatch):
+    cfd = {**PRODUCT, "product_kind": "GOLD_CFD", "currency_base": "USD",
+           "trade_calc_mode": 4, "evidence_id": "broker-gold-cfd-001"}
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF", json.dumps({"XAUUSD": cfd}))
+    write_page(configured, currency_base="USD", trade_calc_mode=4)
+    assert len(fetch()) == 2
+    write_page(configured, currency_base="USD", trade_calc_mode=4,
+               description="Unrelated index")
+    with pytest.raises(CrossAssetDataInvalid):
+        fetch()
+
+
 def test_stale_export_fails_closed(configured):
     path = write_page(configured, read_utc_epoch=1)
     os.utime(path, (1, 1))

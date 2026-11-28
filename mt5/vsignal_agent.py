@@ -40,11 +40,13 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.platform.host_fs import open_private
+
 from mt5.local_gold_scheduler import (
+    MODE_MT5_BROKER,
     Bounds,
     CycleUnavailable,
     Limits,
-    MODE_MT5_BROKER,
     Scheduler,
     SchedulerError,
     SingleInstance,
@@ -381,7 +383,7 @@ class Mt5FileCapture:
             # shortcut: a crash may leave this nonce for manual cleanup; never erase a
             # challenge another writer placed. Upgrade with a durable owner marker.
             try:
-                fd = os.open(challenge_path, os.O_RDONLY | os.O_NOFOLLOW)
+                fd = open_private(challenge_path, os.O_RDONLY)
                 try:
                     info = os.fstat(fd)
                     owned = stat.S_ISREG(info.st_mode) and info.st_size <= 64 and (
@@ -397,7 +399,7 @@ class Mt5FileCapture:
     def history(self, timeframe: str) -> str:
         name = "VSignal_MT5_2A_history.csv" if timeframe == "M15" else "VSignal_MT5_2A_H1_history.csv"
         try:
-            fd = os.open(self.directory / name, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.directory / name, os.O_RDONLY)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 32768:

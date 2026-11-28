@@ -183,8 +183,12 @@ def configured_reference_symbols() -> dict[str, str]:
         raise CrossAssetProviderNotConfigured("broker product proof must cover each symbol")
     for instrument, symbol in symbols.items():
         item = products[instrument]
+        expected_kind = _KINDS[instrument]
+        if (instrument == "XAUUSD" and isinstance(item, dict)
+            and item.get("product_kind") == "GOLD_CFD"):
+            expected_kind = "GOLD_CFD"
         if (not isinstance(item, dict) or item.get("symbol") != symbol
-            or item.get("product_kind") != _KINDS[instrument]
+            or item.get("product_kind") != expected_kind
             or not isinstance(item.get("evidence_id"), str)
             or not re.fullmatch(r"[A-Za-z0-9._-]{8,80}", item["evidence_id"])
             or any(key not in item for key in _PRODUCT_FIELDS)):
@@ -255,10 +259,15 @@ class Mt5ReferenceProvider:
         if basis not in ("BID", "LAST"):
             raise CrossAssetDataInvalid("MT5 chart price basis is unknown")
         spec = CANONICAL_INSTRUMENTS[instrument]
-        if spec.asset_class in {AssetClass.FOREX, AssetClass.METAL} and (
-            page.get("currency_base") != instrument[:3]
-            or page.get("currency_profit") != instrument[3:]
-        ):
+        gold_cfd = instrument == "XAUUSD" and product["product_kind"] == "GOLD_CFD"
+        if gold_cfd and (page.get("trade_calc_mode") != 4
+                         or page.get("currency_base") != "USD"
+                         or page.get("currency_profit") != "USD"
+                         or "gold" not in page.get("description", "").lower()):
+            raise CrossAssetDataInvalid("MT5 gold CFD identity mismatch")
+        if (spec.asset_class in {AssetClass.FOREX, AssetClass.METAL} and not gold_cfd
+            and (page.get("currency_base") != instrument[:3]
+                 or page.get("currency_profit") != instrument[3:])):
             raise CrossAssetDataInvalid("MT5 broker symbol currency identity mismatch")
         rows = page.get("bars")
         if not isinstance(rows, list) or not 1 <= len(rows) <= _MAX_BARS:
@@ -303,10 +312,12 @@ class Mt5ReferenceProvider:
     @staticmethod
     def _remember(candles, *, login: str, server: str, limit: int, session_proof, offset_at):
         """Keep bounded history and reject a broker revision to an observed bar."""
-        cache = (
-            Path(os.environ["VSIGNAL_MT5_REFERENCE_TERMINAL"]).parent
-            / "reference-cache.sqlite3"
-        )
+        configured = os.environ.get("VSIGNAL_MT5_REFERENCE_CACHE")
+        cache = (Path(configured) if configured else
+                 Path(os.environ["VSIGNAL_MT5_REFERENCE_TERMINAL"]).parent
+                 / "reference-cache.sqlite3")
+        if not cache.is_absolute():
+            raise CrossAssetProviderNotConfigured("MT5 reference cache must be absolute")
         if cache.is_symlink():
             raise CrossAssetDataInvalid("MT5 reference cache is a symlink")
         first = candles[0]

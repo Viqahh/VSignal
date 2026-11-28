@@ -21,9 +21,11 @@ import os
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Literal, Protocol
+
+from app.platform.host_fs import open_private
 
 BAR = timedelta(minutes=15)
 SIMULATED_BASE_PRICE = Decimal("2700.00")
@@ -485,7 +487,7 @@ class Mt5LocalReadOnlyBroker:
 
     def _read(self) -> dict:
         try:
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.path, os.O_RDONLY)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:

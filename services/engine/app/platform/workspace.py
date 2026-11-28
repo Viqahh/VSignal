@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from app.local_gold import ApprovedPolicy, Journal
 from app.local_gold_exec import ExecStore
 from app.platform import config
+from app.platform.host_fs import open_private, owned, owned_directory, private_mode, restrict
 from app.platform.identity import USER_ID, Principal
 
 TIMEFRAMES = ("M15", "H1")
@@ -53,10 +54,10 @@ class Workspace:
             raise WorkspaceError("unsafe user id")
         root = config.workspaces() / principal.user_id
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = root.stat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        if not owned_directory(root):
             raise WorkspaceError("unsafe workspace directory")
-        os.chmod(root, 0o700)
+        if os.name != "nt":
+            os.chmod(root, 0o700)
         return cls(user_id=principal.user_id, root=root)
 
     # --- monitoring state ---------------------------------------------------
@@ -112,7 +113,7 @@ class Workspace:
         """
         path = self.policy_path(timeframe)
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(path, os.O_RDONLY)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_POLICY_BYTES:
@@ -141,7 +142,7 @@ class Workspace:
             )
         path = self.policy_path(policy.timeframe)
         temporary = path.with_suffix(".json.tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.write(fd, policy.model_dump_json().encode())
             os.fsync(fd)
@@ -165,11 +166,11 @@ class Workspace:
         from app.platform.demo_bridge import ReadOnlyFullBookApproval
 
         try:
-            fd = os.open(self.read_only_full_book_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.read_only_full_book_path(), os.O_RDONLY)
             try:
                 info = os.fstat(fd)
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2048):
+                if (not owned(fd, info)
+                    or not private_mode(info) or info.st_size > 2048):
                     return None
                 approval = ReadOnlyFullBookApproval.model_validate_json(os.read(fd, 2049))
             finally:
@@ -186,7 +187,7 @@ class Workspace:
         from app.platform.demo_bridge import BrokerFirstExecutionApproval
 
         try:
-            fd = os.open(self.broker_first_execution_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.broker_first_execution_path(), os.O_RDONLY)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 2048:
@@ -208,11 +209,11 @@ class Workspace:
         from app.platform.demo_bridge import DemoSmokeApproval
 
         try:
-            fd = os.open(self.demo_smoke_approval_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.demo_smoke_approval_path(), os.O_RDONLY)
             try:
                 info = os.fstat(fd)
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 4096):
+                if (not owned(fd, info)
+                    or not private_mode(info) or info.st_size > 4096):
                     return None
                 approval = DemoSmokeApproval.model_validate_json(os.read(fd, 4097))
             finally:
@@ -226,11 +227,11 @@ class Workspace:
         from app.platform.demo_bridge import DemoUatApproval
 
         try:
-            fd = os.open(self.demo_uat_approval_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.demo_uat_approval_path(), os.O_RDONLY)
             try:
                 info = os.fstat(fd)
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 4096):
+                if (not owned(fd, info)
+                    or not private_mode(info) or info.st_size > 4096):
                     return None
                 approval = DemoUatApproval.model_validate_json(os.read(fd, 4097))
             finally:
@@ -244,7 +245,7 @@ class Workspace:
         from app.platform.demo_bridge import DemoApproval
 
         try:
-            fd = os.open(self.demo_approval_path(), os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(self.demo_approval_path(), os.O_RDONLY)
             try:
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 2048:
@@ -280,11 +281,11 @@ class Workspace:
 
     def _owner_only_model(self, path: Path, model):
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = open_private(path, os.O_RDONLY)
             try:
                 info = os.fstat(fd)
-                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 4096):
+                if (not owned(fd, info)
+                        or not private_mode(info) or info.st_size > 4096):
                     return None
                 value = model.model_validate_json(os.read(fd, 4097))
             finally:
@@ -310,9 +311,9 @@ class Workspace:
         """One device-bound terminal book, atomically replaced for this user."""
         path = self.demo_state_path()
         temporary = path.with_suffix(".json.tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.fchmod(fd, 0o600)
+            restrict(fd)
             os.write(fd, json.dumps(document, separators=(",", ":")).encode())
             os.fsync(fd)
         finally:
@@ -323,9 +324,9 @@ class Workspace:
         """Publish one validated read-only account view within this user's workspace."""
         path = self.mt5_account_path()
         temporary = path.with_suffix(".json.tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.fchmod(fd, 0o600)
+            restrict(fd)
             os.write(fd, json.dumps(document, separators=(",", ":")).encode())
             os.fsync(fd)
         finally:
@@ -339,7 +340,7 @@ class Workspace:
     def write_scheduler_state(self, document: dict) -> None:
         path = self.scheduler_state_path()
         temporary = path.with_suffix(".json.tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.write(fd, json.dumps(document, separators=(",", ":")).encode())
             os.fsync(fd)
