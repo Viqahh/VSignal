@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
+import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +11,7 @@ from app.api.cross_asset_analysis_service import (
     CrossAssetAnalysisService,
     LiveCrossAssetMarketDataGateway,
 )
+from app.api.cross_assets import get_reference_health
 from app.cross_asset.catalog import catalog_entry
 from app.cross_asset.errors import (
     CrossAssetDataInvalid,
@@ -20,127 +22,121 @@ from app.cross_asset.mt5_reference import Mt5ReferenceProvider
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.scanner.models import eligible_scanner_universe
 
-
-class FakeMt5:
-    TIMEFRAME_M15 = 15
-    SYMBOL_CHART_MODE_BID = 0
-    SYMBOL_CHART_MODE_LAST = 1
-
-    def __init__(self, *, login=12345, rows=None):
-        self.login = login
-        self.rows = rows or [
-            {"time": 1800000000, "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5},
-            {"time": 1800000900, "open": 10.5, "high": 11.5, "low": 10.0, "close": 11.0},
-        ]
-        self.calls = []
-
-    def initialize(self, *args, **kwargs):
-        self.calls.append(("initialize", args, kwargs))
-        return True
-
-    def account_info(self):
-        return SimpleNamespace(login=self.login, server="Reference-Demo")
-
-    def terminal_info(self):
-        return SimpleNamespace(connected=True, path=self.path)
-
-    def symbols_get(self):
-        return (SimpleNamespace(name="XAUUSD.m"),)
-
-    def symbol_info(self, symbol):
-        return SimpleNamespace(
-            visible=True, chart_mode=0, custom=False,
-            currency_base="XAU", currency_profit="USD",
-        )
-
-    def copy_rates_from_pos(self, symbol, period, start, count):
-        self.calls.append(("copy_rates_from_pos", symbol, period, start, count))
-        return self.rows
-
-    def shutdown(self):
-        self.calls.append(("shutdown",))
+BASE = (int(datetime.now(UTC).timestamp()) // 900 - 4) * 900
 
 
 @pytest.fixture
 def configured(monkeypatch, tmp_path):
     terminal = tmp_path / "terminal64.exe"
     terminal.touch()
-    (tmp_path / "vsignal-reference-only.marker").touch()
+    files = tmp_path / "MQL5" / "Files"
+    files.mkdir(parents=True)
+    (files / "VSignalReferenceOnly.marker").touch()
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_TERMINAL", str(terminal))
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_FILES", str(files))
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SERVER", "Reference-Demo")
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_LOGIN", "12345")
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SYMBOLS", '{"XAUUSD":"XAUUSD.m"}')
-    FakeMt5.path = str(tmp_path)
+    return files
 
 
-def test_fetch_uses_closed_bars_and_preserves_source_identity(configured):
-    api = FakeMt5()
-    candles = Mt5ReferenceProvider(api).fetch_candles(
+def write_page(files, *, bars=None, **changes):
+    now = int(datetime.now(UTC).timestamp())
+    page = {
+        "schema": 1, "login": "12345", "server": "Reference-Demo",
+        "instrument": "XAUUSD", "symbol": "XAUUSD.m", "timeframe": "M15",
+        "read_utc_epoch": now, "broker_epoch": now + 7200,
+        "quote_basis": "BID", "currency_base": "XAU", "currency_profit": "USD",
+        "sessions": "", "bars": bars or [
+            {"time": BASE + 900 * index + 7200,
+             "open": "10", "high": "11", "low": "9", "close": "10.5"}
+            for index in range(2)
+        ],
+    }
+    page.update(changes)
+    path = files / "VSignalReference_XAUUSD_M15.json"
+    path.write_text(json.dumps(page))
+    return path
+
+
+def fetch():
+    return Mt5ReferenceProvider().fetch_candles(
         instrument="XAUUSD", timeframe="M15", limit=120
     )
+
+
+def test_file_feed_normalizes_broker_time_and_preserves_identity(configured):
+    write_page(configured)
+    candles = fetch()
     assert [bar.open_time for bar in candles] == [
-        datetime.fromtimestamp(1800000000, UTC), datetime.fromtimestamp(1800000900, UTC)
+        datetime.fromtimestamp(BASE + 900 * index, UTC) for index in range(2)
     ]
     assert all(bar.source_symbol == "XAUUSD.m" and bar.quote_basis == "BID" for bar in candles)
-    assert ("copy_rates_from_pos", "XAUUSD.m", 15, 1, 120) in api.calls
-    assert api.calls[-1] == ("shutdown",)
 
 
-def test_wrong_account_fails_before_history_request(configured):
-    api = FakeMt5(login=99999)
-    with pytest.raises(CrossAssetDataUnavailable):
-        Mt5ReferenceProvider(api).fetch_candles(instrument="XAUUSD", timeframe="M15", limit=120)
-    assert not any(call[0] == "copy_rates_from_pos" for call in api.calls)
-    assert api.calls[-1] == ("shutdown",)
-
-
-def test_wrong_terminal_fails_before_history_request(configured):
-    api = FakeMt5()
-    api.path = "/another-terminal"
-    with pytest.raises(CrossAssetDataUnavailable):
-        Mt5ReferenceProvider(api).fetch_candles(instrument="XAUUSD", timeframe="M15", limit=120)
-    assert not any(call[0] == "copy_rates_from_pos" for call in api.calls)
-
-
-def test_wrong_broker_product_fails_before_history_request(configured):
-    api = FakeMt5()
-    api.symbol_info = lambda symbol: SimpleNamespace(
-        visible=True, chart_mode=0, custom=False,
-        currency_base="XAG", currency_profit="USD",
-    )
-    with pytest.raises(CrossAssetDataInvalid, match="currency identity mismatch"):
-        Mt5ReferenceProvider(api).fetch_candles(
-            instrument="XAUUSD", timeframe="M15", limit=120
-        )
-    assert not any(call[0] == "copy_rates_from_pos" for call in api.calls)
-
-
-def test_unapproved_or_unmapped_product_fails_closed(configured):
-    api = FakeMt5()
-    with pytest.raises(CrossAssetProviderNotConfigured):
-        Mt5ReferenceProvider(api).fetch_candles(instrument="SPX", timeframe="M15", limit=120)
-    with pytest.raises(CrossAssetProviderNotConfigured):
-        Mt5ReferenceProvider(api).fetch_candles(instrument="XAUUSD", timeframe="D1", limit=120)
-    assert api.calls == []
-
-
-def test_duplicate_history_is_rejected(configured):
-    row = {"time": 1800000000, "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5}
+@pytest.mark.parametrize("changes", [
+    {"login": "99999"}, {"symbol": "XAGUSD.m"}, {"currency_base": "XAG"},
+    {"quote_basis": "ASK"}, {"broker_epoch": 0},
+])
+def test_wrong_identity_or_offset_fails_closed(configured, changes):
+    write_page(configured, **changes)
     with pytest.raises(CrossAssetDataInvalid):
-        Mt5ReferenceProvider(FakeMt5(rows=[row, row])).fetch_candles(
-            instrument="XAUUSD", timeframe="M15", limit=120
-        )
+        fetch()
 
 
-def test_unverified_session_gap_is_rejected(configured):
-    rows = [
-        {"time": time, "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5}
-        for time in (1800000000, 1800003600)
-    ]
+def test_stale_export_fails_closed(configured):
+    path = write_page(configured, read_utc_epoch=1)
+    os.utime(path, (1, 1))
+    with pytest.raises(CrossAssetDataUnavailable):
+        fetch()
+
+
+def test_unfinished_bar_is_rejected(configured):
+    row = {"time": int(datetime.now(UTC).timestamp()) + 7200,
+           "open": "10", "high": "11", "low": "9", "close": "10"}
+    write_page(configured, bars=[row])
+    with pytest.raises(CrossAssetDataInvalid, match="unfinished bar"):
+        fetch()
+
+
+def test_duplicate_and_unverified_gap_fail_closed(configured):
+    row = {"time": BASE, "open": "10", "high": "11", "low": "9", "close": "10"}
+    write_page(configured, bars=[row, row])
+    with pytest.raises(CrossAssetDataInvalid):
+        fetch()
+    write_page(configured, bars=[row, {**row, "time": row["time"] + 3600}])
     with pytest.raises(CrossAssetDataInvalid, match="unverified session gap"):
-        Mt5ReferenceProvider(FakeMt5(rows=rows)).fetch_candles(
-            instrument="XAUUSD", timeframe="M15", limit=120
-        )
+        fetch()
+
+
+def test_changed_overlap_is_rejected_without_replacing_cached_bar(configured):
+    write_page(configured)
+    assert len(fetch()) == 2
+    changed = [
+        {"time": BASE + 900 * index + 7200,
+         "open": "10", "high": "11", "low": "9", "close": "10.6"}
+        for index in range(2)
+    ]
+    write_page(configured, bars=changed)
+    with pytest.raises(CrossAssetDataInvalid, match="overlap conflict"):
+        fetch()
+
+
+def test_missing_export_and_daily_are_unavailable(configured):
+    with pytest.raises(CrossAssetDataUnavailable):
+        fetch()
+    with pytest.raises(CrossAssetProviderNotConfigured):
+        Mt5ReferenceProvider().fetch_candles(instrument="XAUUSD", timeframe="D1", limit=120)
+
+
+def test_health_reports_each_timeframe_from_validated_exports(configured, monkeypatch):
+    monkeypatch.setenv("VSIGNAL_CROSS_ASSET_SOURCE", "MT5_REFERENCE")
+    write_page(configured)
+    health = get_reference_health()
+    gold = health["markets"]["XAUUSD"]
+    assert gold["M15"]["status"] == "AVAILABLE"
+    assert gold["H1"]["status"] == "UNAVAILABLE"
+    assert gold["D1"] == "SESSION_DATE_UNVERIFIED"
 
 
 def test_explicit_source_switch_keeps_catalog_and_scanner_truthful(configured, monkeypatch):
@@ -167,17 +163,11 @@ def test_selected_reference_source_reaches_existing_analysis(monkeypatch):
     candles = tuple(
         CrossAssetCandle(
             provider=CrossAssetProviderId.MT5_REFERENCE,
-            instrument="XAUUSD",
-            asset_class="METAL",
-            timeframe="M15",
+            instrument="XAUUSD", asset_class="METAL", timeframe="M15",
             open_time=now - timedelta(minutes=15 * (61 - index)),
-            open=Decimal("100") + index,
-            high=Decimal("102") + index,
-            low=Decimal("99") + index,
-            close=Decimal("101") + index,
-            is_closed=True,
-            source_symbol="XAUUSD.m",
-            quote_basis="BID",
+            open=Decimal("100") + index, high=Decimal("102") + index,
+            low=Decimal("99") + index, close=Decimal("101") + index,
+            is_closed=True, source_symbol="XAUUSD.m", quote_basis="BID",
         )
         for index in range(60)
     )
@@ -191,9 +181,7 @@ def test_selected_reference_source_reaches_existing_analysis(monkeypatch):
     monkeypatch.setattr("app.api.cross_asset_analysis_service.Mt5ReferenceProvider", FakeProvider)
     result = CrossAssetAnalysisService(
         LiveCrossAssetMarketDataGateway(), clock=lambda: now
-    ).analyze(
-        instrument="XAUUSD", timeframe="M15", style="DAY_TRADE", strategy="AUTO"
-    )
+    ).analyze(instrument="XAUUSD", timeframe="M15", style="DAY_TRADE", strategy="AUTO")
     assert result.provider == "MT5_REFERENCE"
     assert result.source_symbol == "XAUUSD.m"
     assert result.quote_basis == "BID"

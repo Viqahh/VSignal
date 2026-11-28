@@ -89,7 +89,7 @@ async function armExecution(page: Page, timeframes: ("M15" | "H1")[]) {
   await expect(page.getByText("Pengaturan eksekusi disimpan.")).toBeVisible();
   // Start asks the owner to confirm; nothing is sent by declining.
   await page.getByRole("button", { name: "Mulai", exact: true }).click();
-  await page.getByRole("button", { name: "Batal" }).click();
+  await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("button", { name: "Jeda", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Mulai", exact: true }).click();
   await page.getByRole("button", { name: "Ya, mulai" }).click();

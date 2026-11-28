@@ -14,11 +14,13 @@ API key, vendor base URL or vendor ticker is ever serialized.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
 from app.cross_asset import (
+    CROSS_ASSET_TIMEFRAMES,
     CrossAssetError,
     CrossAssetProviderNotConfigured,
     DataKind,
@@ -30,8 +32,15 @@ from app.cross_asset import (
     validate_instrument,
     verified_capabilities_for,
 )
+from app.cross_asset.domain import interval_seconds
 from app.cross_asset.fmp import FmpIndexProvider
 from app.cross_asset.massive import MassiveCrossAssetProvider
+from app.cross_asset.mt5_reference import (
+    Mt5ReferenceProvider,
+    configured_reference_symbols,
+    selected_cross_asset_source,
+)
+from app.cross_asset.runtime import INTRADAY_ACTIVE_MAX_AGE
 from app.cross_asset.twelve_data import TwelveDataCrossAssetProvider
 
 from .cross_asset_analysis_service import (
@@ -56,6 +65,41 @@ def get_cross_asset_catalog() -> dict:
         return build_catalog().model_dump(mode="json")
     except CrossAssetError as exc:
         raise _http_exception(exc) from exc
+
+
+@router.get("/reference-health")
+def get_reference_health() -> dict:
+    """Bounded per-market diagnosis; never treats configuration as live coverage."""
+    try:
+        if selected_cross_asset_source() != "MT5_REFERENCE":
+            return {"source": "VENDOR", "markets": {}}
+        symbols = configured_reference_symbols()
+    except CrossAssetError as exc:
+        raise _http_exception(exc) from exc
+    provider = Mt5ReferenceProvider()
+    markets = {}
+    for instrument in symbols:
+        markets[instrument] = {}
+        for timeframe in CROSS_ASSET_TIMEFRAMES:
+            if timeframe == "D1":
+                markets[instrument][timeframe] = "SESSION_DATE_UNVERIFIED"
+                continue
+            try:
+                candles = provider.fetch_candles(
+                    instrument=instrument, timeframe=timeframe, limit=1
+                )
+                latest = candles[-1].open_time
+                age = datetime.now(UTC) - latest - timedelta(seconds=interval_seconds(timeframe))
+                markets[instrument][timeframe] = {
+                    "status": (
+                        "AVAILABLE" if age <= INTRADAY_ACTIVE_MAX_AGE[timeframe]
+                        else "STALE_OR_CLOSED"
+                    ),
+                    "latest_closed_open": latest.isoformat(),
+                }
+            except CrossAssetError as exc:
+                markets[instrument][timeframe] = {"status": "UNAVAILABLE", "code": exc.code}
+    return {"source": "MT5_REFERENCE", "markets": markets}
 
 
 @router.get("/{instrument}")

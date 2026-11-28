@@ -155,7 +155,7 @@ describe("evidence separation", () => {
 describe("metric presentation", () => {
   it("shows only source-backed outcome counts in the summary", async () => {
     await renderPage();
-    const counts = document.querySelector('dl[aria-label="Jumlah hasil historis"]');
+    const counts = document.querySelector('dl[aria-label="Historical outcome counts"]');
     expect(counts).toBeInTheDocument();
     expect(within(counts as HTMLElement).getByText(String(HISTORICAL.breakdowns[0].target_counts?.tp_hit))).toBeInTheDocument();
   });

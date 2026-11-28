@@ -27,11 +27,21 @@ branch or turn on order or notification sending.
 
 `VSIGNAL_CROSS_ASSET_SOURCE=MT5_REFERENCE` selects the new adapter. It requires
 `VSIGNAL_MT5_REFERENCE_TERMINAL` (absolute `terminal64.exe` path),
+`VSIGNAL_MT5_REFERENCE_FILES` (that terminal's `MQL5/Files` path),
 `VSIGNAL_MT5_REFERENCE_SERVER`, `VSIGNAL_MT5_REFERENCE_LOGIN`, and
 `VSIGNAL_MT5_REFERENCE_SYMBOLS` (JSON canonical ID to exact broker name).
-Place `vsignal-reference-only.marker` beside that terminal only after IT has
+Place `VSignalReferenceOnly.marker` in that terminal's `MQL5/Files` directory only after IT has
 verified it is dedicated to reference data. The engine and web BFF use the same
 `VSIGNAL_SERVICE_API_TOKEN`; the web BFF uses `VSIGNAL_ENGINE_BASE_URL`.
+In the same `MQL5/Files` directory, the read-only EA reads an operator-owned
+`VSignalReference.txt` with `schema=1`, `login=<expected account>`,
+`server=<exact broker server>`, and one `market=<canonical ID>|<exact broker
+symbol>` line per approved market. The `VSignalReferenceOnly.marker` file is
+required by both the EA and engine. Attach the compiled `VSigReference.mq5`
+only to one chart in that dedicated terminal. It selects symbols and reads
+closed bars through MT5 APIs without opening additional charts or invoking a
+send API. Do not install it in a trading terminal or use a broker account for
+local UAT without the owner's specific approval.
 Example placeholders are in [the engine environment template](../.env.example)
 and [the web environment template](../apps/web/.env.example). These files are
 documentation; neither loads itself into a process. The source defaults to

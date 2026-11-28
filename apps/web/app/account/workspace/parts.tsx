@@ -172,7 +172,7 @@ export function Confirm({ title, children, action, onCancel, onConfirm }: {
       <h2 id={id} className="text-lg font-semibold">{title}</h2>
       <div className="mt-4 text-sm">{children}</div>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
-        <button type="button" autoFocus className={secondary} onClick={onCancel}>Batal</button>
+        <button type="button" autoFocus className={secondary} onClick={onCancel}>Cancel</button>
         <button type="button" className={gold} onClick={onConfirm}>{action}</button>
       </div>
     </dialog>

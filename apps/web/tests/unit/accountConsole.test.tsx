@@ -420,7 +420,7 @@ describe("account console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     const dialog = screen.getByRole("dialog", { name: "Start automatic entries Simulated?" });
     expect(dialog.textContent).toContain("Results are not guaranteed");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(started()).toBe(false);
 
