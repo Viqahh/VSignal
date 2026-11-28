@@ -104,7 +104,8 @@ void ExportPage(const int market,const int period)
    if(mode!=SYMBOL_CHART_MODE_BID && mode!=SYMBOL_CHART_MODE_LAST) return;
    MqlRates bars[];
    int slot=market*6+period;
-   bool backfill=last_backfill[slot]==0 || TimeGMT()-last_backfill[slot]>=900;
+   // 30s plus the bounded 24s sweep stays within the adapter's 60s freshness gate.
+   bool backfill=last_backfill[slot]==0 || TimeGMT()-last_backfill[slot]>=30;
    if(!backfill)
    {
       MqlRates latest[];

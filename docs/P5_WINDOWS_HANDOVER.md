@@ -88,6 +88,7 @@ documentation; neither loads itself into a process. The source defaults to
    24-hour soak starts only after the Windows deployment is accepted.
 
 No market/timeframe is claimed live by this document. A dedicated local
-macOS/Wine Demo terminal exported raw XAUUSD intraday history, but broker
+macOS/Wine Demo terminal exported raw XAUUSD and EURUSD intraday history, but broker
 UTC/DST and exceptional-session proof has not yet validated it through the
-adapter. No Windows host acceptance has been performed.
+adapter. The gold product also fails canonical currency identity. No Windows
+host acceptance has been performed.
