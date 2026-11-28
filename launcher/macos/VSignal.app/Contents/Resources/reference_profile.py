@@ -1,0 +1,70 @@
+"""Prepare an isolated MT5/Wine reference terminal without an account or session."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+from pathlib import Path
+
+from broker_profile import PROGRAMS, WINE, Refused, private
+
+
+def prepare(source: Path, expert: Path, root: Path, support: Path) -> Path:
+    if root.exists() or root.is_symlink():
+        raise Refused("reference terminal already exists")
+    if not root.is_absolute() or root.parent != support.parent:
+        raise Refused("reference terminal must be a separate support sibling")
+    if any(not (source / name).is_file() for name in PROGRAMS) or not expert.is_file():
+        raise Refused("MT5 program files or compiled reference EA are missing")
+    folders = (root, root / "terminal", root / "home", root / "tmp",
+               root / "wine-prefix", root / "terminal/MQL5/Experts",
+               root / "terminal/MQL5/Files", root / "wine-prefix/drive_c")
+    for folder in folders:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in PROGRAMS:
+        shutil.copy2(source / name, root / "terminal" / name)
+    shutil.copy2(expert, root / "terminal/MQL5/Experts/VSignalReference.ex5")
+    others = [path for path in support.parent.glob("VSignal-MT5-*") if path != root]
+    others.append(support.parent / "net.metaquotes.wine.metatrader5")
+    private(root / "sandbox.sb", "\n".join([
+        "(version 1)", "(allow default)", "(deny file-write*)",
+        f'(allow file-write* (subpath "{root}"))',
+        f'(allow file-write* (subpath "/private/tmp/.wine-{os.getuid()}"))',
+        '(allow file-write* (literal "/dev/null"))',
+        *(f'(deny file-read* (subpath "{path}"))' for path in others),
+        f'(deny file-read* (subpath "{support}"))', "",
+    ]))
+    private(root / "wine-prefix/drive_c/vsignal-reference.ini",
+            "[Experts]\r\nEnabled=1\r\nAllowLiveTrading=0\r\nAllowDllImport=0\r\n"
+            "[StartUp]\r\nExpert=VSignalReference\r\nPeriod=M15\r\n")
+    private(root / "launch-reference.command", f'''#!/bin/zsh
+set -euo pipefail
+root="${{0:A:h}}"
+cd "$root/terminal"
+exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" WINEARCH=win64 \\
+  WINEDEBUG=-all LANG=C PATH=/usr/bin:/bin sandbox-exec -f "$root/sandbox.sb" \\
+  "{WINE}" "$root/terminal/terminal64.exe" /portable '/config:C:\\vsignal-reference.ini'
+''', 0o700)
+    return root
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--from", dest="source", type=Path, required=True)
+    parser.add_argument("--expert", type=Path, required=True)
+    parser.add_argument("--support", type=Path, required=True)
+    args = parser.parse_args()
+    root = args.support.parent / "VSignal-Reference-MT5"
+    try:
+        prepare(args.source, args.expert, root, args.support)
+    except (OSError, Refused) as exc:
+        print(json.dumps({"refused": str(exc)}))
+        return 2
+    print(json.dumps({"terminal": str(root / "terminal"), "account_bound": False}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -22,12 +22,13 @@ build VSignal VSigDemoBridge.mq5 VSIGNAL_HUB
 build VSignalTrader VSigDemoBridge.mq5 VSIGNAL_DEMO_ORDER_SEND
 build VSignalNotifier VSigDemoBridge.mq5 VSIGNAL_DEMO_MOBILE_SEND
 build VSignalCandles VSigGoldAutoSnapshot.mq5 VSIGNAL_MANAGED
+build VSignalReference VSigReference.mq5
 # The forbidden combinations must not compile.
 for bad in 'VSIGNAL_DEMO_ORDER_SEND VSIGNAL_DEMO_MOBILE_SEND' 'VSIGNAL_HUB VSIGNAL_DEMO_ORDER_SEND' \
            'VSIGNAL_HUB VSIGNAL_DEMO_MOBILE_SEND'; do
   if build Forbidden VSigDemoBridge.mq5 ${=bad} >/dev/null; then print -u2 -- "compiled: $bad"; exit 1; fi
 done
-names=(VSignal VSignalTrader VSignalNotifier VSignalCandles)
+names=(VSignal VSignalTrader VSignalNotifier VSignalCandles VSignalReference)
 for name in $names; do cp "$name.ex5" "$here/$name.ex5"; done
 cd "$here"
-shasum -a 256 VSigDemoBridge.mq5 VSignalHub.mqh VSignalMarks.mqh VSigGoldAutoSnapshot.mq5 ${names/%/.ex5} >ea-manifest.sha256
+shasum -a 256 VSigDemoBridge.mq5 VSignalHub.mqh VSignalMarks.mqh VSigGoldAutoSnapshot.mq5 VSigReference.mq5 ${names/%/.ex5} >ea-manifest.sha256

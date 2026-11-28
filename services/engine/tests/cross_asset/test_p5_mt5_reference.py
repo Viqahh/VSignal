@@ -19,11 +19,18 @@ from app.cross_asset.errors import (
     CrossAssetDataUnavailable,
     CrossAssetProviderNotConfigured,
 )
-from app.cross_asset.mt5_reference import Mt5ReferenceProvider
+from app.cross_asset.mt5_reference import Mt5ReferenceProvider, _check_continuity, _clock_proof
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.scanner.models import eligible_scanner_universe
 
 BASE = (int(datetime.now(UTC).timestamp()) // 900 - 4) * 900
+ALL_WEEK = "".join(f"{day}:0-86400;" for day in range(7))
+PRODUCT = {
+    "symbol": "XAUUSD.m", "product_kind": "SPOT_METAL", "evidence_id": "broker-spec-001",
+    "description": "Gold spot", "currency_base": "XAU", "currency_profit": "USD",
+    "contract_size": "100.00000000", "tick_size": "0.01000000", "digits": 2,
+    "trade_calc_mode": 0, "quote_basis": "BID",
+}
 
 
 @pytest.fixture
@@ -38,6 +45,17 @@ def configured(monkeypatch, tmp_path):
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SERVER", "Reference-Demo")
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_LOGIN", "12345")
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SYMBOLS", '{"XAUUSD":"XAUUSD.m"}')
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF", json.dumps({"XAUUSD": PRODUCT}))
+    now = int(datetime.now(UTC).timestamp())
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_CLOCK_PROOF", json.dumps([
+        {"utc_start": now - 30 * 86400, "offset_seconds": 7200,
+         "evidence_id": "broker-clock-1"},
+    ]))
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SESSION_PROOF", json.dumps({
+        "XAUUSD.m": {"sessions": ALL_WEEK,
+                     "valid_from": now - 30 * 86400,
+                     "valid_until": now + 86400, "evidence_id": "broker-session-1"},
+    }))
     return files
 
 
@@ -48,7 +66,9 @@ def write_page(files, *, bars=None, **changes):
         "instrument": "XAUUSD", "symbol": "XAUUSD.m", "timeframe": "M15",
         "read_utc_epoch": now, "broker_epoch": now + 7200,
         "quote_basis": "BID", "currency_base": "XAU", "currency_profit": "USD",
-        "sessions": "", "bars": bars or [
+        "description": "Gold spot", "contract_size": "100.00000000",
+        "tick_size": "0.01000000", "digits": 2, "trade_calc_mode": 0,
+        "sessions": ALL_WEEK, "bars": bars or [
             {"time": BASE + 900 * index + 7200,
              "open": "10", "high": "11", "low": "9", "close": "10.5"}
             for index in range(2)
@@ -85,6 +105,15 @@ def test_wrong_identity_or_offset_fails_closed(configured, changes):
         fetch()
 
 
+def test_product_identity_requires_reviewed_exact_spec(configured, monkeypatch):
+    write_page(configured, contract_size="1.00000000")
+    with pytest.raises(CrossAssetDataInvalid, match="specifications changed"):
+        fetch()
+    monkeypatch.delenv("VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF")
+    with pytest.raises(CrossAssetProviderNotConfigured, match="PRODUCT_PROOF"):
+        fetch()
+
+
 def test_stale_export_fails_closed(configured):
     path = write_page(configured, read_utc_epoch=1)
     os.utime(path, (1, 1))
@@ -106,7 +135,7 @@ def test_duplicate_and_unverified_gap_fail_closed(configured):
     with pytest.raises(CrossAssetDataInvalid):
         fetch()
     write_page(configured, bars=[row, {**row, "time": row["time"] + 3600}])
-    with pytest.raises(CrossAssetDataInvalid, match="unverified session gap"):
+    with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
         fetch()
 
 
@@ -132,10 +161,53 @@ def test_cache_gap_rejection_rolls_back_new_bars(configured):
         for index in (3,)
     ]
     write_page(configured, bars=later)
-    with pytest.raises(CrossAssetDataInvalid, match="cached history has an unverified gap"):
+    with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
         fetch()
     with sqlite3.connect(configured.parents[1] / "reference-cache.sqlite3") as db:
         assert db.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 2
+
+
+def test_changed_broker_proof_cannot_mix_cached_history(configured, monkeypatch):
+    write_page(configured)
+    assert len(fetch()) == 2
+    changed = {**PRODUCT, "evidence_id": "broker-spec-002"}
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF", json.dumps({"XAUUSD": changed}))
+    with pytest.raises(CrossAssetDataInvalid, match="proof changed"):
+        fetch()
+
+
+def test_verified_weekend_closure_and_unexpected_gap():
+    friday = int(datetime(2026, 11, 27, 21, tzinfo=UTC).timestamp())
+    monday = int(datetime(2026, 11, 30, 0, tzinfo=UTC).timestamp())
+    def bar(epoch):
+        return CrossAssetCandle(
+            provider=CrossAssetProviderId.MT5_REFERENCE, instrument="XAUUSD",
+            asset_class="METAL", timeframe="H1",
+            open_time=datetime.fromtimestamp(epoch, UTC), open="10", high="11",
+            low="9", close="10", volume=None, is_closed=True,
+            source_symbol="XAUUSD.m", quote_basis="BID",
+        )
+    proof = ({"valid_from": friday, "valid_until": monday + 86400},
+             [(day * 86400, day * 86400 + 22 * 3600) for day in range(1, 6)])
+    _check_continuity((bar(friday), bar(monday)), proof, lambda _epoch: 0)
+    with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
+        _check_continuity((bar(friday - 3600), bar(friday + 3600)), proof,
+                          lambda _epoch: 0)
+
+
+def test_ambiguous_dst_local_hour_is_refused(monkeypatch):
+    transition = int(datetime(2026, 10, 25, 1, tzinfo=UTC).timestamp())
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_CLOCK_PROOF", json.dumps([
+        {"utc_start": transition - 90 * 86400, "offset_seconds": 10800,
+         "evidence_id": "broker-summer-001"},
+        {"utc_start": transition, "offset_seconds": 7200,
+         "evidence_id": "broker-winter-001"},
+    ]))
+    read = transition + 86400
+    _, utc_of = _clock_proof(read, read + 7200)
+    ambiguous = int(datetime(2026, 10, 25, 3, 30, tzinfo=UTC).timestamp())
+    with pytest.raises(CrossAssetDataInvalid, match="ambiguous"):
+        utc_of(ambiguous)
 
 
 def test_missing_export_and_daily_are_unavailable(configured):

@@ -65,7 +65,7 @@ void DrawSignals(const long chart, const string &rows[])
          || (part[1] != "M15" && part[1] != "H1")) continue;
       Arrow(chart, "S"+part[1]+part[0], (datetime)(opened+BrokerUtcOffsetSeconds), price,
             buy ? 233 : 234, buy ? clrLime : clrRed, buy, part[1],
-            "Victory AI · SINYAL "+part[1]+" "+part[2]+" (bukan order)");
+            "Victory AI · SIGNAL "+part[1]+" "+part[2]+" (not an order)");
    }
 }
 

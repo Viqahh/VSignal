@@ -30,6 +30,19 @@ branch or turn on order or notification sending.
 `VSIGNAL_MT5_REFERENCE_FILES` (that terminal's `MQL5/Files` path),
 `VSIGNAL_MT5_REFERENCE_SERVER`, `VSIGNAL_MT5_REFERENCE_LOGIN`, and
 `VSIGNAL_MT5_REFERENCE_SYMBOLS` (JSON canonical ID to exact broker name).
+`VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF` must include a reviewed exact product
+specification for every mapped instrument. The engine compares each export's
+description, currencies, contract size, tick size, digits, calculation mode and
+Bid/Last basis with that proof. Product kind must match the canonical market,
+so a cash-index CFD cannot silently stand in for a cash index.
+`VSIGNAL_MT5_REFERENCE_CLOCK_PROOF` records reviewed UTC transition instants,
+offsets and evidence IDs back through the earliest requested bar. The current
+terminal clock must agree with it, and a broker-local time with two possible
+UTC meanings is refused. `VSIGNAL_MT5_REFERENCE_SESSION_PROOF` records each
+symbol's reviewed weekly session string, validity window and evidence ID. It
+must match the EA's export; only missing bars wholly inside a proven closed
+session and evidence window can be accepted. Holiday gaps and changed schedules
+remain unavailable until independently evidenced.
 Place `VSignalReferenceOnly.marker` in that terminal's `MQL5/Files` directory only after IT has
 verified it is dedicated to reference data. The engine and web BFF use the same
 `VSIGNAL_SERVICE_API_TOKEN`; the web BFF uses `VSIGNAL_ENGINE_BASE_URL`.

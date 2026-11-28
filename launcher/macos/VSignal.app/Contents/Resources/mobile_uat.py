@@ -539,7 +539,7 @@ def status() -> dict:
     start, end = (datetime.fromisoformat(entry[key]) for key in ("valid_from_utc", "deadline_utc"))
     now = rs.now_utc()
     opened = start <= now < end
-    what = ("satu pesan uji" if entry.get("max_messages", 1) == 1 and not entry.get("kinds")
+    what = ("one test message" if entry.get("max_messages", 1) == 1 and not entry.get("kinds")
             else f"up to {entry['max_messages']} alerts")
     return {"active": True, "open": opened, "scope": entry.get("scope"),
             "account_masked": entry.get("account_masked"), "deadline_utc": entry["deadline_utc"],

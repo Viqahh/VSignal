@@ -6,6 +6,7 @@ const ENUM_TIMEFRAMES PERIODS[6] = {PERIOD_M1,PERIOD_M5,PERIOD_M15,PERIOD_M30,PE
 const string PERIOD_NAMES[6] = {"M1","M5","M15","M30","H1","H4"};
 string names[32], broker_symbols[32];
 int market_count = 0, cursor = 0;
+datetime last_backfill[192];
 long approved_login = 0;
 string approved_server = "";
 
@@ -99,8 +100,11 @@ void ExportPage(const int market,const int period)
    long mode=SymbolInfoInteger(symbol,SYMBOL_CHART_MODE);
    if(mode!=SYMBOL_CHART_MODE_BID && mode!=SYMBOL_CHART_MODE_LAST) return;
    MqlRates bars[];
-   int count=CopyRates(symbol,PERIODS[period],1,121,bars);
-   if(count<1 || count>121) return;
+   int slot=market*6+period;
+   bool backfill=last_backfill[slot]==0 || TimeGMT()-last_backfill[slot]>=900;
+   int requested=backfill ? 121 : 3;
+   int count=CopyRates(symbol,PERIODS[period],1,requested,bars);
+   if(count<1 || count>requested) return;
    string payload="{\"schema\":1,\"login\":\""+IntegerToString(approved_login)
       +"\",\"server\":\""+approved_server+"\",\"instrument\":\""+canonical
       +"\",\"symbol\":\""+symbol+"\",\"timeframe\":\""+PERIOD_NAMES[period]
@@ -134,6 +138,7 @@ void ExportPage(const int market,const int period)
    FileClose(file);
    if(written!=StringLen(payload)) { FileDelete(temporary); return; }
    if(!FileMove(temporary,0,target,FILE_REWRITE)) FileDelete(temporary);
+   else if(backfill) last_backfill[slot]=TimeGMT();
 }
 
 int OnInit()
