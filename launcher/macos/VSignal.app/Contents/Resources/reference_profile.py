@@ -32,18 +32,24 @@ exec "$root/launch-reference.command"
     return app
 
 
-def prepare(source: Path, expert: Path, root: Path, support: Path) -> Path:
+def prepare(source: Path, expert: Path, root: Path, support: Path,
+            wine_template: Path) -> Path:
     if root.exists() or root.is_symlink():
         raise Refused("reference terminal already exists")
     if not root.is_absolute() or root.parent != support.parent:
         raise Refused("reference terminal must be a separate support sibling")
     if any(not (source / name).is_file() for name in PROGRAMS) or not expert.is_file():
         raise Refused("MT5 program files or compiled reference EA are missing")
+    if (not (wine_template / "vsignal-compiler-only.marker").is_file()
+        or not (wine_template / "prefix/drive_c/windows").is_dir()
+        or (wine_template / "terminal64.exe").exists()
+        or any((wine_template / "prefix").rglob("accounts.dat"))):
+        raise Refused("a compiler-only Wine prefix is required")
     folders = (root, root / "terminal", root / "home", root / "tmp",
-               root / "wine-prefix", root / "terminal/MQL5/Experts",
-               root / "terminal/MQL5/Files", root / "wine-prefix/drive_c")
+               root / "terminal/MQL5/Experts", root / "terminal/MQL5/Files")
     for folder in folders:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    shutil.copytree(wine_template / "prefix", root / "wine-prefix", symlinks=True)
     for name in PROGRAMS:
         shutil.copy2(source / name, root / "terminal" / name)
     shutil.copy2(expert, root / "terminal/MQL5/Experts/VSignalReference.ex5")
@@ -77,10 +83,11 @@ def main() -> int:
     parser.add_argument("--from", dest="source", type=Path, required=True)
     parser.add_argument("--expert", type=Path, required=True)
     parser.add_argument("--support", type=Path, required=True)
+    parser.add_argument("--wine-template", type=Path, required=True)
     args = parser.parse_args()
     root = args.support.parent / "VSignal-Reference-MT5"
     try:
-        prepare(args.source, args.expert, root, args.support)
+        prepare(args.source, args.expert, root, args.support, args.wine_template)
     except (OSError, Refused) as exc:
         print(json.dumps({"refused": str(exc)}))
         return 2

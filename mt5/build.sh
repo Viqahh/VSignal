@@ -5,6 +5,7 @@ set -euo pipefail
 here="${0:A:h}" scratch="${1:A}" editor="$2"
 wine='/Applications/MetaTrader 5.app/Contents/SharedSupport/wine/bin/wine'
 mkdir -p "$scratch/home" "$scratch/prefix"
+rm -f "$scratch/vsignal-compiler-only.marker"
 cp "$editor" "$scratch/MetaEditor64.exe"
 print -r -- '(version 1)(allow default)(deny network-outbound (remote ip))(deny network-bind (local ip))' >"$scratch/deny.sb"
 cd "$scratch"
@@ -32,3 +33,4 @@ names=(VSignal VSignalTrader VSignalNotifier VSignalCandles VSignalReference)
 for name in $names; do cp "$name.ex5" "$here/$name.ex5"; done
 cd "$here"
 shasum -a 256 VSigDemoBridge.mq5 VSignalHub.mqh VSignalMarks.mqh VSigGoldAutoSnapshot.mq5 VSigReference.mq5 ${names/%/.ex5} >ea-manifest.sha256
+print -r -- 'MetaEditor-only Wine prefix; no terminal or broker account was opened.' >"$scratch/vsignal-compiler-only.marker"
