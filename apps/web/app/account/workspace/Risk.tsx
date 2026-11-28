@@ -190,5 +190,5 @@ export function LimitsPanel({ execution }: { execution: Execution }) {
 
 export function ExecutionBadge({ execution }: { execution: Execution }) {
   const state = executionState(execution);
-  return <Badge kind={execution.kill_switch && state !== "OFF" ? "bad" : badge(state)}>Eksekusi: {label(state)}</Badge>;
+  return <Badge kind={execution.kill_switch && state !== "OFF" ? "bad" : badge(state)}>Execution: {label(state)}</Badge>;
 }
