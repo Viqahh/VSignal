@@ -93,7 +93,7 @@ def get_reference_health() -> dict:
                 markets[instrument][timeframe] = {
                     "status": (
                         "AVAILABLE" if age <= INTRADAY_ACTIVE_MAX_AGE[timeframe]
-                        else "STALE_OR_CLOSED"
+                        else "SCHEDULED_CLOSURE"
                     ),
                     "latest_closed_open": latest.isoformat(),
                 }

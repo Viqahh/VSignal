@@ -83,11 +83,14 @@ def _clock_proof(read_utc: int, broker_epoch: int):
     return offset_at, utc_of
 
 
-def _session_proof(symbol: str, exported: str, read_utc: int):
+def _session_proof(symbol: str, exported: str, quote_exported: str, read_utc: int):
     proof = _proof("VSIGNAL_MT5_REFERENCE_SESSION_PROOF")
     item = proof.get(symbol) if isinstance(proof, dict) else None
     if (not isinstance(item, dict) or not isinstance(exported, str)
-        or len(exported) > 4096 or item.get("sessions") != exported
+        or not isinstance(quote_exported, str)
+        or len(exported) > 4096 or len(quote_exported) > 4096
+        or item.get("sessions") != exported
+        or item.get("quote_sessions") != quote_exported
         or type(item.get("valid_from")) is not int
         or type(item.get("valid_until")) is not int
         or not item["valid_from"] < read_utc < item["valid_until"]
@@ -95,7 +98,7 @@ def _session_proof(symbol: str, exported: str, read_utc: int):
         or not re.fullmatch(r"[A-Za-z0-9._-]{8,80}", item["evidence_id"])):
         raise CrossAssetProviderNotConfigured("broker session evidence is missing or changed")
     sessions = []
-    for part in exported.split(";"):
+    for part in (exported + quote_exported).split(";"):
         if not part:
             continue
         match = re.fullmatch(r"([0-6]):([0-9]+)-([0-9]+)", part)
@@ -105,7 +108,7 @@ def _session_proof(symbol: str, exported: str, read_utc: int):
         if start >= 86400 or end > 86400 or start == end:
             raise CrossAssetDataInvalid("invalid broker trading session")
         sessions.append((day * 86400 + start, day * 86400 + end + (86400 if end < start else 0)))
-    if not sessions:
+    if not quote_exported or not sessions:
         raise CrossAssetDataInvalid("broker trading sessions are unavailable")
     return item, sessions
 
@@ -245,7 +248,9 @@ class Mt5ReferenceProvider:
             or abs(stat.st_mtime - read_utc) > 15):
             raise CrossAssetDataUnavailable("MT5 reference clock or export is stale")
         offset_at, utc_of = _clock_proof(read_utc, broker_epoch)
-        session_proof = _session_proof(symbol, page.get("sessions"), read_utc)
+        session_proof = _session_proof(
+            symbol, page.get("sessions"), page.get("quote_sessions"), read_utc,
+        )
         basis = page.get("quote_basis")
         if basis not in ("BID", "LAST"):
             raise CrossAssetDataInvalid("MT5 chart price basis is unknown")
@@ -281,6 +286,13 @@ class Mt5ReferenceProvider:
             if candles[-1].open_time.timestamp() + interval_seconds(timeframe) > read_utc + 5:
                 raise CrossAssetDataInvalid("MT5 reference export contains an unfinished bar")
             _check_continuity(candles, session_proof, offset_at)
+            interval = interval_seconds(timeframe)
+            expected = utc_of((broker_epoch // interval - 1) * interval)
+            if expected >= int(candles[-1].open_time.timestamp()) + interval:
+                boundary = candles[-1].model_copy(update={
+                    "open_time": datetime.fromtimestamp(expected + interval, UTC),
+                })
+                _check_continuity((candles[-1], boundary), session_proof, offset_at)
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             raise CrossAssetDataInvalid("MT5 returned invalid candle history") from exc
         return self._remember(

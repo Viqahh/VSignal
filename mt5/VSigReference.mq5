@@ -78,14 +78,16 @@ bool Configured()
       && !MQLInfoInteger(MQL_TESTER) && !MQLInfoInteger(MQL_OPTIMIZATION);
 }
 
-string Sessions(const string symbol)
+string Sessions(const string symbol,const bool quotes)
 {
    string result="";
    for(int day=0;day<7;day++)
       for(uint index=0;index<10;index++)
       {
          datetime from=0,to=0;
-         if(!SymbolInfoSessionTrade(symbol,(ENUM_DAY_OF_WEEK)day,index,from,to)) break;
+         bool found=quotes ? SymbolInfoSessionQuote(symbol,(ENUM_DAY_OF_WEEK)day,index,from,to)
+                           : SymbolInfoSessionTrade(symbol,(ENUM_DAY_OF_WEEK)day,index,from,to);
+         if(!found) break;
          result+=IntegerToString(day)+":"+IntegerToString((long)from)+"-"
             +IntegerToString((long)to)+";";
       }
@@ -118,7 +120,8 @@ void ExportPage(const int market,const int period)
       +"\",\"tick_size\":\""+DoubleToString(SymbolInfoDouble(symbol,SYMBOL_TRADE_TICK_SIZE),8)
       +"\",\"digits\":"+IntegerToString(SymbolInfoInteger(symbol,SYMBOL_DIGITS))
       +",\"trade_calc_mode\":"+IntegerToString(SymbolInfoInteger(symbol,SYMBOL_TRADE_CALC_MODE))
-      +",\"sessions\":\""+Sessions(symbol)+"\",\"bars\":[";
+      +",\"sessions\":\""+Sessions(symbol,false)
+      +"\",\"quote_sessions\":\""+Sessions(symbol,true)+"\",\"bars\":[";
    for(int i=0;i<count;i++)
    {
       if(i>0) payload+=",";

@@ -19,7 +19,12 @@ from app.cross_asset.errors import (
     CrossAssetDataUnavailable,
     CrossAssetProviderNotConfigured,
 )
-from app.cross_asset.mt5_reference import Mt5ReferenceProvider, _check_continuity, _clock_proof
+from app.cross_asset.mt5_reference import (
+    Mt5ReferenceProvider,
+    _check_continuity,
+    _clock_proof,
+    _session_proof,
+)
 from app.cross_asset.providers import CrossAssetCandle, CrossAssetProviderId
 from app.scanner.models import eligible_scanner_universe
 
@@ -52,7 +57,7 @@ def configured(monkeypatch, tmp_path):
          "evidence_id": "broker-clock-1"},
     ]))
     monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SESSION_PROOF", json.dumps({
-        "XAUUSD.m": {"sessions": ALL_WEEK,
+        "XAUUSD.m": {"sessions": ALL_WEEK, "quote_sessions": ALL_WEEK,
                      "valid_from": now - 30 * 86400,
                      "valid_until": now + 86400, "evidence_id": "broker-session-1"},
     }))
@@ -68,10 +73,10 @@ def write_page(files, *, bars=None, **changes):
         "quote_basis": "BID", "currency_base": "XAU", "currency_profit": "USD",
         "description": "Gold spot", "contract_size": "100.00000000",
         "tick_size": "0.01000000", "digits": 2, "trade_calc_mode": 0,
-        "sessions": ALL_WEEK, "bars": bars or [
+        "sessions": ALL_WEEK, "quote_sessions": ALL_WEEK, "bars": bars or [
             {"time": BASE + 900 * index + 7200,
              "open": "10", "high": "11", "low": "9", "close": "10.5"}
-            for index in range(2)
+            for index in (2, 3)
         ],
     }
     page.update(changes)
@@ -90,7 +95,7 @@ def test_file_feed_normalizes_broker_time_and_preserves_identity(configured):
     write_page(configured)
     candles = fetch()
     assert [bar.open_time for bar in candles] == [
-        datetime.fromtimestamp(BASE + 900 * index, UTC) for index in range(2)
+        datetime.fromtimestamp(BASE + 900 * index, UTC) for index in (2, 3)
     ]
     assert all(bar.source_symbol == "XAUUSD.m" and bar.quote_basis == "BID" for bar in candles)
 
@@ -121,6 +126,17 @@ def test_stale_export_fails_closed(configured):
         fetch()
 
 
+def test_open_session_without_latest_closed_bar_is_stale(configured):
+    older = [
+        {"time": BASE + 900 * index + 7200,
+         "open": "10", "high": "11", "low": "9", "close": "10.5"}
+        for index in (0, 1)
+    ]
+    write_page(configured, bars=older)
+    with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
+        fetch()
+
+
 def test_unfinished_bar_is_rejected(configured):
     row = {"time": int(datetime.now(UTC).timestamp()) + 7200,
            "open": "10", "high": "11", "low": "9", "close": "10"}
@@ -145,7 +161,7 @@ def test_changed_overlap_is_rejected_without_replacing_cached_bar(configured):
     changed = [
         {"time": BASE + 900 * index + 7200,
          "open": "10", "high": "11", "low": "9", "close": "10.6"}
-        for index in range(2)
+        for index in (2, 3)
     ]
     write_page(configured, bars=changed)
     with pytest.raises(CrossAssetDataInvalid, match="overlap conflict"):
@@ -155,14 +171,21 @@ def test_changed_overlap_is_rejected_without_replacing_cached_bar(configured):
 def test_cache_gap_rejection_rolls_back_new_bars(configured):
     write_page(configured)
     assert len(fetch()) == 2
-    later = [
-        {"time": BASE + 900 * index + 7200,
-         "open": "10", "high": "11", "low": "9", "close": "10.5"}
-        for index in (3,)
-    ]
-    write_page(configured, bars=later)
+    later = tuple(CrossAssetCandle(
+        provider=CrossAssetProviderId.MT5_REFERENCE, instrument="XAUUSD",
+        asset_class="METAL", timeframe="M15",
+        open_time=datetime.fromtimestamp(BASE + 900 * index, UTC),
+        open="10", high="11", low="9", close="10.5", volume=None,
+        is_closed=True, source_symbol="XAUUSD.m", quote_basis="BID",
+    ) for index in (5, 6))
+    now = int(datetime.now(UTC).timestamp())
+    offset_at, _ = _clock_proof(now, now + 7200)
     with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
-        fetch()
+        Mt5ReferenceProvider._remember(
+            later, login="12345", server="Reference-Demo", limit=120,
+            session_proof=_session_proof("XAUUSD.m", ALL_WEEK, ALL_WEEK, now),
+            offset_at=offset_at,
+        )
     with sqlite3.connect(configured.parents[1] / "reference-cache.sqlite3") as db:
         assert db.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 2
 

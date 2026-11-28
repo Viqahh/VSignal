@@ -39,9 +39,9 @@ so a cash-index CFD cannot silently stand in for a cash index.
 offsets and evidence IDs back through the earliest requested bar. The current
 terminal clock must agree with it, and a broker-local time with two possible
 UTC meanings is refused. `VSIGNAL_MT5_REFERENCE_SESSION_PROOF` records each
-symbol's reviewed weekly session string, validity window and evidence ID. It
-must match the EA's export; only missing bars wholly inside a proven closed
-session and evidence window can be accepted. Holiday gaps and changed schedules
+symbol's reviewed weekly trading and quote session strings, validity window
+and evidence ID. Both must match the EA's export; only missing bars wholly
+outside both sessions and inside the evidence window can be accepted. Holiday gaps and changed schedules
 remain unavailable until independently evidenced.
 Place `VSignalReferenceOnly.marker` in that terminal's `MQL5/Files` directory only after IT has
 verified it is dedicated to reference data. The engine and web BFF use the same
