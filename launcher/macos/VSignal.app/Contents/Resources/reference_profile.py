@@ -5,10 +5,31 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import plistlib
 import shutil
 from pathlib import Path
 
 from broker_profile import PROGRAMS, WINE, Refused, private
+
+
+def create_app(root: Path) -> Path:
+    """Give the isolated profile its own GUI entry, without using Terminal.app."""
+    app = root / "ReferenceTerminal.app"
+    macos = app / "Contents/MacOS"
+    macos.mkdir(mode=0o700, parents=True, exist_ok=False)
+    info = {
+        "CFBundleIdentifier": "com.vsignal.reference-mt5",
+        "CFBundleName": "Victory AI Reference MT5",
+        "CFBundleExecutable": "ReferenceTerminal",
+        "CFBundlePackageType": "APPL",
+    }
+    private(app / "Contents/Info.plist", plistlib.dumps(info).decode())
+    private(macos / "ReferenceTerminal", '''#!/bin/zsh
+set -euo pipefail
+root="${0:A:h:h:h:h}"
+exec "$root/launch-reference.command"
+''', 0o700)
+    return app
 
 
 def prepare(source: Path, expert: Path, root: Path, support: Path) -> Path:
@@ -47,6 +68,7 @@ exec env -i HOME="$root/home" TMPDIR="$root/tmp" WINEPREFIX="$root/wine-prefix" 
   WINEDEBUG=-all LANG=C PATH=/usr/bin:/bin sandbox-exec -f "$root/sandbox.sb" \\
   "{WINE}" "$root/terminal/terminal64.exe" /portable '/config:C:\\vsignal-reference.ini'
 ''', 0o700)
+    create_app(root)
     return root
 
 

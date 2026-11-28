@@ -30,3 +30,6 @@ def test_reference_profile_is_isolated_and_starts_without_trading(tmp_path):
     assert "Login=" not in startup and "Password=" not in startup
     sandbox = (root / "sandbox.sb").read_text()
     assert str(support) in sandbox and "deny file-read" in sandbox
+    app = root / "ReferenceTerminal.app"
+    assert (app / "Contents/MacOS/ReferenceTerminal").stat().st_mode & 0o111
+    assert "com.vsignal.reference-mt5" in (app / "Contents/Info.plist").read_text()
