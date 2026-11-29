@@ -49,7 +49,7 @@ def _policy(user_id: str) -> dict:
         raise windows_session.Refused("owner notification policy is invalid")
     now = datetime.now(UTC)
     book = windows_session._book(now)
-    device = windows_session._device(Store(config.database()), user_id, now)
+    device = _enrolled_device(user_id)
     if (value["device_id"], value["account_binding"], value["account_masked"],
         value["server"]) != (device, book.account_binding, book.login_masked, book.server):
         raise windows_session.Refused("notification policy differs from the bound account")
@@ -60,6 +60,21 @@ def _policy(user_id: str) -> dict:
     except (TypeError, ValueError) as exc:
         raise windows_session.Refused("notification policy is expired") from exc
     return value
+
+
+def _enrolled_device(user_id: str) -> str:
+    """Build verification runs with the agent stopped; enrollment must still be exact."""
+    from mt5.vsignal_agent import device_fingerprint
+
+    device = device_fingerprint()
+    with Store(config.database()).open() as db:
+        count = db.execute(
+            "SELECT COUNT(*) FROM agents WHERE user_id=? AND device_id=? AND revoked=0",
+            (user_id, device),
+        ).fetchone()[0]
+    if count != 1:
+        raise windows_session.Refused("notification host enrollment changed")
+    return device
 
 
 def policy_for_review(review: str) -> str:

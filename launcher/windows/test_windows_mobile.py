@@ -171,9 +171,7 @@ def test_capability_policy_requires_exact_bound_account_and_current_window(tmp_p
     path.write_text(json.dumps(policy))
     monkeypatch.setattr(windows_session, "_workspace", lambda account: workspace)
     monkeypatch.setattr(windows_session, "_book", lambda now: book)
-    monkeypatch.setattr(windows_session, "_device", lambda store, account, now: "device-abcdef")
-    monkeypatch.setattr(windows_mobile, "Store", lambda database: object())
-    monkeypatch.setattr(windows_mobile.config, "database", lambda: tmp_path / "platform.db")
+    monkeypatch.setattr(windows_mobile, "_enrolled_device", lambda account: "device-abcdef")
     assert windows_mobile._policy(user)["review_id"] == "mobile-review-001"
     book.server = "Different-Demo"
     with pytest.raises(windows_session.Refused, match="bound account"):
@@ -213,3 +211,20 @@ def test_corrupt_record_recovery_removes_orphan_grants(tmp_path, monkeypatch):
         state / windows_mobile.RECORD, root / user / mobile_grant.NAME,
         agent / mobile_grant.NAME, agent / "mobile-id",
         files / "VSignalDemoMobileAlert.txt"))
+
+
+def test_build_verifies_enrollment_without_requiring_stopped_agent_heartbeat(tmp_path, monkeypatch):
+    from mt5 import vsignal_agent
+
+    user = "a" * 32
+    device = "device-abcdef"
+    monkeypatch.setattr(vsignal_agent, "device_fingerprint", lambda: device)
+    monkeypatch.setattr(windows_mobile.config, "database", lambda: tmp_path / "platform.db")
+    class Database:
+        def execute(self, query, values):
+            assert "revoked=0" in query and "last_seen" not in query
+            assert values == (user, device)
+            return SimpleNamespace(fetchone=lambda: (1,))
+    monkeypatch.setattr(windows_mobile, "Store", lambda path: SimpleNamespace(
+        open=lambda: contextlib.nullcontext(Database())))
+    assert windows_mobile._enrolled_device(user) == device
