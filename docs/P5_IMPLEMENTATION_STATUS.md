@@ -1,5 +1,29 @@
 # P5 implementation status — 29 Nov 2026
 
+## 29 Nov Windows owner-session continuation
+
+The existing draft PR now includes an authenticated Windows owner flow in the
+Account page and platform API, reusing the P4X policy, grant, broker and risk
+models. A password recheck binds authorization/start/resume to the selected
+account and one live local host. A separate scheduled cutoff owns a five-second
+lease consumed by the engine, host and EA mirror. Stop and task restart revoke
+grants first; manual Stop disables logon tasks. Monitoring, paused Demo,
+pause/resume/end, emergency stop and policy revocation are implemented. The
+existing Smart Alerts path and notifier worker state are preserved. The default
+release's static send capabilities remain false; Demo resume is refused there.
+The `PrepareAuthorizedDemo` action can derive a private, exact Demo-only build
+after a current owner policy and separate operational approval, without coding;
+it was not run or activated. `terminal_setup.ps1` prepares dedicated manifest-verified portable
+terminals, while `review_broker.py` and JSON templates support broker evidence
+review without source edits. The executable commands are in
+`P5_WINDOWS_INSTALL.md` and status is in `P5_ACCEPTANCE_MATRIX.md`.
+
+Local focused Python/static tests: 14 passed; new Python files passed Ruff;
+web TypeScript and targeted ESLint passed. No GitHub Actions rerun occurred
+while billing is blocked. Native PowerShell parsing, installation and runtime
+behavior remain unverified. Broker historical UTC/DST and session evidence is
+still needed before a genuine MT5 source switch or end-to-end claim.
+
 This is a development handover, **not** a deployment or acceptance report. P5 remains one integrated phase and one planned PR. Released `main` was verified at `81df10c` before the branch was created. Unrelated uncommitted work in the original checkout was preserved in an isolated worktree.
 
 ## Implemented in the branch
@@ -25,7 +49,7 @@ This is a development handover, **not** a deployment or acceptance report. P5 re
 
 1. Obtain actual broker product, clock-transition, trading and quote-session evidence and review its validity windows. Until then the selected reference feed fails closed; D1 remains unavailable. The health route and process-local rate limit are implemented but not Windows-verified.
 2. Verify each approved broker symbol's product identity, price basis, specifications, supported timeframes and source/redistribution rights with company data. The current catalog reports configuration, not live coverage. Dupoin H1 remains UNAVAILABLE until authoritative same-broker history meets the existing 60-bar rule.
-3. The branch now contains a native Windows secure-file layer for the P4X host/workspaces, a private-ACL versioned release installer, DPAPI configuration, interactive Scheduled Tasks, PID-bound graceful shutdown, recovery, backup and rollback scripts, and a manual Windows CI lifecycle job. Mac-targeted tests and source validation pass; PowerShell parsing and native Windows execution remain unverified while GitHub Actions billing prevents job assignment. The Windows package keeps every send gate off and does not provision execution grants. The macOS native Demo-session cutoff UI is not a Windows user flow; a separate Windows owner-session cutoff would be required before any future send-capable build could be enabled.
+3. The Windows implementation and owner-session path described above require native PowerShell and runtime acceptance once a Windows runner or VPS is available. Every send gate remains off. A future send-capable build requires separate owner approval and observed cutoff/EA acceptance.
 4. Complete local Analysis, Signal AI and Scanner checks only after broker UTC/DST and exceptional-session evidence validates the exported history. Render-check the final release, complete Windows static checks and company VPS runtime acceptance. The P4 24-hour soak starts only after VPS deployment, as already gated.
 
 The executable IT procedure is in `docs/P5_WINDOWS_INSTALL.md`; `docs/P5_WINDOWS_HANDOVER.md` records broker and company inputs.

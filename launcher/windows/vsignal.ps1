@@ -1,11 +1,12 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('Install','Configure','Start','Stop','Status','Recover','Backup','Rollback','RunEngine','RunAgent')]
+    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','Start','Stop','Status','Recover','Backup','Rollback','RunEngine','RunAgent','RunCutoff')]
     [string]$Action,
     [Parameter(Mandatory=$true)][string]$Root,
     [string]$Repo = '',
     [string]$Settings = '',
     [string]$Backup = '',
+    [string]$ReviewId = '',
     [string]$Python = 'py -3.12',
     [switch]$RotateSecrets
 )
@@ -20,6 +21,7 @@ $Current = Join-Path $Root 'current.txt'
 $Previous = Join-Path $Root 'previous.txt'
 $EngineTask = 'VictoryAI-Engine'
 $AgentTask = 'VictoryAI-Agent'
+$CutoffTask = 'VictoryAI-Cutoff'
 
 function Assert-NoReparse([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
@@ -88,22 +90,56 @@ function Get-Python([string]$Release) {
 
 function Set-ReleasePath([string]$Release) {
     $env:PYTHONPATH = (Join-Path $Release 'services\engine') + ';' + $Release
+    if ($Release -eq (Join-Path $State 'authorized-demo')) {
+        $base = Get-Release
+        $env:PYTHONPATH += ';' + (Join-Path $base 'services\engine') + ';' + $base
+    }
 }
 
-function Assert-Gates([string]$Release) {
+function Assert-Gates([string]$Release, [switch]$DemoAuthorized) {
     Set-ReleasePath $Release
-    $py = Get-Python $Release
-    $guard = Join-Path $Release 'launcher\macos\VSignal.app\Contents\Resources\send_gates.py'
+    $base = Get-Release
+    $py = Get-Python $base
+    $guard = Join-Path $base 'launcher\macos\VSignal.app\Contents\Resources\send_gates.py'
     $lines = @(& $py $guard $Release)
     if ($LASTEXITCODE -ne 0) { throw 'Static send gates could not be verified.' }
-    foreach ($name in @('DEMO_SEND_AUTHORIZED','MOBILE_SEND_AUTHORIZED',
-            'HOST_DEMO_COMMAND_AUTHORIZED','HOST_MOBILE_SEND_AUTHORIZED')) {
+    if ($DemoAuthorized) {
+        foreach ($name in @('DEMO_SEND_AUTHORIZED','HOST_DEMO_COMMAND_AUTHORIZED')) {
+            if ($lines -notcontains "$name=True") { throw "$name is not in the reviewed Demo build." }
+        }
+    }
+    $off = @('MOBILE_SEND_AUTHORIZED','HOST_MOBILE_SEND_AUTHORIZED')
+    if (-not $DemoAuthorized) { $off += @('DEMO_SEND_AUTHORIZED','HOST_DEMO_COMMAND_AUTHORIZED') }
+    foreach ($name in $off) {
         if ($lines -notcontains "$name=False") { throw "$name is not off." }
     }
     foreach ($name in @('DEMO_SMOKE_SEND_REVIEW_ID','DEMO_UAT_SEND_REVIEW_ID',
             'HOST_DEMO_SMOKE_REVIEW_ID','HOST_DEMO_UAT_REVIEW_ID')) {
         if ($lines -notcontains "$name=''" ) { throw "$name is not empty." }
     }
+}
+
+function Get-Runtime([string]$Release) {
+    $record = Join-Path $State 'authorized-demo.json'
+    if (-not (Test-Path -LiteralPath $record)) {
+        Assert-Gates $Release
+        return $Release
+    }
+    Assert-NoReparse $record
+    Set-ReleasePath $Release
+    $runtime = @(& (Get-Python $Release) (Join-Path $Release 'launcher\windows\authorized_build.py') verify $Release $State)
+    if ($LASTEXITCODE -ne 0 -or $runtime.Count -ne 1 -or
+        [IO.Path]::GetFullPath($runtime[0]) -ne (Join-Path $State 'authorized-demo')) {
+        throw 'Reviewed Demo build or owner policy is invalid.'
+    }
+    Assert-Gates $runtime[0] -DemoAuthorized
+    return $runtime[0]
+}
+
+function Clear-AuthorizedDemo([string]$Release) {
+    Set-ReleasePath $Release
+    & (Get-Python $Release) (Join-Path $Release 'launcher\windows\authorized_build.py') clear $Release $State
+    if ($LASTEXITCODE -ne 0) { throw 'Could not clear the reviewed Demo build.' }
 }
 
 function Get-Config([string]$Release) {
@@ -125,6 +161,10 @@ function Assert-SettingsPaths($Config) {
                $Config.agent.state)
     if ($Config.environment.VSIGNAL_MT5_REFERENCE_CACHE) {
         $paths += $Config.environment.VSIGNAL_MT5_REFERENCE_CACHE
+    }
+    if ($Config.environment.VSIGNAL_WINDOWS_SESSIONS -eq 'true') {
+        $paths += $Config.environment.VSIGNAL_WINDOWS_POLICY_TEMPLATE
+        Assert-NoReparse $Config.environment.VSIGNAL_WINDOWS_POLICY_TEMPLATE
     }
     foreach ($path in $paths) {
         $full = [IO.Path]::GetFullPath([string]$path)
@@ -155,6 +195,29 @@ function Set-Environment($Config) {
         if ($value -isnot [string]) { $value = ConvertTo-Json $value -Compress -Depth 30 }
         Set-Item -Path ('Env:' + $property.Name) -Value $value
     }
+    $env:VSIGNAL_WINDOWS_AGENT_STATE = [string]$Config.agent.state
+    $env:VSIGNAL_WINDOWS_HOST_FILES = [string]$Config.agent.mt5_files
+    $env:VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT = Join-Path $State 'cutoff.heartbeat'
+}
+
+function Revoke-WindowsSessions([string]$Release) {
+    $file = Join-Path $State 'settings.json'
+    if (-not (Test-Path -LiteralPath $file)) { return }
+    Assert-NoReparse $file
+    $config = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+    $prefix = $State.TrimEnd('\') + '\'
+    foreach ($path in @($config.environment.VSIGNAL_PLATFORM_DB,
+                         $config.environment.VSIGNAL_PLATFORM_WORKSPACES,
+                         $config.agent.state)) {
+        if (-not [IO.Path]::GetFullPath([string]$path).StartsWith($prefix,
+                [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Session state path is outside the private state tree.'
+        }
+    }
+    Set-ReleasePath $Release
+    Set-Environment $config
+    & (Get-Python $Release) (Join-Path $Release 'launcher\windows\cutoff_worker.py') revoke $State | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Windows session revocation failed; runtime stop refused.' }
 }
 
 function Save-Pointer([string]$Path, [string]$Commit) {
@@ -182,14 +245,14 @@ function Get-OwnedTask([string]$Name) {
 }
 
 function Assert-TasksStopped {
-    foreach ($name in @($AgentTask,$EngineTask)) {
+    foreach ($name in @($AgentTask,$EngineTask,$CutoffTask)) {
         $task = Get-OwnedTask $name
         if ($task -and $task.State -eq 'Running') { throw "$name is running; stop it first." }
     }
 }
 
 function Remove-Tasks {
-    foreach ($name in @($AgentTask,$EngineTask)) {
+    foreach ($name in @($AgentTask,$EngineTask,$CutoffTask)) {
         if (Get-OwnedTask $name) {
             Unregister-ScheduledTask -TaskName $name -Confirm:$false
         }
@@ -208,6 +271,15 @@ function Register-Worker([string]$Name, [string]$RunAction, [string]$Release) {
 }
 
 function Stop-Workers([string]$Release) {
+    try { Revoke-WindowsSessions $Release }
+    catch {
+        if (Get-OwnedTask $CutoffTask) {
+            Disable-ScheduledTask -TaskName $CutoffTask -ErrorAction SilentlyContinue | Out-Null
+            Stop-ScheduledTask -TaskName $CutoffTask -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath (Join-Path $State 'cutoff.heartbeat') -Force -ErrorAction SilentlyContinue
+        throw 'Session revocation failed. Independent cutoff was stopped; inspect grants before restarting.'
+    }
     $agent = Get-OwnedTask $AgentTask
     if ($agent -and $agent.State -eq 'Running') {
         $settingsFile = Join-Path $State 'settings.json'
@@ -238,11 +310,27 @@ function Stop-Workers([string]$Release) {
     while ((Get-OwnedTask $EngineTask).State -eq 'Running' -and (Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 1
     }
+    $cutoff = Get-OwnedTask $CutoffTask
+    if ($cutoff -and $cutoff.State -eq 'Running') {
+        & (Get-Python $Release) (Join-Path $Release 'launcher\windows\cutoff_worker.py') stop $State
+        if ($LASTEXITCODE -ne 0) { throw 'Cutoff identity was ambiguous; stop refused.' }
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-OwnedTask $CutoffTask).State -eq 'Running' -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 1
+        }
+    }
     Assert-TasksStopped
+    foreach ($name in @($AgentTask,$EngineTask,$CutoffTask)) {
+        if (Get-OwnedTask $name) { Disable-ScheduledTask -TaskName $name | Out-Null }
+    }
 }
 
 switch ($Action) {
     'Install' {
+        if ((Test-Path -LiteralPath (Join-Path $State 'authorized-demo.json')) -or
+            (Test-Path -LiteralPath (Join-Path $State 'authorized-demo'))) {
+            throw 'Stop and clear the reviewed Demo build before installing an upgrade.'
+        }
         if (-not $Repo) { $Repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')) }
         $Repo = [IO.Path]::GetFullPath($Repo)
         if (-not (Test-Path -LiteralPath (Join-Path $Repo '.git'))) { throw 'Repo must be a Git checkout.' }
@@ -317,13 +405,49 @@ switch ($Action) {
         Assert-Gates $release
         Write-Output 'Configuration validated; secrets are protected for this Windows account.'
     }
+    'PrepareAuthorizedDemo' {
+        $release = Get-Release
+        $config = Get-Config $release
+        if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -ne 'true' -or
+            $ReviewId -notmatch '^[A-Za-z0-9._-]{8,64}$') {
+            throw 'Windows sessions and the exact owner review ID are required.'
+        }
+        Assert-TasksStopped
+        Revoke-WindowsSessions $release
+        Assert-Gates $release
+        Set-Environment $config
+        & (Get-Python $release) (Join-Path $release 'launcher\windows\authorized_build.py') prepare $release $State $ReviewId
+        if ($LASTEXITCODE -ne 0) { throw 'Could not derive the reviewed Demo build.' }
+        Get-Runtime $release | Out-Null
+        Write-Output 'Demo-only build prepared from the owner policy. No worker was started.'
+    }
     'Start' {
         $release = Get-Release
         $config = Get-Config $release
-        Assert-Gates $release
+        Set-Environment $config
+        Get-Runtime $release | Out-Null
         if (-not (Test-Path -LiteralPath (Join-Path $State 'service-token.dpapi'))) { throw 'Run Configure first.' }
         Assert-TasksStopped
+        Revoke-WindowsSessions $release
+        Remove-Item -LiteralPath (Join-Path $State 'cutoff.heartbeat') -Force -ErrorAction SilentlyContinue
         Register-Worker $EngineTask 'RunEngine' $release
+        if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -eq 'true') {
+            if (-not $config.agent.enabled) { throw 'Windows sessions require the bound host agent.' }
+            Register-Worker $CutoffTask 'RunCutoff' $release
+            Start-ScheduledTask -TaskName $CutoffTask
+            $healthy = $false
+            for ($attempt=0; $attempt -lt 20; $attempt++) {
+                if ((Get-OwnedTask $CutoffTask).State -eq 'Running' -and
+                    (Test-Path -LiteralPath (Join-Path $State 'cutoff.heartbeat'))) {
+                    $healthy = $true
+                    break
+                }
+                Start-Sleep -Seconds 1
+            }
+            if (-not $healthy) { throw 'Independent cutoff did not become healthy.' }
+        } elseif (Get-OwnedTask $CutoffTask) {
+            Unregister-ScheduledTask -TaskName $CutoffTask -Confirm:$false
+        }
         if ($config.agent.enabled) {
             if (-not (Test-Path -LiteralPath (Join-Path $State 'agent-token.dpapi'))) { throw 'Agent token is missing.' }
             Register-Worker $AgentTask 'RunAgent' $release
@@ -349,21 +473,27 @@ switch ($Action) {
     'Stop' {
         $release = Get-Release
         Stop-Workers $release
+        Clear-AuthorizedDemo $release
         Write-Output 'Workers stopped. MT5 terminal is managed separately in its interactive session.'
     }
     'Status' {
         $release = Get-Release
         $config = Get-Config $release
-        foreach ($name in @($EngineTask,$AgentTask)) {
+        Set-Environment $config
+        $runtime = Get-Runtime $release
+        foreach ($name in @($EngineTask,$AgentTask,$CutoffTask)) {
             $task = Get-OwnedTask $name
             Write-Output "$name : $(if ($task) { $task.State } else { 'NotInstalled' })"
         }
         Write-Output "Source: $($config.environment.VSIGNAL_CROSS_ASSET_SOURCE)"
+        Write-Output "Runtime: $(if ($runtime -eq $release) { 'default' } else { 'reviewed Demo' })"
         Write-Output "Release: $(Split-Path $release -Leaf)"
     }
     'Recover' {
         $release = Get-Release
         Assert-TasksStopped
+        Revoke-WindowsSessions $release
+        Clear-AuthorizedDemo $release
         $config = Get-Config $release
         Set-ReleasePath $release
         if ($config.agent.enabled -and (Test-Path -LiteralPath $config.agent.state)) {
@@ -380,6 +510,8 @@ switch ($Action) {
     'Backup' {
         $release = Get-Release
         Assert-TasksStopped
+        Revoke-WindowsSessions $release
+        Clear-AuthorizedDemo $release
         $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
         $archive = Join-Path (Join-Path $Root 'backups') ("state-$stamp.zip")
         $manifest = Join-Path $State 'backup-release.txt'
@@ -393,6 +525,8 @@ switch ($Action) {
     'Rollback' {
         $release = Get-Release
         Assert-TasksStopped
+        Revoke-WindowsSessions $release
+        Clear-AuthorizedDemo $release
         if (-not $Backup -or -not (Test-Path -LiteralPath $Backup -PathType Leaf)) { throw 'Provide -Backup from this installer.' }
         $expected = (Get-Content -LiteralPath ($Backup + '.sha256') -Raw).Trim()
         if ((Get-FileHash -LiteralPath $Backup -Algorithm SHA256).Hash -ne $expected) { throw 'Backup checksum differs.' }
@@ -420,8 +554,8 @@ switch ($Action) {
     'RunEngine' {
         $release = Get-Release
         $config = Get-Config $release
-        Assert-Gates $release
         Set-Environment $config
+        Get-Runtime $release | Out-Null
         $env:VSIGNAL_SERVICE_API_TOKEN = Read-Secret 'service-token'
         $log = Join-Path $State 'logs\engine.log'
         Rotate-Log $log
@@ -434,11 +568,24 @@ switch ($Action) {
         $release = Get-Release
         $config = Get-Config $release
         if (-not $config.agent.enabled) { throw 'Agent is disabled.' }
-        Assert-Gates $release
         Set-Environment $config
+        Get-Runtime $release | Out-Null
         $env:VSIGNAL_AGENT_TOKEN = Read-Secret 'agent-token'
         $env:VSIGNAL_MT5_CANDLE_UAT = 'LOCAL_READ_ONLY'
         $env:VSIGNAL_MT5_ACCOUNT_UAT = 'LOCAL_READ_ONLY'
+        $ready = $false
+        for ($attempt=0; $attempt -lt 60; $attempt++) {
+            try {
+                $answer = Invoke-WebRequest -Uri 'http://127.0.0.1:8018/health' -UseBasicParsing -TimeoutSec 2
+                if ($answer.StatusCode -eq 200) {
+                    if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -ne 'true') { $ready = $true; break }
+                    & (Get-Python $release) -c 'from app.platform.cutoff_lease import current; raise SystemExit(0 if current() else 1)'
+                    if ($LASTEXITCODE -eq 0) { $ready = $true; break }
+                }
+            } catch {}
+            Start-Sleep -Seconds 1
+        }
+        if (-not $ready) { throw 'Engine or independent cutoff is unavailable.' }
         $args = @('-m','mt5.vsignal_agent','--backend',$config.agent.backend,'run',
                   '--state',$config.agent.state,'--mt5-files',$config.agent.mt5_files,
                   '--timeframe','M15','--timeframe','H1',
@@ -446,10 +593,26 @@ switch ($Action) {
                   '--max-missed-bars',[string]$config.agent.bounds.max_missed_bars,
                   '--max-provider-calls-per-day',[string]$config.agent.bounds.max_provider_calls_per_day,
                   '--log',(Join-Path $State 'logs\agent'))
+        if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -eq 'true') { $args += '--demo-bridge' }
         $log = Join-Path $State 'logs\agent-task.log'
         Rotate-Log $log
         Push-Location $release
         try { & (Get-Python $release) @args *> $log }
+        finally { Pop-Location }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    'RunCutoff' {
+        $release = Get-Release
+        $config = Get-Config $release
+        if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -ne 'true' -or -not $config.agent.enabled) {
+            throw 'Windows session cutoff is not configured.'
+        }
+        Set-ReleasePath $release
+        Set-Environment $config
+        $log = Join-Path $State 'logs\cutoff.log'
+        Rotate-Log $log
+        Push-Location $release
+        try { & (Get-Python $release) (Join-Path $release 'launcher\windows\cutoff_worker.py') run $State *> $log }
         finally { Pop-Location }
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }

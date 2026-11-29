@@ -51,6 +51,8 @@ const ROUTES: Record<string, Route> = {
   "exec-connect": { path: "/exec/connect", method: "POST", body: true },
   "exec-disconnect": { path: "/exec/disconnect", method: "POST" },
   "exec-kill": { path: "/exec/kill", method: "POST", body: true },
+  "windows-authorize": { path: "/exec/windows/authorize", method: "POST", body: true },
+  "windows-session": { path: "/exec/windows/session", method: "POST", body: true },
   "demo-uat-preview": { path: "/exec/demo-uat/preview", method: "GET" },
   "demo-uat-submit": { path: "/exec/demo-uat/submit", method: "POST" },
   "demo-smoke-preview": { path: "/exec/demo-smoke/preview", method: "POST", body: true },

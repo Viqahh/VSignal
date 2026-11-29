@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,7 @@ from app.cross_asset.mt5_reference import (
     Mt5ReferenceProvider,
     configured_reference_symbols,
 )
+from app.local_gold import ApprovedPolicy
 
 
 class InvalidConfig(ValueError):
@@ -30,6 +32,8 @@ ALLOWED_ENV = {
     "VSIGNAL_MT5_REFERENCE_CLOCK_PROOF", "VSIGNAL_MT5_REFERENCE_SESSION_PROOF",
     "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL",
     "VSIGNAL_MT5_DEMO_BINDING", "VSIGNAL_MT5_DEMO_LOGIN",
+    "VSIGNAL_WINDOWS_SESSIONS", "VSIGNAL_WINDOWS_POLICY_TEMPLATE",
+    "VSIGNAL_WINDOWS_NTP_SERVER",
 }
 JSON_ENV = {name for name in ALLOWED_ENV if name.endswith((
     "_SYMBOLS", "_PROOF",
@@ -58,6 +62,8 @@ def validate(document: object, *, live_reference: bool = False) -> dict:
         raise InvalidConfig("company runtime must not be synthetic")
     if values.get("VSIGNAL_PLATFORM_ENABLED") not in ("true", "false"):
         raise InvalidConfig("platform enabled must be explicit")
+    if values.get("VSIGNAL_WINDOWS_SESSIONS", "false") not in ("true", "false"):
+        raise InvalidConfig("Windows sessions must be explicit")
     for name in ("VSIGNAL_PLATFORM_DB", "VSIGNAL_PLATFORM_WORKSPACES"):
         _absolute(values.get(name), name)
     source = values.get("VSIGNAL_CROSS_ASSET_SOURCE", "VENDOR")
@@ -80,6 +86,26 @@ def validate(document: object, *, live_reference: bool = False) -> dict:
         or not re.fullmatch(r"[0-9]{4,16}", values.get("VSIGNAL_MT5_DEMO_LOGIN", ""))
     ):
         raise InvalidConfig("agent account binding is incomplete")
+    if values.get("VSIGNAL_WINDOWS_SESSIONS") == "true":
+        if not agent["enabled"] or values.get("VSIGNAL_PLATFORM_ENABLED") != "true":
+            raise InvalidConfig("Windows sessions require the enabled platform and bound agent")
+        template_path = _absolute(values.get("VSIGNAL_WINDOWS_POLICY_TEMPLATE"), "Windows broker policy template")
+        try:
+            template = json.loads(template_path.read_text())
+            valid_until = datetime.fromisoformat(template.pop("template_valid_until_utc"))
+            now = datetime.now(UTC)
+            if valid_until.utcoffset() != timedelta(0) or valid_until <= now:
+                raise ValueError("broker template expired")
+            ApprovedPolicy.model_validate({**template, "approval_id": "windows-config-check",
+                "host_clock_proof_id": "windows-config-check", "timeframe": "M15",
+                "valid_from_utc": now, "valid_until_utc": now + timedelta(minutes=1)})
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise InvalidConfig("Windows broker policy template is missing, expired or invalid") from exc
+        if (not template.get("source_rights_id") or not template.get("utc_dst_proof_id")
+            or not template.get("quote_policy_id") or template.get("max_spread") is None):
+            raise InvalidConfig("Windows broker policy evidence is missing")
+        if not re.fullmatch(r"[A-Za-z0-9.-]{1,100}", values.get("VSIGNAL_WINDOWS_NTP_SERVER", "")):
+            raise InvalidConfig("Windows NTP source is missing or unsafe")
     url = urlsplit(agent["backend"] if isinstance(agent["backend"], str) else "")
     if (url.scheme != "https" and not (
         url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost", "::1")

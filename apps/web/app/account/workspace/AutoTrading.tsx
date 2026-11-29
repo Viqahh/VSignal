@@ -9,6 +9,7 @@ import {
 } from "../types";
 import { badge, label, text, wib } from "./labels";
 import { Orders } from "./Orders";
+import { WindowsSessions } from "./WindowsSessions";
 import {
   Confirm, danger, Disclosure, Field, Figure, gold, input, Note, Panel, secondary, Segmented, Select, Tabs,
 } from "./parts";
@@ -116,7 +117,9 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
   const daily = (kind: "loss_limit" | "profit_target") => usd ? `$${eff[`daily_${kind}_usd`]}` : `${eff[`daily_${kind}_pct`]}%`;
   const hidden = (home: string) => Object.keys(errors).some((key) => HIDDEN_FIELD_HOME[key] === home);
 
-  const startBlock = execution.kill_switch ? "For a Demo account, start in the Victory AI app. For simulation, release the emergency stop first."
+  const startBlock = execution.kill_switch ? dashboard.windows_session
+    ? "For Demo, use the Windows owner session above. For simulation, release the emergency stop first."
+    : "For a Demo account, start in the Victory AI app. For simulation, release the emergency stop first."
     : settings.mode === "DISABLED" ? "Select an execution mode and save."
       : settings.auto_execute ? "Automatic entries are already active."
         : dirty ? "Save or reset changes first; Start uses saved settings only."
@@ -154,8 +157,9 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
               : "The control stays visible in the top bar; it blocks new entries without closing positions."}
           </p>
           {execution.kill_switch && <p className="w-full text-xs text-secondary-foreground">
-            Settings can still be saved. For Demo Auto Trading, use Start Demo session in the Victory AI app; it releases the stop after you approve.</p>}
-          {execution.kill_switch && !dashboard.switch_blockers?.includes("SESSION_OPEN") && <button type="button" className={secondary} disabled={busy}
+            Settings can still be saved. For Demo Auto Trading, {dashboard.windows_session
+              ? "use the Windows owner session above" : "use Start Demo session in the Victory AI app"}.</p>}
+          {execution.kill_switch && !dashboard.switch_blockers?.includes("SESSION_OPEN") && !dashboard.windows_session?.active && <button type="button" className={secondary} disabled={busy}
             onClick={() => act("exec-kill", { engaged: false },
               "Emergency stop released. Execution remains disabled until you enable it.")}>
             Release for simulation
@@ -164,6 +168,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
       </Panel>
 
       <Connection dashboard={dashboard} busy={busy} act={act} />
+      <WindowsSessions dashboard={dashboard} busy={busy} act={act} />
 
       <form ref={form} id={formId} noValidate className="flex min-w-0 flex-col gap-4" onSubmit={(event) => {
         event.preventDefault();

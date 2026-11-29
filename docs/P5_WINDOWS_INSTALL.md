@@ -43,20 +43,90 @@ private state tree with an explicit owner/SYSTEM/Administrators NTFS ACL,
 installs exact Python pins, runs `pip check`, verifies all static send gates,
 then switches `current.txt`. It never copies an MT5 account, starts a terminal,
 enables a send gate or changes a source selection. Startup registers separate
-interactive Scheduled Tasks for the engine and, if approved and configured,
-the read-only agent. `/health` on loopback must answer before the agent starts.
+interactive Scheduled Tasks for the engine, and when configured, the account
+host and independent cutoff. `/health` and the cutoff lease must answer before
+the agent starts. `Stop` revokes session grants and disables logon tasks; another
+`Start` is explicit. A cutoff task restart revokes the old session before it
+renews the lease.
+
+## Dedicated MT5 installation and owner sessions
+
+Use the broker's interactive installer to install MT5 twice into new writable
+directories outside `Program Files`, for example
+`C:\VictoryAI\terminals\Reference` and `C:\VictoryAI\terminals\P4XHost`.
+Never copy a signed-in terminal or reuse an active trading profile. Launch
+each `terminal64.exe /portable` once, close it, and confirm its own
+`MQL5\Files` and `MQL5\Experts` exist. [MetaTrader's portable-mode
+instructions](https://www.metatrader5.com/en/terminal/help/start_advanced/start)
+describe this data layout and the `/portable` switch.
+
+After `Install`, prepare both stopped terminals with the manifest-verifying
+script. Substitute the broker's exact login, server, symbol, observed UTC
+offset and reviewed commission. Keep the generated account binding private.
+
+```powershell
+$commit = (Get-Content C:\VictoryAI\current.txt -Raw).Trim()
+$release = Join-Path C:\VictoryAI\releases $commit
+$binding = [guid]::NewGuid().ToString('N')
+& "$release\launcher\windows\terminal_setup.ps1" -Role Reference -Release $release -Terminal C:\VictoryAI\terminals\Reference -Login 123456 -Server Broker-Demo -Market 'EURUSD|EURUSD.a','XAUUSD|XAUUSD.a'
+& "$release\launcher\windows\terminal_setup.ps1" -Role Host -Release $release -Terminal C:\VictoryAI\terminals\P4XHost -Login 123456 -Server Broker-Demo -Binding $binding -Symbol XAUUSD.a -UtcOffsetSeconds 3600 -CommissionPerLot '0.00'
+```
+
+Open each terminal with `Start-Process -FilePath
+C:\VictoryAI\terminals\Reference\terminal64.exe -ArgumentList '/portable'`
+(use the P4XHost path for the second). The owner or IT signs into the exact
+approved Demo accounts in MT5; no password enters a script. Attach
+`VSignalReference` to one reference chart and `VSignal` to one P4XHost chart.
+Keep Algo Trading off during installation. Confirm fresh reference pages and
+`VSignalDemoState.json` appear in the respective Files folders. The setup
+script refuses existing Victory AI state, verifies release binaries and
+protects terminal ACLs. Broker credentials and sessions remain separate.
+
+In `settings.review.json`, set `agent.enabled=true`,
+`VSIGNAL_WINDOWS_SESSIONS=true`, and `agent.mt5_files` to the host Files folder.
+Set `VSIGNAL_MT5_DEMO_BINDING` to `$binding` plus the exact
+`VSIGNAL_MT5_DEMO_LOGIN`, `VSIGNAL_MT5_DEMO_SERVER` and
+`VSIGNAL_MT5_DEMO_SYMBOL`. Copy
+`launcher/windows/broker-policy.example.json` into
+`C:\VictoryAI\state\broker-policy.json`; fill the reviewed broker facts,
+rights, quote and UTC/DST evidence IDs, spread bound and a future UTC
+`template_valid_until_utc`. Set `VSIGNAL_WINDOWS_POLICY_TEMPLATE` to this
+absolute path and `VSIGNAL_WINDOWS_NTP_SERVER` to the approved NTP host.
+`Configure` rejects an invalid template. In the authenticated Account page,
+add or select the corresponding broker account, enroll exactly one host agent,
+and supply its account-bound token at `Configure`. The Windows owner session
+panel requires the owner's password for Demo limits, session start and resume.
+Demo starts paused with emergency stop engaged. The default release keeps all
+send capabilities off, so Demo resume refuses. Pause, End, Emergency Stop and
+independent expiry revoke grants without closing broker positions.
+
+Only after separate owner approval for actual Demo sending **and native cutoff
+acceptance**, use the owner policy's exact `review_id` from the Account page to
+derive a private Demo-only runtime. This is an operational step, not a code
+edit; do not run it for P5 development or read-only acceptance:
+
+```powershell
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action Stop -Root C:\VictoryAI
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action PrepareAuthorizedDemo -Root C:\VictoryAI -ReviewId OWNER-YYYYMMDDTHHMMSSZ-REVIEWHEX
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action Start -Root C:\VictoryAI
+```
+
+`PrepareAuthorizedDemo` requires a current owner policy for this exact host,
+account binding, login, server and symbol, plus stopped tasks and no session.
+It copies only the app and MT5 modules into private state, flips the two Demo
+gates there, and verifies every file against the default release. The mobile
+and UAT send gates stay off. Startup rechecks the policy and build digest; it
+does not arm execution. The owner then uses the website to start a short Demo
+session paused and explicitly resume after the broker book reconciles. `Stop`
+revokes grants and deletes the derived build. A missing policy, expired grant,
+lost cutoff lease or missing EA session still refuses a send independently.
 
 ## Read-only terminal and source configuration
 
-Prepare a **new portable** MT5 reference terminal with its own directory,
-Windows user profile and broker login. The owner or IT enters credentials in
-MT5, not a script. Keep Algo Trading off. Copy the manifest-verified
-`mt5/VSignalReference.ex5` to that terminal's `MQL5/Experts`, and create its
-`MQL5/Files/VSignalReference.txt` with `schema=1`, exact `login`, exact `server`
-and approved `market=CANONICAL|BROKER_SYMBOL` lines. Add
-`VSignalReferenceOnly.marker` only after confirming this terminal is separate
-and contains no trading EA or existing worker. Attach the read-only EA to one
-chart. The exporter cannot place orders or send notifications.
+The preparation script above installs the manifest-verified reference EA and
+writes `VSignalReference.txt` with exact login, server and canonical-to-broker
+symbol mapping. The marker is specific to that isolated terminal. The exporter
+cannot place orders or send notifications.
 
 Edit `C:\VictoryAI\settings.review.json` with exact reference terminal and
 `MQL5/Files` paths, a cache path
@@ -97,12 +167,24 @@ broker data rights and the managed website display rights before use. On a
 weekend or exceptional early close, wait for broker evidence or market reopen;
 do not invent a live candle or mark an unexplained gap scheduled.
 
-For a separate P4X observation host, use a separate portable terminal and
-`VSignalHostOnly.marker`. Set `agent.enabled=true` only with the exact account
-binding, server, symbol, state path, terminal files path, bounds and backend in
-the JSON, then configure the account-bound agent token. The script does not
-pass `--demo-bridge`; all order and mobile send constants remain off. No active
-trading terminal may be reused.
+For each mapped reference market, print raw **unapproved** exporter facts:
+
+```powershell
+& "$release\.venv\Scripts\python.exe" "$release\launcher\windows\review_broker.py" C:\VictoryAI\terminals\Reference\MQL5\Files EURUSD M15
+& "$release\.venv\Scripts\python.exe" "$release\launcher\windows\review_broker.py" C:\VictoryAI\terminals\Reference\MQL5\Files XAUUSD M15
+```
+
+Compare exact product fields, observed offset, trade and quote sessions, and
+bar range to the broker's contract specifications, market-hours calendar,
+historical DST notices and exceptional closure notices. Record source URLs or
+documents, reviewer and dates. Fill
+`launcher/windows/broker-evidence.example.json` with the exact exported
+product fields, independently verified historical UTC transition start epochs,
+exact session strings, narrow validity windows and evidence IDs. Copy its
+values into `settings.review.json`; blank example IDs intentionally fail.
+Validate **each** intended market and timeframe while fresh exports exist.
+Only then select `MT5_REFERENCE`. Ambiguous DST hours, unexplained gaps,
+unsupported instruments and unverified timeframes stay unavailable.
 
 ## Shutdown, backup, recovery and rollback
 
@@ -113,7 +195,8 @@ trading terminal may be reused.
 & C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action Start -Root C:\VictoryAI
 ```
 
-`Stop` first verifies the agent's lock PID against its durable state and asks it
+`Stop` first revokes Windows owner grants and the EA session, then verifies the
+agent's lock PID against its durable state and asks it
 to stop between ticks; an ambiguous holder or a stop that does not complete in
 90 seconds is refused for manual inspection. It then requests a PID-bound
 graceful engine shutdown and waits up to 90 seconds.

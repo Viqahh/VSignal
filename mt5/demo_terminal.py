@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.local_gold_mt5_exec import classify_retcode
 from app.platform.alerts import mobile_id_matches
+from app.platform.cutoff_lease import expires_at as cutoff_expires_at
 from app.platform.host_fs import lock, open_private, owned, private_mode
 from app.platform.mobile_grant import NAME as MOBILE_GRANT
 from app.platform.mobile_grant import load as load_mobile_grant
@@ -82,6 +83,8 @@ def session_permits(grant, command: dict, binding: str, now: datetime) -> bool:
     try:
         within_lot = closing or Decimal(str(request.get("volume"))) <= grant.max_lot
     except InvalidOperation:
+        return False
+    if os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT") and cutoff_expires_at(now) is None:
         return False
     return bool(
         command.get("session_id") == grant.session_id
@@ -339,12 +342,14 @@ class TerminalBridge:
         grant = read_session_grant(self.session_path)
         now = datetime.now(UTC)
         path = self.directory / SESSION_FILE
+        lease = cutoff_expires_at(now) if os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT") else None
         if (grant is None or grant.account_binding != self.binding
-                or not grant.valid_from_utc <= now <= grant.valid_until_utc):
+                or not grant.valid_from_utc <= now <= grant.valid_until_utc
+                or (os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT") and lease is None)):
             path.unlink(missing_ok=True)
             return None
         body = (f"session_id={grant.session_id}\r\naccount_binding={grant.account_binding}\r\n"
-                f"expires_epoch={int(grant.valid_until_utc.timestamp())}\r\n"
+                f"expires_epoch={min(int(grant.valid_until_utc.timestamp()), lease) if lease else int(grant.valid_until_utc.timestamp())}\r\n"
                 f"entries={'0' if grant.entries_paused else '1'}\r\n"
                 f"unprotected={'1' if grant.allow_unprotected else '0'}\r\n").encode()
         fd, name = tempfile.mkstemp(prefix="VSignalDemoSession_", suffix=".part",

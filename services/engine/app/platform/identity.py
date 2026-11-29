@@ -222,6 +222,15 @@ class Store:
             raise IdentityError("email or password is incorrect")
         return self.issue_session(row[0], now)
 
+    def reauthenticate(self, owner_id: str, password: str) -> bool:
+        """Require the signed-in owner's password again before a Windows grant."""
+        with self.open() as db:
+            row = db.execute(
+                "SELECT password, disabled FROM users WHERE id=?", (owner_id,)
+            ).fetchone()
+        stored = row[0] if row else hash_password(secrets.token_urlsafe(32))
+        return bool(row and not row[1] and verify_password(password, stored))
+
     def issue_session(self, user_id: str, now: datetime) -> str:
         token = secrets.token_urlsafe(32)
         with self.open() as db:

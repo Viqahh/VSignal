@@ -257,12 +257,15 @@ export type Dashboard = {
   };
   synthetic_deployment: boolean;
   market_data: { state: string; detail: string | null; provenance: string | null };
+  windows_session?: { active: boolean; cutoff: boolean; demo_capability: boolean; scope?: "MONITORING" | "DEMO";
+    phase?: string; session_id?: string; deadline_utc?: string } | null;
   monitoring: Record<Timeframe, Monitoring>;
   agents: Agent[];
   execution: {
     settings: ExecSettings;
     limits?: Limits;
     owner_policy?: {
+      review_id?: string;
       max_cash_loss_per_order: string; max_daily_loss: string; max_trades_per_day: number;
       max_exposure_lots: string; max_lot: string; max_concurrent: number; current: boolean;
       allow_unprotected?: boolean; valid_until_utc?: string;

@@ -4,7 +4,8 @@
     "VSIGNAL_PLATFORM_SYNTHETIC": "false",
     "VSIGNAL_PLATFORM_DB": "C:\\VictoryAI\\state\\platform.db",
     "VSIGNAL_PLATFORM_WORKSPACES": "C:\\VictoryAI\\state\\workspaces",
-    "VSIGNAL_CROSS_ASSET_SOURCE": "VENDOR"
+    "VSIGNAL_CROSS_ASSET_SOURCE": "VENDOR",
+    "VSIGNAL_WINDOWS_SESSIONS": "false"
   },
   "agent": {
     "enabled": false,

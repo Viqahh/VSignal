@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -65,3 +67,30 @@ def test_reference_cache_must_be_configured_absolutely(tmp_path):
     document["environment"]["VSIGNAL_CROSS_ASSET_SOURCE"] = "MT5_REFERENCE"
     with pytest.raises(validator.InvalidConfig, match="reference cache"):
         validator.validate(document)
+
+
+def test_windows_sessions_require_bound_host_and_reviewed_template(tmp_path):
+    document = settings(tmp_path)
+    document["environment"]["VSIGNAL_WINDOWS_SESSIONS"] = "true"
+    document["environment"]["VSIGNAL_WINDOWS_POLICY_TEMPLATE"] = str(tmp_path / "policy.json")
+    document["environment"]["VSIGNAL_WINDOWS_NTP_SERVER"] = "time.windows.com"
+    with pytest.raises(validator.InvalidConfig, match="bound agent"):
+        validator.validate(document)
+    document["agent"]["enabled"] = True
+    files = Path(document["agent"]["mt5_files"])
+    files.mkdir(parents=True)
+    (files / "VSignalHostOnly.marker").touch()
+    document["environment"].update({
+        "VSIGNAL_MT5_DEMO_SERVER": "Demo-Server", "VSIGNAL_MT5_DEMO_SYMBOL": "XAUUSD",
+        "VSIGNAL_MT5_DEMO_BINDING": "a" * 32, "VSIGNAL_MT5_DEMO_LOGIN": "123456",
+    })
+    with pytest.raises(validator.InvalidConfig, match="template"):
+        validator.validate(document)
+    template = json.loads(Path(__file__).with_name("broker-policy.example.json").read_text())
+    template.update({
+        "server": "Demo-Server", "symbol": "XAUUSD", "source_rights_id": "rights-reviewed-001",
+        "utc_dst_proof_id": "clock-reviewed-001", "quote_policy_id": "quote-reviewed-001",
+        "template_valid_until_utc": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
+    })
+    Path(document["environment"]["VSIGNAL_WINDOWS_POLICY_TEMPLATE"]).write_text(json.dumps(template))
+    assert validator.validate(document)["agent_enabled"] is True
