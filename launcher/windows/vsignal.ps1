@@ -98,7 +98,7 @@ function Set-ReleasePath([string]$Release) {
 
 function Assert-Gates([string]$Release, [switch]$DemoAuthorized) {
     Set-ReleasePath $Release
-    $base = Get-Release
+    $base = if ($Release -eq (Join-Path $State 'authorized-demo')) { Get-Release } else { $Release }
     $py = Get-Python $base
     $guard = Join-Path $base 'launcher\macos\VSignal.app\Contents\Resources\send_gates.py'
     $lines = @(& $py $guard $Release)

@@ -71,6 +71,8 @@ def test_host_worker_lifecycle_preserves_notifier_and_checks_release(tmp_path, m
 
 def test_installer_revokes_before_stop_and_disables_logon_restart():
     script = (Path(__file__).with_name("vsignal.ps1")).read_text()
+    gates = script.split("function Assert-Gates", 1)[1].split("function Get-Runtime", 1)[0]
+    assert "if ($Release -eq (Join-Path $State 'authorized-demo')) { Get-Release } else { $Release }" in gates
     stop = script.split("function Stop-Workers", 1)[1].split("switch ($Action)", 1)[0]
     assert stop.index("Revoke-WindowsSessions $Release") < stop.index("Disable-ScheduledTask")
     assert stop.index("Assert-TasksStopped") < stop.rindex("Disable-ScheduledTask")
