@@ -59,11 +59,16 @@ def test_host_worker_lifecycle_preserves_notifier_and_checks_release(tmp_path, m
     (files / "VSignalWorkers.txt").write_text(f"account_binding={binding}\nnotifier=1\n")
     source = Path(windows_session.__file__).resolve().parents[4] / "mt5" / "VSignalTrader.ex5"
     shutil.copyfile(source, experts / source.name)
+    notifier = source.with_name("VSignalNotifier.ex5")
+    shutil.copyfile(notifier, experts / notifier.name)
     windows_session._workers(True)
     assert "trader=1" in (files / "VSignalWorkers.txt").read_text()
     assert "notifier=1" in (files / "VSignalWorkers.txt").read_text()
     windows_session._workers(False)
     assert "trader=0" in (files / "VSignalWorkers.txt").read_text()
+    (experts / notifier.name).write_bytes(b"wrong notifier")
+    with pytest.raises(windows_session.Refused, match="VSignalNotifier"):
+        windows_session._workers(False, notifier=True)
     (experts / source.name).write_bytes(b"wrong release")
     with pytest.raises(windows_session.Refused, match="verified release"):
         windows_session._workers(True)
@@ -137,7 +142,7 @@ def test_broker_review_only_reports_exported_facts(tmp_path):
 def test_reviewed_demo_build_is_exact_and_reverts(tmp_path, monkeypatch):
     base, state = tmp_path / ("a" * 40), tmp_path / "state"
     state.mkdir()
-    for name, constant in authorized_build.FLIPS.items():
+    for name, constant in authorized_build.FLIPS["demo"].items():
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{constant} = False\n")
@@ -152,3 +157,34 @@ def test_reviewed_demo_build_is_exact_and_reverts(tmp_path, monkeypatch):
         authorized_build.verify(base, state)
     authorized_build.clear(state)
     assert not runtime.exists() and not (state / "authorized-demo.json").exists()
+
+
+def test_notification_build_is_separate_and_combines_only_reviewed_gates(tmp_path, monkeypatch):
+    base, state = tmp_path / ("a" * 40), tmp_path / "state"
+    state.mkdir()
+    constants = {}
+    for capability in authorized_build.FLIPS.values():
+        for name, constant in capability.items():
+            constants.setdefault(name, []).append(constant)
+    for name, values in constants.items():
+        path = base / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{value} = False\n" for value in values))
+    monkeypatch.setattr(authorized_build, "_policy", lambda review: ("a" * 32, object()))
+    monkeypatch.setattr(authorized_build, "_mobile_policy", lambda review: "a" * 32)
+    runtime = authorized_build.prepare(base, state, "mobile-review-001", "mobile")
+    assert "MOBILE_SEND_AUTHORIZED = True" in (
+        runtime / "services/engine/app/platform/alerts.py").read_text()
+    assert "DEMO_SEND_AUTHORIZED = False" in (
+        runtime / "services/engine/app/platform/demo_bridge.py").read_text()
+    with pytest.raises(ValueError, match="already prepared"):
+        authorized_build.prepare(base, state, "mobile-review-002", "mobile")
+    runtime = authorized_build.prepare(base, state, "demo-review-001", "demo")
+    host = (runtime / "mt5/demo_terminal.py").read_text()
+    assert "HOST_MOBILE_SEND_AUTHORIZED = True" in host
+    assert "HOST_DEMO_COMMAND_AUTHORIZED = True" in host
+    assert authorized_build.verify(base, state) == runtime
+    (runtime / "mt5/demo_terminal.py").write_text(host.replace(
+        "HOST_MOBILE_SEND_AUTHORIZED = True", "HOST_MOBILE_SEND_AUTHORIZED = False"))
+    with pytest.raises(ValueError, match="changed"):
+        authorized_build.verify(base, state)

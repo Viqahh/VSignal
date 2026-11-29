@@ -42,6 +42,8 @@ const ROUTES: Record<string, Route> = {
   "alerts-mobile": { path: "/alerts/mobile", method: "POST", body: true },
   "alerts-mobile-test": { path: "/alerts/mobile/test", method: "POST" },
   "alerts-mobile-confirm": { path: "/alerts/mobile/confirm", method: "POST", body: true },
+  "alerts-windows-authorize": { path: "/alerts/windows/authorize", method: "POST", body: true },
+  "alerts-windows-session": { path: "/alerts/windows/session", method: "POST", body: true },
   "alerts-timeframe": { path: "/alerts/timeframe", method: "POST", body: true },
   "alerts-read": { path: "/alerts/read", method: "POST", body: true },
   "alerts-refresh": { path: "/alerts/refresh", method: "POST" },

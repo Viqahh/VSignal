@@ -62,7 +62,7 @@ def terminal_files() -> Path:
     return Path(path)
 
 
-def _workers(trader: bool) -> None:
+def _workers(trader: bool, notifier: bool | None = None) -> None:
     files = terminal_files()
     try:
         fields = dict(line.split("=", 1) for line in
@@ -75,20 +75,23 @@ def _workers(trader: bool) -> None:
                 "symbol": os.environ.get("VSIGNAL_MT5_DEMO_SYMBOL")}
     if any(fields.get(key) != value for key, value in expected.items()):
         raise Refused("host terminal configuration differs from the bound account")
-    if trader:
-        source = Path(__file__).resolve().parents[4] / "mt5" / "VSignalTrader.ex5"
-        installed = files.parent / "Experts" / source.name
-        if (not installed.is_file() or
-            hashlib.sha256(_read(installed, 2_000_000)).digest() !=
-            hashlib.sha256(source.read_bytes()).digest()):
-            raise Refused("installed Demo trader differs from the verified release")
     try:
         existing = dict(line.split("=", 1) for line in
                         _read(files / "VSignalWorkers.txt", 1024).decode().splitlines())
     except (OSError, UnicodeError, ValueError):
         existing = {}
     notifier = (existing.get("notifier") == "1" and
-                existing.get("account_binding") == expected["account_binding"])
+                existing.get("account_binding") == expected["account_binding"]
+                if notifier is None else notifier)
+    for enabled, name in ((trader, "VSignalTrader.ex5"),
+                          (notifier, "VSignalNotifier.ex5")):
+        if enabled:
+            source = Path(__file__).resolve().parents[4] / "mt5" / name
+            installed = files.parent / "Experts" / source.name
+            if (not installed.is_file() or
+                hashlib.sha256(_read(installed, 2_000_000)).digest() !=
+                hashlib.sha256(source.read_bytes()).digest()):
+                raise Refused(f"installed {name} differs from the verified release")
     body = f"account_binding={expected['account_binding']}\r\n" + "".join(
         f"{name}={int(name in ('m15', 'h1') or (name == 'trader' and trader) or
                       (name == 'notifier' and notifier))}\r\n"
@@ -390,21 +393,27 @@ def _end_locked(store: Store, reason: str) -> dict:
     if record is None:
         return {"active": False}
     user_id = record.get("user_id", "")
-    _revoke_user(store, user_id)
-    record_path().unlink(missing_ok=True)
+    from app.platform import windows_mobile
+
+    try:
+        if windows_mobile._record() is not None:
+            windows_mobile._end_locked(store, reason)
+    finally:
+        _revoke_user(store, user_id)
+        record_path().unlink(missing_ok=True)
     return {"active": False, "reason": reason, "session_id": record.get("session_id")}
 
 
 def _revoke_user(store: Store, user_id: str) -> None:
     ws = _workspace(user_id)
     raw_files = os.environ.get("VSIGNAL_WINDOWS_HOST_FILES", "")
-    if raw_files and Path(raw_files).is_absolute():
+    if (raw_files and Path(raw_files).is_absolute() and
+        (Path(raw_files) / "VSignalHostOnly.marker").is_file()):
         (Path(raw_files) / "VSignalDemoSession.txt").unlink(missing_ok=True)
-        if (Path(raw_files) / "VSignalHostOnly.marker").is_file():
-            try:
-                _workers(False)
-            except (OSError, Refused):
-                pass  # The session file is gone; the independent lease still expires.
+        try:
+            _workers(False)
+        except (OSError, Refused):
+            pass  # The session file is gone; the independent lease still expires.
     for path in (
         ws.demo_session_grant_path(), ws.read_only_full_book_path(),
         ws.demo_approval_path(), ws.broker_first_execution_path(),
@@ -447,7 +456,8 @@ def revoke_authorization(store: Store, user_id: str) -> dict:
 def stop_all(reason: str = "RUNTIME_STOPPED") -> dict:
     with session_lock():
         raw_files = os.environ.get("VSIGNAL_WINDOWS_HOST_FILES", "")
-        if raw_files and Path(raw_files).is_absolute():
+        if (raw_files and Path(raw_files).is_absolute() and
+            (Path(raw_files) / "VSignalHostOnly.marker").is_file()):
             (Path(raw_files) / "VSignalDemoSession.txt").unlink(missing_ok=True)
             try:
                 _workers(False)

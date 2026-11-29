@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','Start','Stop','Status','Recover','Backup','Rollback','RunEngine','RunAgent','RunCutoff')]
+    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','PrepareAuthorizedMobile','PairMobile','Start','Stop','Status','Recover','Backup','Rollback','RunEngine','RunAgent','RunCutoff')]
     [string]$Action,
     [Parameter(Mandatory=$true)][string]$Root,
     [string]$Repo = '',
@@ -96,7 +96,7 @@ function Set-ReleasePath([string]$Release) {
     }
 }
 
-function Assert-Gates([string]$Release, [switch]$DemoAuthorized) {
+function Assert-Gates([string]$Release, [switch]$DemoAuthorized, [switch]$MobileAuthorized) {
     Set-ReleasePath $Release
     $base = if ($Release -eq (Join-Path $State 'authorized-demo')) { Get-Release } else { $Release }
     $py = Get-Python $base
@@ -108,7 +108,13 @@ function Assert-Gates([string]$Release, [switch]$DemoAuthorized) {
             if ($lines -notcontains "$name=True") { throw "$name is not in the reviewed Demo build." }
         }
     }
-    $off = @('MOBILE_SEND_AUTHORIZED','HOST_MOBILE_SEND_AUTHORIZED')
+    if ($MobileAuthorized) {
+        foreach ($name in @('MOBILE_SEND_AUTHORIZED','HOST_MOBILE_SEND_AUTHORIZED')) {
+            if ($lines -notcontains "$name=True") { throw "$name is not in the reviewed notification build." }
+        }
+    }
+    $off = @()
+    if (-not $MobileAuthorized) { $off += @('MOBILE_SEND_AUTHORIZED','HOST_MOBILE_SEND_AUTHORIZED') }
     if (-not $DemoAuthorized) { $off += @('DEMO_SEND_AUTHORIZED','HOST_DEMO_COMMAND_AUTHORIZED') }
     foreach ($name in $off) {
         if ($lines -notcontains "$name=False") { throw "$name is not off." }
@@ -132,7 +138,11 @@ function Get-Runtime([string]$Release) {
         [IO.Path]::GetFullPath($runtime[0]) -ne (Join-Path $State 'authorized-demo')) {
         throw 'Reviewed Demo build or owner policy is invalid.'
     }
-    Assert-Gates $runtime[0] -DemoAuthorized
+    $recordValue = Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
+    $caps = if ($recordValue.capabilities) { @($recordValue.capabilities) } else { @('demo') }
+    $demoGate = $caps -contains 'demo'
+    $mobileGate = $caps -contains 'mobile'
+    Assert-Gates $runtime[0] -DemoAuthorized:$demoGate -MobileAuthorized:$mobileGate
     return $runtime[0]
 }
 
@@ -374,6 +384,7 @@ switch ($Action) {
     'Configure' {
         $release = Get-Release
         Assert-TasksStopped
+        Revoke-WindowsSessions $release
         if (-not $Settings) { throw 'Provide -Settings with a reviewed JSON file.' }
         Set-ReleasePath $release
         & (Get-Python $release) (Join-Path $release 'launcher\windows\validate_config.py') $Settings
@@ -420,6 +431,39 @@ switch ($Action) {
         if ($LASTEXITCODE -ne 0) { throw 'Could not derive the reviewed Demo build.' }
         Get-Runtime $release | Out-Null
         Write-Output 'Demo-only build prepared from the owner policy. No worker was started.'
+    }
+    'PrepareAuthorizedMobile' {
+        $release = Get-Release
+        $config = Get-Config $release
+        if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -ne 'true' -or
+            -not $config.agent.enabled -or $ReviewId -notmatch '^[A-Za-z0-9._-]{8,64}$') {
+            throw 'Bound Windows host and exact owner notification review ID are required.'
+        }
+        Assert-TasksStopped
+        Revoke-WindowsSessions $release
+        Assert-Gates $release
+        Set-Environment $config
+        & (Get-Python $release) (Join-Path $release 'launcher\windows\authorized_build.py') prepare-mobile $release $State $ReviewId
+        if ($LASTEXITCODE -ne 0) { throw 'Could not derive the reviewed notification build.' }
+        Get-Runtime $release | Out-Null
+        Write-Output 'Notification capability prepared separately. No grant or worker was started.'
+    }
+    'PairMobile' {
+        $release = Get-Release
+        $config = Get-Config $release
+        Set-Environment $config
+        Get-Runtime $release | Out-Null
+        $secure = Read-Host 'MetaQuotes ID for this account (hidden)' -AsSecureString
+        $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try {
+            $presented = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer)
+            $presented | & (Get-Python $release) -m app.platform.windows_mobile enter-id
+            if ($LASTEXITCODE -ne 0) { throw 'Mobile ID did not match this account or grant.' }
+        } finally {
+            Remove-Variable presented -ErrorAction SilentlyContinue
+            [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
+        }
+        Write-Output 'Account-bound ID handed to the host; no notification was requested.'
     }
     'Start' {
         $release = Get-Release

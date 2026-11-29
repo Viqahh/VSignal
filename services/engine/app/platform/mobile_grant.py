@@ -130,6 +130,11 @@ def orders_possible(workspace) -> bool:
 
 def permitted(workspace, now: datetime) -> tuple[MobileTestGrant | MobileAlertsGrant | None, str]:
     """The current grant, or why no test may leave. Reads only, decided every time."""
+    if os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT"):
+        from app.platform.cutoff_lease import current
+
+        if not current(now):
+            return None, "CUTOFF_UNAVAILABLE"
     grant = load(workspace.root / NAME)
     if grant is None:
         return None, "NO_GRANT"

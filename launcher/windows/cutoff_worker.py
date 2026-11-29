@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from app.platform.host_fs import lock, open_private, unlock
+from app.platform.windows_mobile import stop_all as stop_mobile, tick as mobile_tick
 from app.platform.windows_session import cutoff_tick, stop_all
 
 
@@ -40,7 +41,10 @@ def run(state: Path) -> None:
         (state / "cutoff.stop").unlink(missing_ok=True)
         heartbeat = state / "cutoff.heartbeat"
         try:
-            stop_all("CUTOFF_RESTART")
+            try:
+                stop_mobile("CUTOFF_RESTART")
+            finally:
+                stop_all("CUTOFF_RESTART")
             while True:
                 try:
                     if (state / "cutoff.stop").read_text().strip() == str(os.getpid()):
@@ -48,14 +52,20 @@ def run(state: Path) -> None:
                 except FileNotFoundError:
                     pass
                 cutoff_tick()
+                mobile_tick()
                 _write(heartbeat, str(int(time.time())))
                 time.sleep(1)
         finally:
-            stop_all("CUTOFF_STOPPED")
-            heartbeat.unlink(missing_ok=True)
-            (state / "cutoff.stop").unlink(missing_ok=True)
-            os.ftruncate(fd, 0)
-            unlock(fd)
+            try:
+                try:
+                    stop_mobile("CUTOFF_STOPPED")
+                finally:
+                    stop_all("CUTOFF_STOPPED")
+            finally:
+                heartbeat.unlink(missing_ok=True)
+                (state / "cutoff.stop").unlink(missing_ok=True)
+                os.ftruncate(fd, 0)
+                unlock(fd)
     finally:
         os.close(fd)
 
@@ -69,4 +79,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "stop":
         request_stop(root)
     else:
-        stop_all("RUNTIME_STOPPED")
+        try:
+            stop_mobile("RUNTIME_STOPPED")
+        finally:
+            stop_all("RUNTIME_STOPPED")

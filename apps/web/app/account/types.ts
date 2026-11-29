@@ -333,6 +333,10 @@ export type Dashboard = {
       gates: { code: string; state: "PASS" | "BLOCK" | "UNKNOWN" }[];
     };
     authorization?: { scope: string; current: boolean; valid_until_utc: string; max_messages: number; kinds: string[] } | null;
+    windows?: {
+      policy: { review_id: string; valid_until_utc: string; used: boolean } | null;
+      session: { scope: string; deadline_utc: string; max_messages: number; kinds: string[] } | null;
+    } | null;
     last_test?: { alert_id: number; state: string; created_utc: string; current_pairing?: boolean } | null;
     proposed?: string[];
   };

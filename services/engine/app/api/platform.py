@@ -50,7 +50,7 @@ from app.local_gold_exec import (
 )
 from app.platform import alerts as alerting
 from app.platform.alert_events import sweep
-from app.platform import config, demo_bridge, mobile_grant, operation, pipeline, windows_session
+from app.platform import config, demo_bridge, mobile_grant, operation, pipeline, windows_mobile, windows_session
 from app.platform import synthetic as synthetic_env
 from app.platform.identity import (
     AGENT_HEARTBEAT_TTL,
@@ -1042,6 +1042,24 @@ class WindowsSessionAction(BaseModel):
     confirmation: str = Field(default="", max_length=40)
 
 
+class WindowsMobileAuthorization(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(min_length=1, max_length=256)
+    confirmation: Literal["AUTHORIZE NOTIFICATIONS"]
+
+
+class WindowsMobileAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["START_TEST", "START_ALERTS", "REVOKE"]
+    review_id: str = Field(default="", max_length=64)
+    password: str | None = Field(default=None, max_length=256)
+    confirmation: str = Field(default="", max_length=40)
+    minutes: int = Field(default=30, ge=1, le=1440)
+    messages: int = Field(default=1, ge=1, le=50)
+    kinds: tuple[str, ...] = Field(default=(), max_length=40)
+    beside_demo: bool = False
+
+
 def _windows_owner(store: Store, principal: Principal, password: str) -> None:
     if not store.attempt_budget(principal.email, ATTEMPT_BUDGET, HOUR, _now()):
         raise HTTPException(429, "too many owner confirmation attempts")
@@ -1068,6 +1086,42 @@ def windows_authorize(request: Request, body: WindowsAuthorization) -> dict:
             "dashboard": _dashboard(store, principal, _workspace(principal))}
 
 
+@router.post("/alerts/windows/authorize")
+def windows_mobile_authorize(request: Request, body: WindowsMobileAuthorization) -> dict:
+    _windows_enabled()
+    store, principal = _session(request)
+    _windows_owner(store, principal, body.password)
+    try:
+        result = windows_mobile.authorize(store, principal.user_id)
+    except (windows_session.Refused, ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)[:200]) from exc
+    return {"authorization": result,
+            "dashboard": _dashboard(store, principal, _workspace(principal))}
+
+
+@router.post("/alerts/windows/session")
+def windows_mobile_session(request: Request, body: WindowsMobileAction) -> dict:
+    _windows_enabled()
+    store, principal = _session(request)
+    if body.action != "REVOKE":
+        if body.confirmation != body.action.replace("_", " ") or not body.password:
+            raise HTTPException(403, "explicit owner confirmation is required")
+        _windows_owner(store, principal, body.password)
+    try:
+        if body.action == "REVOKE":
+            result = windows_mobile.revoke(store, principal.user_id)
+        else:
+            result = windows_mobile.start(
+                store, principal.user_id, body.review_id, minutes=body.minutes,
+                messages=body.messages if body.action == "START_ALERTS" else None,
+                kinds=body.kinds if body.action == "START_ALERTS" else (),
+                beside_demo=body.beside_demo if body.action == "START_ALERTS" else False,
+            )
+    except (windows_session.Refused, ValidationError, ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)[:200]) from exc
+    return {"session": result, "dashboard": _dashboard(store, principal, _workspace(principal))}
+
+
 @router.post("/exec/windows/session")
 def windows_session_action(request: Request, body: WindowsSessionAction) -> dict:
     _windows_enabled()
@@ -1089,9 +1143,9 @@ def windows_session_action(request: Request, body: WindowsSessionAction) -> dict
             result = windows_session.revoke_authorization(store, principal.user_id)
         else:
             reason = "EMERGENCY_STOP" if body.action == "EMERGENCY_STOP" else "OWNER_ENDED"
-            result = windows_session.end(store, principal.user_id, reason)
             if body.action == "EMERGENCY_STOP":
                 _workspace(principal).store().set_killed(True)
+            result = windows_session.end(store, principal.user_id, reason)
     except (windows_session.Refused, ValidationError, ValueError, OSError) as exc:
         raise HTTPException(409, str(exc)[:200]) from exc
     return {"session": result, "dashboard": _dashboard(store, principal, _workspace(principal))}
@@ -2464,6 +2518,9 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
                          else ["BROKER_SIGNAL_OBSERVED"]),
             "last_test": alerting.MobileOutbox(store.open).last_test(principal.user_id),
             "authorization": _mobile_authorization(workspace, now),
+            "windows": (windows_mobile.status(principal.user_id)
+                        if os.name == "nt" and os.environ.get("VSIGNAL_WINDOWS_SESSIONS") == "true"
+                        else None),
             "mobile": {
                 "enabled": settings.get("mobile:opted_in") == "ON",
                 "id_suffix": settings.get("mobile:id_suffix") or None,
@@ -2471,8 +2528,12 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             },
             "delivery": {
                 "channel": alerting.OUTBOX,
-                "state": "RECORD_ONLY",
+                "state": "MOBILE_BOUNDED" if alerting.MOBILE_SEND_AUTHORIZED and
+                         _mobile_grant(workspace, now)[0] else "RECORD_ONLY",
                 "detail": (
+                    "Mobile delivery requires this account's current grant, confirmed test, "
+                    "paired host and notifier; every message is checked before sending."
+                    if alerting.MOBILE_SEND_AUTHORIZED and _mobile_grant(workspace, now)[0] else
                     "Alerts are recorded in this account's outbox. No push, email or webhook "
                     "delivery is enabled on this deployment."
                 ),

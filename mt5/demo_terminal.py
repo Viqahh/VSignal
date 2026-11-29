@@ -549,6 +549,9 @@ class TerminalBridge:
         grant = None
         if self.mobile_state is not None and HOST_MOBILE_SEND_AUTHORIZED and not (
             HOST_DEMO_SMOKE_REVIEW_ID or HOST_DEMO_UAT_REVIEW_ID
+        ) and not (
+            os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT") and
+            cutoff_expires_at(datetime.now(UTC)) is None
         ):
             grant = load_mobile_grant(self.mobile_state / MOBILE_GRANT)
             if grant is not None and not (
@@ -629,6 +632,11 @@ class TerminalBridge:
             ):
                 raise ValueError("invalid mobile alert")
             alert_id, attempt, expires = numbers
+            if os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT"):
+                lease = cutoff_expires_at(datetime.now(UTC))
+                if lease is None:
+                    raise ValueError("independent notification cutoff is unavailable")
+                expires = min(expires, lease)
             command = {"alert_id": alert_id, "attempt": attempt, "pairing_id": pairing}
             fd, name = tempfile.mkstemp(prefix="VSignalDemoMobile_", suffix=".part",
                                         dir=self.directory)

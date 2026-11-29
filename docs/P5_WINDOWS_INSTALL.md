@@ -114,12 +114,72 @@ edit; do not run it for P5 development or read-only acceptance:
 `PrepareAuthorizedDemo` requires a current owner policy for this exact host,
 account binding, login, server and symbol, plus stopped tasks and no session.
 It copies only the app and MT5 modules into private state, flips the two Demo
-gates there, and verifies every file against the default release. The mobile
-and UAT send gates stay off. Startup rechecks the policy and build digest; it
+gates there, and verifies every file against the default release. Mobile gates
+stay off unless the separate notification review below is also prepared; UAT
+send gates stay off. Startup rechecks both policies and the build digest; it
 does not arm execution. The owner then uses the website to start a short Demo
 session paused and explicitly resume after the broker book reconciles. `Stop`
 revokes grants and deletes the derived build. A missing policy, expired grant,
 lost cutoff lease or missing EA session still refuses a send independently.
+
+## Separately reviewed Smart Alerts on Windows
+
+The installed default release keeps `MOBILE_SEND_AUTHORIZED` and
+`HOST_MOBILE_SEND_AUTHORIZED` false and `notifier=0`. Website alert recording
+and MetaQuotes ID pairing remain available without sending. Notification
+capability requires its **own** owner password, review ID and derived build;
+Demo authorization is neither required nor implied. The host may serve a
+read-only monitoring session with bounded alerts while execution remains off.
+
+After the account-bound host and terminal book are reporting, the owner selects
+the correct account on the authenticated website, saves its MetaQuotes ID in
+Smart Alerts, and selects **Authorize capability review**. The page shows the
+one-day `MOBILE-...` review ID. IT records the owner decision and verifies the
+account, host binding and terminal identity. Only after separate owner approval
+and native Windows cutoff acceptance, prepare the notification-capable build:
+
+```powershell
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action Stop -Root C:\VictoryAI
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action PrepareAuthorizedMobile -Root C:\VictoryAI -ReviewId MOBILE-YYYYMMDDTHHMMSSZ-REVIEWHEX
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action Start -Root C:\VictoryAI
+```
+
+This step prepares two reviewed static notification gates in a private
+manifest-checked copy. It creates **no** notification grant, queues no message
+and starts no worker. A Demo-capable build, if separately reviewed for the same
+account, may be combined; neither review substitutes for the other. For P5
+development and read-only broker-data UAT, **do not run this procedure**.
+
+For a later authorized notification UAT, the owner starts a Windows **read-only
+monitoring** session on the Account page, then uses Smart Alerts to choose one
+test grant (at most 30 minutes and one message) or named alert kinds, a quota
+of 1–50 and a window of at most 24 hours within the monitoring session. Each
+grant needs the owner password and an unused matching review. Demo coexistence
+requires its own explicit bounded-alert choice. On the dedicated Windows host,
+the owner enters the *same* MetaQuotes ID privately, without placing it in a
+command, JSON file, log or shell history:
+
+```powershell
+& C:\VictoryAI-Source\launcher\windows\vsignal.ps1 -Action PairMobile -Root C:\VictoryAI
+```
+
+The script compares the ID with the selected account's salted website
+fingerprint and gives the host a one-use private file. The ID is not retained
+in Windows configuration. The existing notifier EA must report ready with
+terminal push enabled. The website's **Send test message** action is a separate
+owner action; it is not part of installation. Bounded ongoing delivery first
+needs a test accepted by the terminal and confirmed on the owner's handset.
+No order or account detail is included in the test message.
+
+The Smart Alerts **Revoke notifications** control removes the account's grant,
+ID handoff and capability policy and withdraws queued delivery. An in-flight
+terminal message cannot be recalled. The independent cutoff checks the grant
+and monitoring session each second and revokes on expiry, mismatch or restart.
+`Stop`, `Recover`, `Backup`, `Rollback`, `Configure` and the next `Start` revoke
+notification grants before touching workers or release pointers. `Stop` also
+deletes the derived build. A subsequent notification authorization needs a new
+owner review and a newly prepared build. Native Windows proof of these actions
+is still required before any send-capable preparation is accepted.
 
 ## Read-only terminal and source configuration
 
