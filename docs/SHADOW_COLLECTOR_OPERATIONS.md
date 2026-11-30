@@ -39,7 +39,7 @@ Status: `python3.13 launcher/macos/shadow_collector.py status`. Report (from `se
 |---|---|
 | `STALE_DATA`, `SOURCE_MISSING` | open the **default** MetaTrader 5, connected to Monex-Demo. It writes a finished day at sync or exit; if it stays stale while connected, reconnect it. Nothing else |
 | `SOURCE_UNSTABLE` | nothing; the next run retries |
-| `DATA_GAP_HOLD` | keep the terminal connected; resolves when filled, or after 7 days |
+| `DATA_GAP_HOLD` | keep the terminal connected; resolves when filled, or after 7 days. A broker closure is exempt only as a dated, evidenced entry in `collect.KNOWN_CLOSURES` (merged, then prepared as a new release); never a rule that guesses holidays |
 | `SOURCE_MISMATCH` | check which account and symbol the terminal holds; do not edit files |
 | `REVISED` | stop; copy `~/VSignal-data/shadow` elsewhere; compare with the newest backup; restore only a lost or cut file; if bars changed, the owner decides |
 | `ERROR` | read `detail`; a digest error means code differs from the frozen definition |
