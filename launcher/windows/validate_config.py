@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from app.cross_asset.errors import CrossAssetError
 from app.cross_asset.mt5_reference import (
     Mt5ReferenceProvider,
     configured_reference_symbols,
@@ -157,12 +158,12 @@ def main() -> int:
                             instrument=market, timeframe=timeframe, limit=120,
                         )
                         outcomes[f"{market}/{timeframe}"] = {"status": "PASS", "bars": len(bars)}
-                    except (RuntimeError, ValueError) as exc:
+                    except (CrossAssetError, RuntimeError, ValueError) as exc:
                         outcomes[f"{market}/{timeframe}"] = {
                             "status": "UNAVAILABLE", "reason": str(exc),
                         }
             result["history"] = outcomes
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (CrossAssetError, OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"result": "REFUSED", "reason": str(exc)}))
         return 2
     print(json.dumps({"result": "VALID", **result}))

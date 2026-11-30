@@ -309,3 +309,23 @@ def test_selected_reference_source_reaches_existing_analysis(monkeypatch):
     assert result.source_symbol == "XAUUSD.m"
     assert result.quote_basis == "BID"
     assert result.capability_provenance.scope == "RUNTIME_OBSERVATION"
+
+
+def test_cache_keeps_recent_bars_by_count_across_long_closure(configured):
+    start = BASE - 900 * 700
+    def bar(epoch):
+        return CrossAssetCandle(
+            provider=CrossAssetProviderId.MT5_REFERENCE, instrument="XAUUSD",
+            asset_class="METAL", timeframe="M15",
+            open_time=datetime.fromtimestamp(epoch, UTC), open="10", high="11",
+            low="9", close="10", volume=None, is_closed=True,
+            source_symbol="XAUUSD.m", quote_basis="BID",
+        )
+    candles = tuple(bar(start + 900 * index) for index in (0, 1, 2, 600, 601))
+    proof = ({"valid_from": start, "valid_until": BASE + 86400,
+              "evidence_id": "broker-session-1"}, [])
+    history = Mt5ReferenceProvider._remember(
+        candles, login="12345", server="Reference-Demo", limit=120,
+        session_proof=proof, offset_at=lambda _epoch: 7200,
+    )
+    assert [item.open_time for item in history] == [item.open_time for item in candles]

@@ -60,3 +60,11 @@ stop/configure/start gate in `P5_WINDOWS_INSTALL.md`, then request genuine
 Analysis, Signal AI and Scanner results for those same pairs. Record response
 IDs, source, bar range, timeframes and refusal reasons. Do not infer coverage
 from page presence or force a market observation.
+
+## 30 Nov 2026 run result
+
+Market open and fresh pages were observed; genuine validation refused every
+pair because no reviewed evidence ID exists, and validated coverage is none.
+Two tooling defects found on the genuine history were fixed. Full ranges,
+refusal reasons, the XAUUSD Thanksgiving early-close finding and the exact
+evidence request are in `P5_ACCEPTANCE_MATRIX.md`.

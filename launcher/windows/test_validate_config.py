@@ -94,3 +94,13 @@ def test_windows_sessions_require_bound_host_and_reviewed_template(tmp_path):
     })
     Path(document["environment"]["VSIGNAL_WINDOWS_POLICY_TEMPLATE"]).write_text(json.dumps(template))
     assert validator.validate(document)["agent_enabled"] is True
+
+
+def test_cli_reports_unconfigured_reference_as_refused(tmp_path, monkeypatch, capsys):
+    document = settings(tmp_path)
+    document["environment"]["VSIGNAL_MT5_REFERENCE_CACHE"] = str(tmp_path / "cache.sqlite3")
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr("sys.argv", ["validate_config.py", str(path), "--live-reference"])
+    assert validator.main() == 2
+    assert json.loads(capsys.readouterr().out)["result"] == "REFUSED"

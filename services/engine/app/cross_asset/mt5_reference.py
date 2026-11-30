@@ -383,8 +383,10 @@ class Mt5ReferenceProvider:
                 db.execute(
                     """DELETE FROM candles WHERE login=? AND server=?
                     AND instrument=? AND timeframe=?
-                    AND open_epoch < ?""",
-                    (*key, latest - 500 * interval_seconds(first.timeframe)),
+                    AND open_epoch < (SELECT open_epoch FROM candles
+                    WHERE login=? AND server=? AND instrument=? AND timeframe=?
+                    ORDER BY open_epoch DESC LIMIT 1 OFFSET 499)""",
+                    (*key, *key),
                 )
                 rows = db.execute(
                     """SELECT open_epoch,symbol,basis,open,high,low,close FROM candles
