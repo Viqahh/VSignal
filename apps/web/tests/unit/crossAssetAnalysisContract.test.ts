@@ -81,7 +81,8 @@ describe("cross-asset analysis provider contract", () => {
             instrument: "EURUSD",
             data_kind: "INTRADAY_CANDLES",
             timeframe: "M15",
-            scope: "CONTROLLED_PREFLIGHT",
+            scope: provider === "MT5_BROKER" ? "AUTHORIZED_BROKER_CAPTURE" :
+              provider === "MT5_REFERENCE" ? "RUNTIME_OBSERVATION" : "CONTROLLED_PREFLIGHT",
             verified_in: "D163A1",
           },
         }),

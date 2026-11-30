@@ -95,8 +95,9 @@ def test_order_and_notification_code_are_never_one_build_and_binaries_match_thei
         assert word in head
     lines = [line.split() for line in (root / "ea-manifest.sha256").read_text().splitlines()]
     assert {name for _, name in lines} == {
-        "VSigDemoBridge.mq5", "VSignalHub.mqh", "VSignalMarks.mqh", "VSigGoldAutoSnapshot.mq5", "VSignal.ex5",
-        "VSignalTrader.ex5", "VSignalNotifier.ex5", "VSignalCandles.ex5"}
+        "VSigDemoBridge.mq5", "VSignalHub.mqh", "VSignalMarks.mqh", "VSigGoldAutoSnapshot.mq5",
+        "VSigReference.mq5", "VSignal.ex5", "VSignalTrader.ex5", "VSignalNotifier.ex5",
+        "VSignalCandles.ex5", "VSignalReference.ex5"}
     for wanted, name in lines:  # a source change without a rebuild fails here
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == wanted, name
 
@@ -125,7 +126,7 @@ def test_marks_only_draw_and_come_last_so_nothing_waits_for_them():
     trades = marks[marks.index("void DrawTrades("):marks.index("void DrawMarks()")]
     assert "HistoryDealGetTicket" in trades and "rows" not in trades
     signals = marks[marks.index("void DrawSignals("):marks.index("void DrawTrades(")]
-    assert "bukan order" in signals and "clrGold" not in signals
+    assert "not an order" in signals and "clrGold" not in signals
     assert 'Field(signals, "account_binding") != AccountBinding' in marks
 
 

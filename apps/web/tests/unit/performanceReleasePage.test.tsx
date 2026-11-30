@@ -71,14 +71,14 @@ describe("historical release page", () => {
   it("falls back to zero-fetch Showcase for missing or unapproved releases", async () => {
     readHistoricalRelease.mockReturnValue(null);
     await page();
-    expect(screen.getByText(/Interactive UI Preview — No analytics data loaded/)).toBeInTheDocument();
+    expect(screen.getByText(/public analytics data is not yet available/)).toBeInTheDocument();
     expect(loadHistoricalEvidence).not.toHaveBeenCalled();
     expect(loadForwardEvidence).not.toHaveBeenCalled();
     cleanup();
     vi.mocked(performanceMode).mockReturnValue("public_historical_release");
     await page({ evidence: "forward" });
     expect(readHistoricalRelease).toHaveBeenCalledWith("public");
-    expect(screen.getByText(/Interactive UI Preview — No analytics data loaded/)).toBeInTheDocument();
+    expect(screen.getByText(/public analytics data is not yet available/)).toBeInTheDocument();
     expect(loadHistoricalEvidence).not.toHaveBeenCalled();
     expect(loadForwardEvidence).not.toHaveBeenCalled();
   });
@@ -103,7 +103,7 @@ describe("historical release page", () => {
     cleanup();
     vi.mocked(performanceMode).mockReturnValue("public_historical_release");
     await page({ target: "CRYPTO_TP2", dimension: "instrument" });
-    expect(screen.getByText(/Interactive UI Preview — No analytics data loaded/)).toBeInTheDocument();
+    expect(screen.getByText(/public analytics data is not yet available/)).toBeInTheDocument();
     expect(loadHistoricalEvidence).not.toHaveBeenCalled();
   });
 

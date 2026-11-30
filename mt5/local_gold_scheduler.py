@@ -47,7 +47,6 @@ is not retried.
 from __future__ import annotations
 
 import errno
-import fcntl
 import json
 import os
 import re
@@ -63,6 +62,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from mt5.host_files import lock as file_lock
+from mt5.host_files import open_private, read_at, unlock, write_at
 from mt5.local_gold_bridge import WINDOWS, Bounds, window_open
 
 # Health, exactly as the owner's dashboard reports it.
@@ -113,6 +114,7 @@ SESSION_START_FRESH_SECONDS = 60
 NO_BAR_YET = "NO_BAR_YET"
 MARKET_CLOSED = "MARKET_CLOSED"
 SHUTDOWN_SIGNAL = "SHUTDOWN_SIGNAL"
+STOP_REQUESTED = "STOP_REQUESTED"
 HEARTBEAT_STALE = "HEARTBEAT_STALE"
 STATE_UNREADABLE = "STATE_UNREADABLE"
 # G8B2A. A process that died without writing its own exit crashed, and a start
@@ -312,7 +314,7 @@ def read_policy_window(
     if path is None:
         raise CycleUnavailable(POLICY_ABSENT, f"no approved policy configured for {timeframe}")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = open_private(path, os.O_RDONLY)
     except OSError as cause:
         raise CycleUnavailable(POLICY_ABSENT, _policy_cause(cause)) from cause
     try:
@@ -457,13 +459,15 @@ class State:
         if len(payload) > MAX_STATE_BYTES:
             raise SchedulerError("scheduler state grew past its bound")
         temporary = self.path.with_name(f".{self.path.name}.{os.getpid()}.tmp")
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        fd = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.write(fd, payload)
             os.fsync(fd)
         finally:
             os.close(fd)
         os.replace(temporary, self.path)
+        if os.name == "nt":
+            return  # A directory is not an fsync-able file handle on Windows.
         directory = os.open(self.path.parent, os.O_RDONLY)
         try:
             os.fsync(directory)  # The rename itself must survive a power loss.
@@ -493,9 +497,9 @@ class SingleInstance:
         self._fd: int | None = None
 
     def __enter__(self) -> SingleInstance:
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = open_private(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            file_lock(fd, nonblocking=True)
         except OSError as cause:
             os.close(fd)
             raise SchedulerError("another scheduler already holds this state file") from cause
@@ -503,7 +507,7 @@ class SingleInstance:
         # Under the lock, so a reader that finds the lock held is reading the
         # pid of the process that holds it and of no other.
         os.ftruncate(fd, 0)
-        os.pwrite(fd, f"{self.pid}\n".encode("ascii"), 0)
+        write_at(fd, f"{self.pid}\n".encode("ascii"), 0)
         os.fsync(fd)
         self._fd = fd
         return self
@@ -517,7 +521,7 @@ class SingleInstance:
                 os.fsync(self._fd)
             except OSError:
                 pass  # Releasing the lock matters more than tidying the file.
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
+            unlock(self._fd)
             os.close(self._fd)
             self._fd = None
         self.pid = None
@@ -532,16 +536,16 @@ class SingleInstance:
         """
         lock = Path(f"{path}.lock")
         try:
-            fd = os.open(lock, os.O_RDWR | os.O_NOFOLLOW)
+            fd = open_private(lock, os.O_RDWR)
         except OSError:
             return False, None
         try:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                file_lock(fd, nonblocking=True)
             except OSError:
-                recorded = os.pread(fd, 32, 0).decode("ascii", "replace").strip()
+                recorded = read_at(fd, 32, 0).decode("ascii", "replace").strip()
                 return True, int(recorded) if recorded.isdigit() else None
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            unlock(fd)
             return False, None
         finally:
             os.close(fd)
@@ -1032,6 +1036,9 @@ class Scheduler:
         """
         remaining = ticks
         while not self.stopping and (remaining is None or remaining > 0):
+            if os.name == "nt" and _stop_requested(self.state.path):
+                self.stopping = STOP_REQUESTED
+                break
             self.tick()
             if remaining is not None:
                 remaining -= 1
@@ -1136,19 +1143,19 @@ def trim_log(
     if keep_bytes >= max_bytes:
         raise SchedulerError("a trimmed log must be smaller than its bound")
     try:
-        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+        fd = open_private(path, os.O_RDWR)
     except OSError:
         return 0  # No log, or not one this process may touch. Not an error.
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size <= max_bytes:
             return 0
-        tail = os.pread(fd, keep_bytes, info.st_size - keep_bytes)
+        tail = read_at(fd, keep_bytes, info.st_size - keep_bytes)
         # Truncate first, then write the tail back at the front. launchd's
         # descriptor is O_APPEND, so its next write lands after the tail
         # rather than at the offset the file used to have.
         os.ftruncate(fd, 0)
-        os.pwrite(fd, tail, 0)
+        write_at(fd, tail, 0)
         os.fsync(fd)
         return info.st_size - len(tail)
     except OSError as cause:
@@ -2047,6 +2054,27 @@ def _recover(path: Path, *, confirm: bool) -> int:
     return 0
 
 
+def _stop_requested(path: Path) -> bool:
+    request = Path(f"{path}.stop")
+    try:
+        fd = open_private(request, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        info = os.fstat(fd)
+        raw = os.read(fd, 33)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 32:
+            return True
+    finally:
+        os.close(fd)
+    if raw != f"{os.getpid()}\n".encode("ascii"):
+        return False  # a stop addressed to a prior holder cannot stop this one
+    request.unlink(missing_ok=True)
+    return True
+
+
 def _stop(path: Path) -> int:
     """SIGTERM this scheduler, once its identity is established twice over.
 
@@ -2080,6 +2108,18 @@ def _stop(path: Path) -> int:
             f"ambiguous scheduler identity: the lock is held by {holder}"
             f" but the state names {recorded}; retry once it has ticked"
         )
+    if os.name == "nt":
+        request = Path(f"{path}.stop")
+        temporary = Path(f"{path}.stop.{os.getpid()}.part")
+        fd = open_private(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, f"{holder}\n".encode("ascii"))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(temporary, request)
+        print(json.dumps({"result": STOP_REQUESTED, "pid": holder}))
+        return 0
     try:
         # The lock is the liveness proof, so no separate signal-0 probe.
         os.kill(holder, signal.SIGTERM)

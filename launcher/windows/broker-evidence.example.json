@@ -1,0 +1,16 @@
+{
+  "VSIGNAL_MT5_REFERENCE_SYMBOLS": {"EURUSD": "REPLACE_EURUSD_SYMBOL", "XAUUSD": "REPLACE_XAUUSD_SYMBOL"},
+  "VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF": {
+    "EURUSD": {"symbol": "REPLACE_EURUSD_SYMBOL", "product_kind": "SPOT_FX", "evidence_id": "", "description": "", "currency_base": "", "currency_profit": "", "contract_size": "", "tick_size": "", "digits": 0, "trade_calc_mode": 0, "quote_basis": "BID"},
+    "XAUUSD": {"symbol": "REPLACE_XAUUSD_SYMBOL", "product_kind": "GOLD_CFD", "evidence_id": "", "description": "", "currency_base": "", "currency_profit": "", "contract_size": "", "tick_size": "", "digits": 0, "trade_calc_mode": 0, "quote_basis": "BID"}
+  },
+  "VSIGNAL_MT5_REFERENCE_CLOCK_PROOF": [
+    {"utc_start": 0, "offset_seconds": 0, "evidence_id": ""}
+  ],
+  "VSIGNAL_MT5_REFERENCE_SESSION_PROOF": {
+    "REPLACE_EURUSD_SYMBOL": {"sessions": "", "quote_sessions": "", "valid_from": 0, "valid_until": 0, "evidence_id": "", "closures": []},
+    "REPLACE_XAUUSD_SYMBOL": {"sessions": "", "quote_sessions": "", "valid_from": 0, "valid_until": 0, "evidence_id": "", "closures": [
+      {"utc_start": 0, "utc_end": 0, "evidence_id": ""}
+    ]}
+  }
+}

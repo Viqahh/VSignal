@@ -163,6 +163,8 @@ class CrossAssetAnalysis(BaseModel):
     generated_at: datetime
     latest_observation: str
     provider: str
+    source_symbol: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    quote_basis: str | None = Field(default=None, exclude_if=lambda value: value is None)
     data_semantics: str
     capability_provenance: CapabilityEvidence
     explanation: CrossAssetExplanation

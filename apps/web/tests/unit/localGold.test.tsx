@@ -145,7 +145,7 @@ describe("owner-local Gold BFF", () => {
     expect(screen.getByText("UNSPECIFIED")).toBeInTheDocument();
     expect(screen.getByText("close: -0.60")).toBeInTheDocument();
     expect(screen.getByText("close: 0.60")).toBeInTheDocument();
-    expect(screen.getByText(/tidak ada penyesuaian spread/)).toBeInTheDocument();
+    expect(screen.getByText(/no spread adjustment is made/)).toBeInTheDocument();
   });
 
   it("shows valid broker evidence and reference mismatch without implying trade eligibility", async () => {
@@ -158,8 +158,8 @@ describe("owner-local Gold BFF", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open local monitor" }));
     await openMonitoringTab();
     expect(screen.getAllByText("MISMATCH").length).toBeGreaterThan(0);
-    expect(screen.getByText(/Bukti broker: BROKER_EVIDENCE_VALID/)).toHaveTextContent("Referensi: REFERENCE_MISMATCH");
-    expect(screen.getByText(/Bukti broker: BROKER_EVIDENCE_VALID/)).toHaveTextContent("Kelayakan Demo: BLOCKED");
+    expect(screen.getByText(/Broker evidence: BROKER_EVIDENCE_VALID/)).toHaveTextContent("Reference: REFERENCE_MISMATCH");
+    expect(screen.getByText(/Broker evidence: BROKER_EVIDENCE_VALID/)).toHaveTextContent("Demo eligibility: BLOCKED");
     expect(screen.getByRole("button", { name: "Start M15 monitoring" })).toBeDisabled();
   });
 

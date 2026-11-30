@@ -1,0 +1,310 @@
+# Victory AI — IT handover (start here)
+
+Victory AI is the product name; the repository, packages, EA files and API
+contracts keep their `VSignal` identifiers for compatibility.
+
+This page is the single entrypoint for IT. It tells you what to install, in
+which order, and which document holds each **executable** step. Sections
+marked *Reference* explain; sections marked *Run* are commands. Nothing here
+requires the owner's MacBook.
+
+## 1. Release candidate
+
+| Item | Value |
+|---|---|
+| Repository | `https://github.com/Viqahh/VSignal` (private) |
+| Candidate branch | `codex/p5-victory-data-vps`, draft PR #116 |
+| Candidate commit | The PR #116 head commit named in its description (P6 candidate, 30 Nov 2026). Always install by exact SHA. |
+| Production today | `main` at `81df10c` (deployed to Vercel 27 Nov 2026) |
+| Status | IT-reviewable source candidate. **Not** merged, **not** deployed, **not** production-accepted. |
+
+*Run* — retrieve the exact candidate (replace `<SHA>` with the PR #116 head):
+
+```bash
+git clone https://github.com/Viqahh/VSignal.git VictoryAI-Source
+cd VictoryAI-Source
+git fetch origin codex/p5-victory-data-vps
+git checkout --detach <SHA>
+git rev-parse HEAD        # must print <SHA>
+git status --porcelain    # must print nothing (the Windows installer refuses a dirty checkout)
+```
+
+After the owner approves the merge, use `git switch main && git pull --ff-only`
+and confirm `git rev-parse HEAD` equals the merge commit.
+
+## 2. Architecture and repository (*Reference*)
+
+| Component | Path | Role | Runs on |
+|---|---|---|---|
+| Website + BFF | `apps/web` (Next.js 16, React 19) | UI and server-side proxy; holds the server-only engine URL and service token | Vercel (`vsignal-web`) |
+| Engine | `services/engine` (FastAPI, Python 3.12) | Market data, analysis, scanner, history, platform accounts, monitoring, risk, Demo session logic | Vercel (`vsignal-engine`) today; company Windows VPS for MT5-backed data |
+| Host agent / scheduler | `mt5/*.py` | Account-bound read-only observation, scheduler, Demo/notification bridge (send gates off) | macOS owner install, or the Windows VPS |
+| MQL5 EAs | `mt5/*.mq5`, `*.ex5`, `ea-manifest.sha256` | Read-only reference export, candles, marks, notifier, trader (manifest-verified) | Dedicated MT5 terminals |
+| Windows package | `launcher/windows` | Install, configure, start/stop, backup, recover, rollback, validators | Company VPS |
+| macOS package | `launcher/macos` | Owner's personal app, panel and launcher | Owner's Mac only |
+| Docs / phase records | `docs`, `prompts`, `CURRENT_PHASE.md` | Specifications, runbooks, acceptance evidence | — |
+
+Data flow: browser → web BFF (server-side) → engine over HTTPS with
+`Authorization: Bearer <service token>` → providers (Binance/vendor by
+default; MT5 reference only after broker certification) and the account host.
+
+## 3. Requirements (*Reference*)
+
+- Windows VPS: Windows x64, Python 3.12 x64 (`py -3.12`), Git, PowerShell 5.1+,
+  NTFS, one dedicated interactive Windows account that stays logged in for MT5,
+  managed HTTPS reverse proxy, firewall, backup storage, credential vault.
+- Build/test workstation (any OS): Node 22, pnpm 11.11, Python 3.12.
+- External accounts: GitHub access, Vercel project access (owner), broker
+  Demo logins entered interactively by IT, optional vendor/LLM API keys.
+
+## 4. Install and operate the Windows VPS (*Run*)
+
+The executable runbook is [`P5_WINDOWS_INSTALL.md`](P5_WINDOWS_INSTALL.md).
+Follow it in this order, using the candidate checkout from section 1 as
+`C:\VictoryAI-Source` (its `git switch main` line applies only after merge):
+
+1. [Host preparation](P5_WINDOWS_INSTALL.md#host-preparation) — `Install`,
+   `Configure` (prompts for the service token; DPAPI-stored), `Start`, `Status`.
+2. [Dedicated MT5 installation](P5_WINDOWS_INSTALL.md#dedicated-mt5-installation-and-owner-sessions)
+   — two separate portable terminals: `Reference` (data only) and `P4XHost`
+   (account host). Never reuse a trading terminal or copy a signed-in profile.
+3. [Read-only terminal and source configuration](P5_WINDOWS_INSTALL.md#read-only-terminal-and-source-configuration)
+   — keep `VSIGNAL_CROSS_ASSET_SOURCE=VENDOR` until broker evidence passes.
+4. [Shutdown, backup, recovery and rollback](P5_WINDOWS_INSTALL.md#shutdown-backup-recovery-and-rollback).
+
+Lifecycle commands (all `-Root C:\VictoryAI`): `Install`, `Configure`,
+`Start`, `Stop` (revokes grants first), `Status`, `Backup` (stopped only,
+SHA-256 sidecar), `Recover`, `Rollback -Backup <zip>`. `PrepareAuthorizedDemo`,
+`PrepareAuthorizedMobile` and `PairMobile` are owner-approval actions — IT must
+not run them on its own initiative.
+
+Validate configuration before every `Configure`:
+
+```powershell
+$env:PYTHONPATH = "$release\services\engine;$release"
+& "$release\.venv\Scripts\python.exe" "$release\launcher\windows\validate_config.py" C:\VictoryAI\settings.review.json
+```
+
+Database: the platform SQLite database and workspaces are created under
+`C:\VictoryAI\state` on first start; `Recover` refuses to create a missing
+database. The optional research PostgreSQL (`DATABASE_URL`) is not needed for
+the VPS runtime. Backups contain state, approvals, database, reference cache and
+DPAPI-wrapped secrets; store them in IT's private backup storage only.
+
+## 5. Environment and secrets (*Reference*)
+
+Windows settings live in `C:\VictoryAI\settings.json` (template
+`launcher/windows/settings.example.json`, validated by `validate_config.py`,
+unknown keys refused). Engine/web examples: `.env.example`,
+`apps/web/.env.example` (never loaded automatically).
+
+| Setting | Where | Required | Default / rule |
+|---|---|---|---|
+| `VSIGNAL_ENGINE_BASE_URL` | Vercel web (server-only) | Yes | HTTPS engine URL, or loopback in development |
+| `VSIGNAL_SERVICE_API_TOKEN` | Vercel web secret **and** VPS (`Configure`, DPAPI) | Yes once the engine is remote | ≥ 32 random bytes; never `NEXT_PUBLIC_`, JSON, Git, logs or command lines |
+| `VSIGNAL_CROSS_ASSET_SOURCE` | VPS settings | No | `VENDOR`; `MT5_REFERENCE` only after certification |
+| `VSIGNAL_PLATFORM_ENABLED` / `_SYNTHETIC` | VPS settings | Yes | explicit `true`/`false`; company runtime must be `SYNTHETIC=false` |
+| `VSIGNAL_PLATFORM_DB` / `_WORKSPACES` | VPS settings | Yes | absolute paths under `C:\VictoryAI\state` |
+| `VSIGNAL_MT5_REFERENCE_*` | VPS settings | Only for MT5 data | terminal, files, cache, login, server, symbols and the three reviewed proofs |
+| `VSIGNAL_MT5_DEMO_*`, `VSIGNAL_WINDOWS_SESSIONS`, `VSIGNAL_WINDOWS_POLICY_TEMPLATE`, `VSIGNAL_WINDOWS_NTP_SERVER` | VPS settings | Only with an enabled agent | account binding must be complete; sessions `false` by default |
+| Vendor/LLM keys, `VSIGNAL_HISTORY_SIGNING_KEY` | Vercel engine secrets | Optional | absent ⇒ feature reports unavailable |
+| `VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, `VSIGNAL_PERFORMANCE_UI_ENABLED` | engine / web | No | `false`; public Signal Performance stays disabled |
+
+Secret ownership: IT owns the VPS account, DPAPI secrets, certificates, vault,
+broker Demo credentials it enters interactively, and the agent credential.
+The owner owns Vercel, GitHub, the personal Mac and every authorization
+password. A secret is never shared between the Mac and the VPS.
+
+## 6. HTTPS, firewall and Vercel (*Run, owner + IT*)
+
+1. Engine listens on loopback `127.0.0.1:8018`; only the managed HTTPS proxy
+   may reach it. MT5 terminals, data files, the database and backups are never
+   exposed.
+2. IT gives the owner the HTTPS engine URL; the owner sets it and the same
+   service token as server-only Vercel environment variables of `vsignal-web`.
+3. Probe: `GET https://<engine>/health` → `{"status":"ok"}`; an `/api/v1/...`
+   request without the bearer token must return `401 SERVICE_UNAUTHORIZED`.
+
+## 7. Release controls — merge equals deployment (*Reference, mandatory*)
+
+Verified 30 Nov 2026: the Vercel GitHub integration builds a **Preview** for
+every pushed commit (both projects) and a **Production** deployment for every
+commit on `main` (`81df10c` reached Production for `vsignal-web` and
+`vsignal-engine` on 27 Nov). `main` has no branch protection. GitHub Actions
+CI is manual-only (`workflow_dispatch`) while billing is blocked, so nothing
+checks a merge automatically.
+
+Production state verified 30 Nov 2026 (read-only requests to the public
+domains and GitHub deployment records; Vercel environment variables could not
+be read because no Vercel session or CLI was available — the owner must
+confirm them in the dashboard):
+
+| Item | `vsignal-web` | `vsignal-engine` |
+|---|---|---|
+| Current production (commit `81df10c`, 27 Nov 17:05 UTC) | `vsignal-npsay340i-viqahhs-projects.vercel.app` | `vsignal-engine-mj49ehhav-viqahhs-projects.vercel.app` |
+| Previous production (`f7b7173`) | `vsignal-nnfmp1mhi-viqahhs-projects.vercel.app` | `vsignal-engine-p9r3fsq9l-viqahhs-projects.vercel.app` |
+| Public domain | `vsignal-web.vercel.app` | `vsignal-engine.vercel.app` |
+| Observed | `/` 200; `/account`, `/gold`, `/performance` 404 (platform and public performance off) | `/health` 200; `/api/platform/*` 404 (platform off); performance API 404 (not exposed); catalog providers only Twelve Data, FMP, cTrader (no `MT5_REFERENCE`); Windows routes 404 |
+
+Rollback target after the merge deploys: promote the `81df10c` deployments
+above (Vercel → Deployments → Instant Rollback).
+
+Therefore **merging PR #116 deploys it to production**. That is acceptable
+only because every capability added since `81df10c` is off by default:
+source `VENDOR`, Windows routes 404 unless `os.name == "nt"` and enabled,
+service token optional, platform inert unless enabled, all send gates
+`False`, public performance disabled. Before merging, the owner must:
+
+1. confirm in Vercel that neither project sets `VSIGNAL_CROSS_ASSET_SOURCE`,
+   `VSIGNAL_WINDOWS_*`, `VSIGNAL_PLATFORM_SYNTHETIC=true` or public
+   performance flags, and record the current production deployment for
+   instant rollback;
+2. either accept the automatic production deployment of the merge commit, or
+   temporarily disable production auto-deploy (Vercel → Project → Git) and
+   promote manually after a Preview check;
+3. after deployment, verify `/health`, Analysis, Signal AI, Scanner, History,
+   Chart Review and the Account sign-in on production; roll back in Vercel if
+   any regresses.
+
+## 8. Owner-only controls (*Reference*)
+
+- **Demo Trading**: requires the owner's password, a current reviewed broker
+  policy, one live bound host, the independent cutoff lease and a separately
+  derived Demo-only build. Starts paused; Stop/expiry/cutoff loss revoke.
+  No real-money trading exists. IT never prepares or resumes it.
+- **Smart Alerts**: pairing and alert recording work without sending. Sending
+  needs its own owner approval, review ID and derived build; quota, expiry and
+  revocation are enforced by engine, host and EA. See
+  [Smart Alerts on Windows](P5_WINDOWS_INSTALL.md#separately-reviewed-smart-alerts-on-windows).
+- **Broker evidence**: product, clock/DST, session and exceptional-closure
+  proofs plus data rights are supplied by the broker/owner and validated with
+  `review_broker.py` and `validate_config.py --live-reference`
+  ([runbook](P5_WINDOWS_INSTALL.md#read-only-terminal-and-source-configuration),
+  [current status](P5_ACCEPTANCE_MATRIX.md)). Unsupported markets, MT5 D1 and
+  Dupoin H1 stay `UNAVAILABLE`.
+
+## 9. macOS independence (*Reference, mandatory*)
+
+The owner's Mac install is a separate deployment with its own state,
+credentials, grants and release history; it binds to `127.0.0.1` only and
+keeps running when the VPS is offline, restarted, upgraded or transferred.
+IT never touches it. Criteria and evidence:
+[independent operation](P5_WINDOWS_HANDOVER.md#mandatory-handover-acceptance-independent-macos-and-windows-operation).
+
+## 10. Health and troubleshooting (*Run*)
+
+| Symptom | Check |
+|---|---|
+| Service down | `vsignal.ps1 -Action Status`; `GET /health`; Scheduled Task history |
+| `401/503 SERVICE_*` | token missing, < 32 bytes or different between Vercel and VPS |
+| Market `UNAVAILABLE` | expected without certified evidence; `GET /api/v1/cross-assets/reference-health` names the reason |
+| `STALE` data | provider outage or closed session; never forced; recovers on the next fresh bar |
+| Scheduler halted | crash-loop halt; inspect logs, then `Recover` (explicit `--confirm` gate) |
+| Upgrade failed | `Stop`, `Rollback -Backup <zip>`, verify, `Start` |
+
+## 11. IT acceptance checklist
+
+- [ ] Exact candidate SHA checked out, clean; `Install` completed; send gates printed `False`.
+- [ ] `validate_config.py` VALID for the company settings; source `VENDOR`.
+- [ ] Two dedicated portable terminals; Algo Trading off on the reference terminal.
+- [ ] HTTPS `/health` OK; unauthenticated `/api/v1` returns 401.
+- [ ] `Start` → `Stop` → `Backup` (hash recorded) → `Recover` → `Rollback` → `Start` observed.
+- [ ] Reboot: tasks start in order; cutoff lease before agent; no grant survives.
+- [ ] VPS stopped while the owner confirms the Mac keeps monitoring.
+- [ ] Vercel production env reviewed (section 7) before any merge.
+- [ ] Results recorded in [the acceptance record](P5_WINDOWS_INSTALL.md#acceptance-record) with masked logins.
+
+## 11a. Brand assets (*Reference*)
+
+Extracted from the owner's original logo (background, waves and glow
+removed): `apps/web/public/brand/victory-ai-logo.png` (sidebar and sign-in
+lockup), `apps/web/public/brand/victory-ai-emblem.png` (mobile header),
+`apps/web/app/icon.png` and `apple-icon.png` (browser), the macOS app icon
+`launcher/macos/VSignal.app/Contents/Resources/VictoryAI.icns`, and
+`launcher/windows/VictoryAI.ico`. The Windows package registers Scheduled
+Tasks and creates no shortcut, so the `.ico` is supplied for any shortcut IT
+creates. The owner's installed Mac app keeps its current icon until an
+owner-approved runtime refresh.
+
+## 12. Known limitations and external dependencies
+
+- Native Windows execution has never run (no Windows runner; Actions billing
+  blocked): every Windows behaviour is **UNVERIFIED**.
+- No MT5 instrument/timeframe is certified; broker evidence is outstanding.
+- Company VPS, HTTPS, firewall, secrets and data rights are outstanding.
+- Demo execution and handset notification delivery on Windows need owner UAT.
+- P4 24-hour soak is DEFERRED until the VPS is accepted.
+- Residual advisory: `zod` 3.x memory-exhaustion advisory (fix only in 4.x).
+  Mitigated server-side: every BFF route that validates an untrusted request
+  body with zod now reads it through the bounded streaming reader first
+  (16 KB for cross-asset analysis requests, 1 MB for snapshot artifacts and
+  History's existing bounds) and answers 413 before zod runs; the platform and
+  local Gold proxies do not use zod and already refuse bodies over 8 KB / 4 KB. Track a
+  zod 4 migration separately.
+
+## 13. Maintenance and ownership transfer
+
+- Upgrades: `Stop` → `Backup` → checkout new exact SHA → `Install` → verify →
+  `Start`; keep the previous backup for `Rollback`.
+- Logs, caches and the reference cache are bounded by the runtime (log trim,
+  500 bars per pair); backups are not pruned automatically — IT sets retention.
+- Transferring the VPS transfers only Windows-side credentials, state and
+  backups; rotate the service token (`Configure -RotateSecrets`) and update
+  Vercel. The owner's Mac and its accounts are never part of a transfer.
+- Reproduce the release checks from a clean checkout (results in section 14):
+
+```bash
+cd services/engine && python3.12 -m venv .venv && ./.venv/bin/pip install -e ".[dev,ml]"
+PYTHONPATH="$PWD:$PWD/../.." ./.venv/bin/python -m pytest -q              # engine suite
+cd ../.. && PYTHONPATH="$PWD/services/engine:$PWD" services/engine/.venv/bin/python -m pytest -q tests/mt5 launcher/macos/tests launcher/windows
+cd apps/web && pnpm install --frozen-lockfile && pnpm lint && pnpm typecheck && pnpm test:run && pnpm build
+pnpm exec playwright test                                   # fixture journeys
+VSIGNAL_PYTHON="$PWD/../../services/engine/.venv/bin/python" pnpm exec playwright test -c playwright.platform.config.ts
+```
+
+  The engine tests need the repository root on `PYTHONPATH` (they import
+  `mt5`). Frozen research suites additionally require their exact pinned ML
+  versions and a real Git checkout; they are research evidence, not runtime.
+
+## 14. P6 acceptance matrix — 30 Nov 2026
+
+Statuses: PASS, FAIL, BLOCKED, UNVERIFIED, DEFERRED. Every result below
+was measured on 30 Nov 2026 in a clean `git archive` copy of the candidate
+with dependencies installed from the manifests (`pnpm install
+--frozen-lockfile`, `pip install -e ".[dev,ml]"`), not in a developer
+checkout. Fixture and synthetic results are labelled as such.
+
+| Area | Status | Evidence and limit |
+|---|---|---|
+| Security: production web dependencies | PASS (after fix) | `next` 16.3.4 had 3 critical unauthenticated RCE, SSRF, Server Actions DoS and cache-disclosure advisories; upgraded to patch release `next`/`eslint-config-next` 16.4.6 and pinned `source-map-js` 1.2.2. `pnpm audit --prod` now reports only zod (see limitations). |
+| Security: secrets and exposure | PASS | No credentials, keys, databases, broker state or private evidence tracked; client bundle contains no server-only variable, token or engine URL; no `NEXT_PUBLIC_` use; no CORS (server-to-server only); Demo login masked in docs. Python runtime pins: no advisories except `pytest` (dev/test only) and the venv's own `pip`. |
+| Security: auth, sessions, isolation, Windows routes | PASS (local) | Hashed 12 h revocable sessions; platform inert unless enabled, loopback-guarded, principal-authenticated; Windows routes 404 unless Windows and enabled; cross-account isolation journeys pass (below). |
+| Engine regression (clean env) | PASS | 7,204 passed, 318 skipped. The 13 failures are all in research reproducibility suites and fail identically on released `main` (which fails 24): frozen ML pins require numpy 2.5.3 (resolved 2.5.5), one audit requires a real `.git`. None is product runtime. |
+| Stale tests (11 engine + 9 web) | PASS (after fix) | Each checked against released `main` and the accepted English/behaviour commits (`1ba3bf8`, `17b4b24`, `3beddcf`, `3522bcb`, `8acf51d`, `182f6fd`); only expectations changed, no safety assertion weakened. One real copy defect fixed: the planned-loss refusal still said `selip`/`komisi`. |
+| Host, scheduler and launchers | PASS | 469 passed (scheduler, bridge, agent, multi-broker, macOS launcher, Windows launcher); MT5 static source checks pass; Python compiles. |
+| Web lint, typecheck, unit, production build | PASS | ESLint 0 errors (2 errors fixed, 1 pre-existing warning); `tsc` clean; 862/862 unit tests; default `next build` succeeds from the clean copy. |
+| Browser journeys — fixture suite | PASS (fixtures) | 97/97: Analysis, Signal AI, Scanner, History, Chart Review, Performance boundary/accessibility/showcase, keyboard and responsive widths, against a stub engine. |
+| Browser journeys — real engine, synthetic deployment | PASS (synthetic) | 13/13 after repairing selectors left in Indonesian: registration/sign-in/out, wrong password, two-tenant isolation, invalid/no session, host enrollment and observation, simulated entry with SL/TP, kill switch and host revocation, risk/profile/limits, settings persistence, Smart Alerts recording/read state with send refused, MT5 Mobile prepare without sending, multi-broker separation, reconciled Demo ticket, all widths and keyboard. Synthetic market data; no broker. |
+| macOS desktop integration | PASS (static) | Panel compiles with the project's `swiftc` command; launcher tests pass; installed app and runtime untouched. |
+| EA manifest and send gates | PASS | 10/10 manifest entries verify; every Demo, mobile, host, capture and export gate `False`, review IDs empty. |
+| Reliability (restart, expiry, revocation, recovery, bounded growth) | PASS (local tests) | Covered by the engine and host suites above (scheduler crash-loop halt, restart revocation, cutoff lease, cache/log bounds, backup/rollback validators); not observed on Windows. |
+| Market-data integrity | PASS | Defaults `VENDOR`/Binance unchanged; MT5 reference rules, closures, minimum history and cache tests pass; no source switched; Dupoin H1 and MT5 D1 `UNAVAILABLE`. |
+| Ruff (engine) | PASS (no new debt) | 98 findings with Ruff 0.17.6 vs 94 on `main`; the 4 extra are import-order differences from the newer Ruff a clean install resolves (Ruff 0.16.6 used by the project reports none). Remaining findings are pre-existing line-length debt. |
+| macOS/Windows independence | PASS (macOS) / UNVERIFIED (live) | P5 mandatory criteria preserved; VPS-offline check needs the live VPS. |
+| Native Windows (PowerShell, tasks, ACL, DPAPI, lifecycle) | UNVERIFIED | No Windows runner; PowerShell not available here; Actions billing blocked and not rerun. |
+| MT5 broker certification | BLOCKED | No broker-reviewed evidence; see `P5_ACCEPTANCE_MATRIX.md`. |
+| Company VPS deployment | BLOCKED | Infrastructure not provided. |
+| Demo execution and handset notifications on Windows | UNVERIFIED | Need owner-approved native UAT. |
+| P4 24-hour soak | DEFERRED | Starts after VPS acceptance. |
+| Final closeout: Gold Monitor polish | PASS | "Manual settings" label; "Effective trading values" shows M15 SL/TP and lot size left, H1 right, gold vertical divider (stacked with a separator on phones); Risk : Reward removed from that summary only; RR buttons still recalculate TP. Unit tests and an isolated synthetic browser check. |
+| Final closeout: branding | PASS | Transparent emblem and lockup assets; sidebar lockup, emblem-only mobile header, sign-in/registration lockup, favicon, Apple icon, macOS `.icns`, Windows `.ico`. Sharp at 1x/2x; images carry accessible names. The app has no collapsed sidebar mode. |
+| Final closeout: zod mitigation | PASS | Bounded body reads before zod on the three remaining routes; regression test (413, no upstream call). |
+| Final closeout: production controls | PASS (black-box) / owner check required | Deployment IDs and rollback targets recorded (section 7); production behaviour confirms every unverified capability is off. Vercel environment values not read (no session). |
+| Final closeout checks | PASS | Web unit 863/863, typecheck, ESLint 0 errors, production build, `next` 16.4.6 in lockfile, audit only zod. Full P6 suites not repeated (unchanged code). |
+
+Verdicts: **IT review — READY.** **Staging (company VPS) — READY TO
+ATTEMPT**, blocked only on IT infrastructure; acceptance requires the
+checklist above. **Merge — CONDITIONALLY READY**, after the owner's explicit
+approval and the Vercel controls in section 7. **Production deployment of
+MT5/Windows capabilities — NOT READY** until native Windows acceptance and
+broker certification pass.

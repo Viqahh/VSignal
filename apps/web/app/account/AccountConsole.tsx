@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { LogOut, OctagonX, RefreshCw } from "lucide-react";
 import { PageHeader } from "../../components/ui/PageHeader";
@@ -406,6 +407,8 @@ function SignIn({ busy, error, onDone, onError, setBusy }: {
 
   return (
     <div className="gm mx-auto max-w-md p-4">
+      <Image src="/brand/victory-ai-logo.png" alt="" width={227} height={40} priority unoptimized
+        className="mb-4 h-10 w-auto" />
       <PageHeader
         title="Victory AI"
         lead="Sign in to access your account, hosts, settings, and journal."

@@ -25,10 +25,11 @@ import os
 import re
 import secrets
 import sqlite3
-import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from app.platform.host_fs import open_private, owned, restrict
 
 # A user id is also a directory name, so its alphabet is checked wherever it is
 # read back out of the database as well as where it is created.
@@ -123,12 +124,12 @@ class Store:
     def __init__(self, path: Path):
         self.path = path
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = open_private(path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            if not owned(fd, info):
                 raise IdentityError("unsafe platform database")
-            os.fchmod(fd, 0o600)
+            restrict(fd)
         finally:
             os.close(fd)
         with self.open() as db:
@@ -220,6 +221,15 @@ class Store:
         if row is None or not ok or row[2]:
             raise IdentityError("email or password is incorrect")
         return self.issue_session(row[0], now)
+
+    def reauthenticate(self, owner_id: str, password: str) -> bool:
+        """Require the signed-in owner's password again before a Windows grant."""
+        with self.open() as db:
+            row = db.execute(
+                "SELECT password, disabled FROM users WHERE id=?", (owner_id,)
+            ).fetchone()
+        stored = row[0] if row else hash_password(secrets.token_urlsafe(32))
+        return bool(row and not row[1] and verify_password(password, stored))
 
     def issue_session(self, user_id: str, now: datetime) -> str:
         token = secrets.token_urlsafe(32)

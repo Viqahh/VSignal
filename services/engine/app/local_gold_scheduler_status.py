@@ -32,6 +32,8 @@ import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from app.platform.host_fs import open_private
+
 SCHEDULER_STATE_ENV = "VSIGNAL_LOCAL_GOLD_SCHEDULER_STATE"
 STATE_VERSION = 1
 MAX_STATE_BYTES = 65536
@@ -66,7 +68,7 @@ EMPTY = {
 def _read(path: Path) -> dict | None:
     """Read the document defensively. Anything unexpected is unreadable, not a default."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = open_private(path, os.O_RDONLY)
     except OSError:
         return None
     try:

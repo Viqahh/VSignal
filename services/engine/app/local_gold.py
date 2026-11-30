@@ -8,7 +8,6 @@ import json
 import os
 import secrets
 import sqlite3
-import stat
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from app.cross_asset.providers import CrossAssetCandle
 from app.cross_asset.runtime import CrossAssetAnalysis
+from app.platform.host_fs import open_private, owned, restrict
 
 RUN_ID = secrets.token_hex(16)
 
@@ -883,12 +883,12 @@ class Journal:
         self.path = path
         self.timeframe = timeframe
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = open_private(path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            if not owned(fd, info):
                 raise ValueError("unsafe local journal")
-            os.fchmod(fd, 0o600)
+            restrict(fd)
         finally:
             os.close(fd)
         with self.open() as db:
@@ -1839,7 +1839,7 @@ class Journal:
             )
             if len(message) > 200:
                 return False
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = open_private(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
                 os.write(fd, message.encode("ascii"))
                 os.fsync(fd)

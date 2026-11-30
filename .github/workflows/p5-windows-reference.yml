@@ -1,0 +1,62 @@
+name: P5 Windows runtime checks
+
+# GitHub Actions billing currently prevents job assignment. Dispatch after it is restored.
+on:
+  workflow_dispatch:
+
+jobs:
+  windows-runtime:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned runtime and tests
+        shell: pwsh
+        run: |
+          python -m pip install -r launcher/windows/requirements.txt
+          python -m pip install --no-deps -e services/engine
+          python -m pip check
+      - name: Parse deployment script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          foreach ($script in @('launcher/windows/vsignal.ps1','launcher/windows/terminal_setup.ps1')) {
+            [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }
+          }
+      - name: Verify host files, locks, configuration and reference contract
+        shell: pwsh
+        env:
+          PYTHONPATH: services/engine;.
+        run: |
+          python -m pytest -q services/engine/tests/platform/test_host_fs.py launcher/windows/test_validate_config.py launcher/windows/test_engine_runner.py launcher/windows/test_windows_session.py
+          python -m pytest -q tests/mt5/test_offline_scheduler.py -k "windows_stop_request or only_one_scheduler_may_hold_the_state or stop_refuses_a_held_lock"
+          python -m pytest -q services/engine/tests/cross_asset/test_p5_mt5_reference.py tests/mt5/test_reference_source.py
+      - name: Exercise isolated installer and recovery lifecycle
+        shell: pwsh
+        run: |
+          git clean -fd
+          $root = Join-Path $env:RUNNER_TEMP 'VictoryAI-CI'
+          & .\launcher\windows\vsignal.ps1 -Action Install -Root $root -Repo $PWD.Path
+          $config = Get-Content .\launcher\windows\settings.example.json -Raw | ConvertFrom-Json
+          $config.environment.VSIGNAL_PLATFORM_DB = Join-Path $root 'state\platform.db'
+          $config.environment.VSIGNAL_PLATFORM_WORKSPACES = Join-Path $root 'state\workspaces'
+          $config.agent.state = Join-Path $root 'state\scheduler.json'
+          $settings = Join-Path $root 'settings.review.json'
+          $config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $settings
+          (([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')) | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString) | Set-Content -LiteralPath (Join-Path $root 'state\service-token.dpapi')
+          & .\launcher\windows\vsignal.ps1 -Action Configure -Root $root -Settings $settings
+          & .\launcher\windows\vsignal.ps1 -Action Start -Root $root
+          & .\launcher\windows\vsignal.ps1 -Action Stop -Root $root
+          $commit = (Get-Content (Join-Path $root 'current.txt') -Raw).Trim()
+          $release = Join-Path (Join-Path $root 'releases') $commit
+          & (Join-Path $release '.venv\Scripts\python.exe') -c 'import sqlite3,sys; sqlite3.connect(sys.argv[1]).close()' $config.environment.VSIGNAL_PLATFORM_DB
+          & .\launcher\windows\vsignal.ps1 -Action Backup -Root $root
+          & .\launcher\windows\vsignal.ps1 -Action Recover -Root $root
+          $commit | Set-Content -LiteralPath (Join-Path $root 'previous.txt')
+          $backup = Get-ChildItem (Join-Path $root 'backups') -Filter '*.zip' | Select-Object -First 1 -ExpandProperty FullName
+          & .\launcher\windows\vsignal.ps1 -Action Rollback -Root $root -Backup $backup
+          & .\launcher\windows\vsignal.ps1 -Action Status -Root $root

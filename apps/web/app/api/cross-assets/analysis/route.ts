@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { readBoundedJsonBody } from "../../../../lib/server/historyBody";
 import {
   crossAssetAnalysisRequestSchema,
   crossAssetAnalysisSchema,
@@ -26,12 +27,13 @@ function noStoreJson(
 export async function POST(request: Request): Promise<NextResponse> {
   let raw: unknown;
   try {
-    raw = await request.json();
-  } catch {
-    return noStoreJson(
-      { detail: { code: "INVALID_CROSS_ASSET_REQUEST", message: "malformed request" } },
-      400,
-    );
+    raw = await readBoundedJsonBody(request, 16 * 1024);
+  } catch (cause) {
+    // Bounded before zod validates anything (residual zod 3 memory advisory).
+    if (cause instanceof Error && "httpStatus" in cause && cause.httpStatus === 413) {
+      return noStoreJson({ detail: { code: "INVALID_CROSS_ASSET_REQUEST", message: "request too large" } }, 413);
+    }
+    return noStoreJson({ detail: { code: "INVALID_CROSS_ASSET_REQUEST", message: "malformed request" } }, 400);
   }
   const body = crossAssetAnalysisRequestSchema.safeParse(raw);
   if (!body.success) {

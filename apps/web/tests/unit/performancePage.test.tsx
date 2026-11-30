@@ -155,7 +155,7 @@ describe("evidence separation", () => {
 describe("metric presentation", () => {
   it("shows only source-backed outcome counts in the summary", async () => {
     await renderPage();
-    const counts = document.querySelector('dl[aria-label="Jumlah hasil historis"]');
+    const counts = document.querySelector('dl[aria-label="Historical outcome counts"]');
     expect(counts).toBeInTheDocument();
     expect(within(counts as HTMLElement).getByText(String(HISTORICAL.breakdowns[0].target_counts?.tp_hit))).toBeInTheDocument();
   });
@@ -517,7 +517,7 @@ describe("warnings and provenance", () => {
   it("carries the mandatory disclosure and the sample-threshold note", async () => {
     await renderPage();
     expect(
-      screen.getByText(/bukan prakiraan, hasil profit/),
+      screen.getByText(/not forecasts, profit results/),
     ).toBeInTheDocument();
     expect(
       screen.getByText(/display convention, not statistical significance/),
@@ -741,7 +741,7 @@ describe("the breakdown table", () => {
 
   it("labels the row selector readably while submitting the exact key", async () => {
     await renderPage({ dimension: "requested_strategy" });
-    const select = screen.getByLabelText("Lihat detail") as HTMLSelectElement;
+    const select = screen.getByLabelText("View details") as HTMLSelectElement;
     expect(
       Array.from(select.options).map((option) => [
         option.value,
@@ -758,7 +758,7 @@ describe("the breakdown table", () => {
     // An instrument symbol and a canonical timeframe are identifiers,
     // not phrases: "Btcusdt" would be wrong and unsearchable.
     await renderPage({ dimension: "instrument" });
-    const select = screen.getByLabelText("Lihat detail") as HTMLSelectElement;
+    const select = screen.getByLabelText("View details") as HTMLSelectElement;
     for (const option of Array.from(select.options)) {
       expect(option.textContent).toBe(option.value);
     }

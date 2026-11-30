@@ -21,13 +21,13 @@ it("opens on account trading results and separates corrected research and unavai
   render(<Performance dashboard={dashboard} />);
   expect(screen.getByRole("tab", { name: "Trading Performance" })).toHaveAttribute("aria-selected", "true");
   expect(document.getElementById("performance-panel-research")).toHaveClass("hidden");
-  expect(screen.getByText("RR aktual rata-rata")).toBeInTheDocument();
-  expect(screen.getAllByText("Belum tersedia").length).toBeGreaterThan(1);
+  expect(screen.getByText("Average actual RR")).toBeInTheDocument();
+  expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(1);
   fireEvent.click(screen.getByRole("tab", { name: "Strategy Research" }));
   expect(document.getElementById("performance-panel-trading")).toHaveClass("hidden");
-  expect(screen.getByText("Backtest historis · data terkoreksi")).toBeInTheDocument();
-  expect(screen.getByText(/Koreksi: 83 hari/)).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByText("Data shadow tidak tersedia untuk akun atau perangkat ini.")).toBeInTheDocument());
+  expect(screen.getByText("Historical backtest · corrected data")).toBeInTheDocument();
+  expect(screen.getByText(/Correction: 83 days/)).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("Shadow data is unavailable for this account or device.")).toBeInTheDocument());
 });
 
 it("keeps account browsing read-only and hides prior shadow results during an account change and denial", async () => {
@@ -55,6 +55,6 @@ it("keeps account browsing read-only and hides prior shadow results during an ac
   expect(screen.queryByText("7 / 100")).not.toBeInTheDocument();
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   deny(new Response(null, { status: 403 }));
-  await waitFor(() => expect(screen.getByText("Data shadow tidak tersedia untuk akun atau perangkat ini.")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Shadow data is unavailable for this account or device.")).toBeInTheDocument());
   expect(screen.queryByText("7 / 100")).not.toBeInTheDocument();
 });

@@ -594,7 +594,9 @@ const { chromium, expect } = require('@playwright/test');
         assert account.dashboard()["monitoring"]["M15"]["state"] == "BLOCKED"
         account.monitor("M15", enabled=False)
         account.monitor("H1", enabled=False)
-        assert account.dashboard()["monitoring"]["M15"]["state"] == "STOPPED"
+        # An expired authorization outranks the switch (8acf51d): still BLOCKED.
+        stopped = account.dashboard()["monitoring"]["M15"]
+        assert stopped["state"] == "BLOCKED" and stopped["enabled"] is False
         agent_id = account.get("/agents").json()["agents"][0]["agent_id"]
         assert account.post("/agents/revoke", {"agent_id": agent_id}).status_code == 200
         with pytest.raises(CycleUnavailable):

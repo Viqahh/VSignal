@@ -345,8 +345,9 @@ def test_a_restarted_scheduler_resumes_without_recycling_the_bar(tmp_path: Path)
 def test_agent_due_one_second_after_boundary_survives_restart(tmp_path: Path):
     from mt5.vsignal_agent import _parser
 
-    assert _parser().parse_args(["run", "--state", str(tmp_path / "state.json"),
-                                 "--mt5-files", str(tmp_path)]).grace_seconds == 1
+    base = ["run", "--state", str(tmp_path / "state.json"), "--mt5-files", str(tmp_path)]
+    assert _parser().parse_args(base).grace_seconds is None  # run() then applies +3 s for MT5
+    assert _parser().parse_args([*base, "--grace-seconds", "1"]).grace_seconds == 1
     moment = [NOW + timedelta(milliseconds=500)]
     clock = lambda: moment[0]
     journal = armed(tmp_path)

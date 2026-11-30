@@ -26,9 +26,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Annotated, Protocol, runtime_checkable
+from typing import Annotated, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, PlainSerializer, model_validator
+from pydantic import BaseModel, Field, PlainSerializer, model_validator
 
 from .domain import (
     CANONICAL_INSTRUMENTS,
@@ -63,6 +63,8 @@ class CrossAssetProviderId(StrEnum):
     CTRADER = "CTRADER"
     #: The monitored MT5 terminal's own candles, not a vendor feed.
     MT5_BROKER = "MT5_BROKER"
+    #: Dedicated reference terminal, never the selected trading account.
+    MT5_REFERENCE = "MT5_REFERENCE"
 
 
 class CrossAssetDataStatus(StrEnum):
@@ -221,6 +223,11 @@ class CrossAssetCandle(BaseModel):
     volume: DecimalStr | None = None
 
     is_closed: bool
+    #: Present only for broker reference bars; omitted from vendor payloads.
+    source_symbol: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    quote_basis: Literal["BID", "LAST"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _enforce_invariants(self) -> CrossAssetCandle:

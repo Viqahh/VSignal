@@ -1033,7 +1033,7 @@ mobile_reason() {  # preflight codes in the owner's words; an unknown one is sho
       EA_NOT_PREPARED) text+="Notification EA for this version was not found; update Victory AI. " ;;
       TERMINAL_FOLDER_MISSING) text+="Broker terminal folder not found. " ;;
       ALREADY_AUTHORIZED) text+="Previous authorization still exists; revoke it first. " ;;
-      KILL_OR_MODE_CHANGED) text+="Aktifkan penghentian darurat dan matikan eksekusi. " ;;
+      KILL_OR_MODE_CHANGED) text+="Engage the emergency stop and disable execution. " ;;
       *ORDER_CAPABILITY*|DEMO_SESSION_PRESENT|EXECUTION_*) text+="Order authorization is active; end it first. " ;;
       *) text+="$code " ;;
     esac
@@ -1095,7 +1095,7 @@ cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first miss
     case "$out" in
       WAIT_WINDOW) say "Authorization starts at $(print -r -- "$step" | json_field at). Open this guide again then."; return 0 ;;
       EXPIRED) cmd_mobile_revoke; say "Authorization expired. No message was sent after the deadline."; return 1 ;;
-      BUILD) note "Menyiapkan versi uji sementara…"
+      BUILD) note "Preparing a temporary test version…"
         apply_in_process && { load_config; agent_wanted && start_agent; true; } || { cmd_mobile_revoke; say "Test version could not be prepared; authorization revoked."; return 1 } ;;
       SESSION) cmd_session_start || { say "Monitoring session required. Correct it and reopen this guide."; return 1 } ;;
       TERMINAL) sleep 5; (( tries % 4 )) && continue
@@ -1108,7 +1108,7 @@ cmd_mobile_guide() {  # one flow, safe to reopen: it continues at the first miss
       ENTER_ID) out=$(mobile_py feed 2>&1)
         if [[ "$out" != *'"accepted": true'* ]]; then
           case "$(reason "$out")" in  # asked only when no right ID is kept; a host problem is said as one
-            *Keychain*|*"bukan lagi"*) cmd_mobile_id || return 1 ;;
+            *Keychain*|*"no longer"*) cmd_mobile_id || return 1 ;;
             *) mobile_alert "You do not need to enter the ID again. $(reason "$out")"; return 1 ;;
           esac
         fi
@@ -1420,8 +1420,8 @@ cmd_notify_start() {  # hours messages beside(0|1) kind...: ongoing delivery, it
   [[ "$out" == "[]" ]] || { say "Notification sending cannot be prepared.$(mobile_reason "$out")"; return 1 }
   local who; who=$(guide_py profile | json_field account)
   [[ -n "$who" ]] || { say "Selected account cannot be read."; return 1 }
-  owner_ok "Authorize sending notifikasi berkelanjutan ke MT5 Mobile?
-Akun: $who
+  owner_ok "Authorize ongoing notifications to MT5 Mobile?
+Account: $who
 ${#@} alert types, up to $messages messages (repeats count), ends automatically after $hours hours.
 This authorization does not permit orders.${${(M)beside:#1}:+ Remains valid during a Demo session, through a separate notification EA.}
 An unverified phone starts with one test message. Services briefly restart${${(M)resume:#1}:+; Demo entries resume after reconciliation}." "Authorize sending" || return 1

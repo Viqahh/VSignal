@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { MAX_HISTORY_ARTIFACT_BYTES, readBoundedJsonBody } from "../../../../lib/server/historyBody";
 import { decisionSupportAnalysisSchema } from "../../../../lib/contracts/analysis";
 import { decisionSupportAnalysisV3Schema } from "../../../../lib/contracts/analysisV3";
 import { crossAssetAnalysisSchema } from "../../../../lib/contracts/crossAssetAnalysis";
@@ -47,8 +48,12 @@ export async function POST(
   }
   let raw: unknown;
   try {
-    raw = await request.json();
-  } catch {
+    raw = await readBoundedJsonBody(request, MAX_HISTORY_ARTIFACT_BYTES);
+  } catch (cause) {
+    // Bounded before zod validates anything (residual zod 3 memory advisory).
+    if (cause instanceof Error && "httpStatus" in cause && cause.httpStatus === 413) {
+      return json({ detail: { code: "INVALID_EXPLANATION_SNAPSHOT", message: "artifact too large" } }, 413);
+    }
     return json({ detail: { code: "INVALID_EXPLANATION_SNAPSHOT", message: "invalid artifact" } }, 400);
   }
   const requestSchema = kind === "analysis"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -380,8 +381,8 @@ def order_loss(sl_distance: Decimal, lot: Decimal, policy, contract: Decimal, po
     fee = settled_commission(lot, commission_per_lot, True)
     total = ((sl_distance + slip) * lot * contract + fee).quantize(Decimal("0.01"),
                                                                    rounding=ROUND_UP) + fee
-    return total, (f"(SL {sl_distance} + selip {slip}) × {lot} lot × {contract} "
-                   f"+ komisi {2 * fee} = {total}")
+    return total, (f"(SL {sl_distance} + slippage {slip}) × {lot} lot × {contract} "
+                   f"+ commission {2 * fee} = {total}")
 
 
 @dataclass(frozen=True)
@@ -480,6 +481,11 @@ def session_grant_state(
         return "NOT_STARTED"
     if now > grant.valid_until_utc:
         return "EXPIRED"
+    if os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT"):
+        from app.platform.cutoff_lease import current
+
+        if not current(now):
+            return "CUTOFF_UNAVAILABLE"
     if (grant.user_id != user_id or (device_id is not None and grant.device_id != device_id)
             or (account_binding is not None and grant.account_binding != account_binding)):
         return "BINDING_MISMATCH"

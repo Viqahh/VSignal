@@ -62,7 +62,7 @@ KNOWN_PROVIDER_IDS: frozenset[str] = frozenset(
     # MT5_BROKER is the monitored terminal itself -- MT5, not any one broker.
     # It is a source of candles like any other here; being the broker is what
     # makes it primary for GOLD, not what makes it special to this boundary.
-    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE", "CTRADER", "MT5_BROKER"}
+    {"TWELVE_DATA", "ALPHA_VANTAGE", "FMP", "MASSIVE", "CTRADER", "MT5_BROKER", "MT5_REFERENCE"}
 )
 
 
@@ -324,6 +324,8 @@ class EvidenceScope(StrEnum):
     #: broker terminal. Same standard -- real data really returned -- but it
     #: is not a vendor preflight and is not described as one.
     AUTHORIZED_BROKER_CAPTURE = "AUTHORIZED_BROKER_CAPTURE"
+    #: A request succeeded against the configured dedicated reference terminal.
+    RUNTIME_OBSERVATION = "RUNTIME_OBSERVATION"
 
 
 class CapabilityEvidence(BaseModel):
@@ -754,7 +756,7 @@ VERIFIED_CAPABILITIES: Mapping[str, tuple[CapabilityEvidence, ...]] = MappingPro
 #: The monitored MT5 terminal never takes part in implicit resolution. It is
 #: the owner's own broker, chosen deliberately for broker-first monitoring,
 #: never a fallback something else can land on by accident.
-NEVER_IMPLICIT_PROVIDERS: frozenset[str] = frozenset({"MT5_BROKER"})
+NEVER_IMPLICIT_PROVIDERS: frozenset[str] = frozenset({"MT5_BROKER", "MT5_REFERENCE"})
 
 # Exactly one provider may back each (instrument, OHLC data kind, timeframe)
 # cell. Runtime dispatch resolves a cell by scanning evidence and taking the

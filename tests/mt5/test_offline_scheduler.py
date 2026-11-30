@@ -73,6 +73,7 @@ from mt5.local_gold_scheduler import (
     SchedulerError,
     SingleInstance,
     State,
+    _stop_requested,
     close_session,
     completed_bar,
     halted_reason,
@@ -87,6 +88,16 @@ from mt5.local_gold_scheduler import (
     trim_log,
     trim_logs,
 )
+
+
+def test_windows_stop_request_is_bound_to_the_current_holder(tmp_path):
+    state = tmp_path / "scheduler.json"
+    request = tmp_path / "scheduler.json.stop"
+    request.write_text("1\n")
+    assert not _stop_requested(state)
+    request.write_text(f"{os.getpid()}\n")
+    assert _stop_requested(state)
+    assert not request.exists()
 
 OWNER_TOKEN = "synthetic-owner-token-for-offline-tests-02"
 # 12:00:30 UTC: the M15 candle 11:45 and the H1 candle 11:00 are both complete
@@ -2753,6 +2764,25 @@ class CommandLine(unittest.TestCase):
         ])
         self.assertEqual(code, 2)
 
+
+class StateDirectoryCompatibilityTest(unittest.TestCase):
+    def test_posix_state_save_keeps_accepted_symlinked_directory_behavior(self):
+        with tempfile.TemporaryDirectory() as root:
+            real = Path(root) / "real"
+            real.mkdir(mode=0o700)
+            (Path(root) / "link").symlink_to(real, target_is_directory=True)
+            state = State(Path(root) / "link" / "agent-state.json", ("M15",))
+            state.save()
+            self.assertTrue((real / "agent-state.json").is_file())
+
+    def test_host_modules_import_with_the_repository_root_alone(self):
+        root = Path(__file__).resolve().parents[2]
+        code = ("import sys, mt5.local_gold_scheduler, mt5.local_gold_bridge, "
+                "mt5.vsignal_agent, mt5.account_export; "
+                "sys.exit(any(m == 'app' or m.startswith('app.') for m in sys.modules))")
+        with tempfile.TemporaryDirectory() as elsewhere:
+            subprocess.run([sys.executable, "-c", code], check=True, cwd=elsewhere,
+                           env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(root)})
 
 if __name__ == "__main__":
     unittest.main()

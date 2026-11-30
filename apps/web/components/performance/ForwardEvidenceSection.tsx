@@ -113,10 +113,10 @@ export function ForwardEvidenceSection({
         </Notice>
       )}
 
-      <dl className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-3" aria-label="Jumlah hasil forward">
+      <dl className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-3" aria-label="Forward outcome counts">
         <div><dt className="text-secondary-foreground">Target selesai</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.settled}</dd></div>
-        <div><dt className="text-secondary-foreground">TP tercapai</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.tp_hit}</dd></div>
-        <div><dt className="text-secondary-foreground">SL tercapai</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.sl_hit}</dd></div>
+        <div><dt className="text-secondary-foreground">TP hits</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.tp_hit}</dd></div>
+        <div><dt className="text-secondary-foreground">SL hits</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{counts.sl_hit}</dd></div>
       </dl>
 
       <TargetMetricGroup
@@ -216,7 +216,7 @@ export function ForwardEvidenceSection({
       />
 
       <details className="rounded-xl border border-border bg-card p-4">
-        <summary className="cursor-pointer font-semibold text-foreground">Metode, asal data, dan catatan</summary>
+        <summary className="cursor-pointer font-semibold text-foreground">Methods, data sources and notes</summary>
       <TwoColumn
         left={
           <Panel title="Evidence provenance">

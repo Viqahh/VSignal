@@ -250,11 +250,20 @@ export async function callEngine(
   let raw: string;
   let captureHeader: string | null = null;
   let explanationSnapshotHeader: string | null = null;
+  const serviceToken = /^\/api\/v[123](?:\/|$)/.test(path)
+    ? process.env.VSIGNAL_SERVICE_API_TOKEN : undefined;
+  if (serviceToken && !baseUrl.startsWith("https://") &&
+      !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(baseUrl)) {
+    throw new BffError("ENGINE_UPSTREAM_ERROR", 503, "secure engine URL required");
+  }
   try {
     const response = await fetch(`${baseUrl}${path}`, {
       method: init.method,
       body: init.body,
-      headers: init.headers,
+      headers: {
+        ...init.headers,
+        ...(serviceToken ? { authorization: `Bearer ${serviceToken}` } : {}),
+      },
       cache: "no-store",
       signal: controller.signal,
     });

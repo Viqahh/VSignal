@@ -32,7 +32,9 @@ export function CrossAssetNotice({ option }: { option: MarketOption }) {
         </span>
         {" · "}
         <span data-testid="cross-asset-capability">
-          {capabilityLabel(option.capabilities)}
+          {option.provider === "MT5_REFERENCE"
+            ? "Broker data checked when you analyze"
+            : capabilityLabel(option.capabilities)}
         </span>
       </p>
     );

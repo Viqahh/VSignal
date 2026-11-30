@@ -1,0 +1,21 @@
+{
+  "environment": {
+    "VSIGNAL_PLATFORM_ENABLED": "true",
+    "VSIGNAL_PLATFORM_SYNTHETIC": "false",
+    "VSIGNAL_PLATFORM_DB": "C:\\VictoryAI\\state\\platform.db",
+    "VSIGNAL_PLATFORM_WORKSPACES": "C:\\VictoryAI\\state\\workspaces",
+    "VSIGNAL_CROSS_ASSET_SOURCE": "VENDOR",
+    "VSIGNAL_WINDOWS_SESSIONS": "false"
+  },
+  "agent": {
+    "enabled": false,
+    "state": "C:\\VictoryAI\\state\\scheduler.json",
+    "mt5_files": "C:\\VictoryAI\\terminals\\P4XHost\\MQL5\\Files",
+    "backend": "http://127.0.0.1:8018",
+    "bounds": {
+      "max_consecutive_mismatches": 3,
+      "max_missed_bars": 3,
+      "max_provider_calls_per_day": 100
+    }
+  }
+}

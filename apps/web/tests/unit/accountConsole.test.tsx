@@ -420,7 +420,7 @@ describe("account console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     const dialog = screen.getByRole("dialog", { name: "Start automatic entries Simulated?" });
     expect(dialog.textContent).toContain("Results are not guaranteed");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(started()).toBe(false);
 
@@ -652,6 +652,9 @@ describe("account console", () => {
     }
     expect(screen.getByLabelText("Effective profile M15").textContent).toContain("8 / 12");
     expect(screen.getByLabelText("Effective profile H1").textContent).toContain("16 / 24");
+    expect(screen.getByText("Effective trading values")).toBeTruthy();
+    expect(screen.getByLabelText("Effective profile M15").textContent).toContain("M15 Lot size");
+    expect(screen.getByLabelText("Effective profile M15").textContent).not.toContain("Risk : Reward");
     expect(screen.getByLabelText("Profile details").textContent).toContain("profitability is NOT VALIDATED");
     expect(shown("Spread limit")).toBe(true);
     const sent = await saveForm();
@@ -672,7 +675,7 @@ describe("account console", () => {
     expect(screen.getByLabelText("Effective profile H1").textContent).toContain("16 / 32");
     expect(await saveForm()).toMatchObject({ strategy_profile: "BALANCED", rr_ratio: "2", tp_distance: "5.0" });
     pick("Strategy profile", "Custom");
-    fireEvent.click(group("Risk : Reward").getByRole("button", { name: "TP manual" }));
+    fireEvent.click(group("Risk : Reward").getByRole("button", { name: "Manual settings" }));
     expect(screen.getByLabelText("Effective profile M15").textContent).toContain("3.0 / 5.0");
   });
 

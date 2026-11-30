@@ -88,7 +88,7 @@ let words: [String: String] = [
     "FILLING_OR_EXECUTION_MODE": "broker filling mode unsupported (IOC or FOK required)",
     "NOT_LOGGED_IN": "terminal is not signed in", "NO_GOLD_SYMBOL": "gold symbol not found",
     "CLOCK_UNKNOWN": "server time cannot be confirmed; wait for gold quotes to move", "SYMBOL_NAME": "symbol name unsupported",
-    "ENGINE_LOST": "engine disconnected", "HOST_LOST": "host disconnected", "TERMINAL_LOST": "terminal terputus",
+    "ENGINE_LOST": "engine disconnected", "HOST_LOST": "host disconnected", "TERMINAL_LOST": "terminal disconnected",
     "RESUME_REFUSED": "cannot resume yet", "REJECTED": "refused", "UNCERTAIN": "uncertain", "NOT_PLACED": "not sent",
     "REFUSED_BY_ADAPTER": "refused before sending", "ATTEMPTED": "attempted", "RESERVED": "reserved",
     "OPEN_TERMINAL": "Open terminal", "LOGIN_AND_DISCOVER": "Sign in to Demo account", "CHOOSE_SYMBOL": "Select gold symbol",
@@ -161,7 +161,7 @@ final class Model: ObservableObject {
                !self.doc["trading"]["demo"]["session"]["active"].on,
                Date().timeIntervalSince(self.adapted) > 120 {
                 self.adapted = Date()
-                self.act("Memulihkan versi biasa", ["start"])
+                self.act("Restoring standard build", ["start"])
             }
             let services = self.doc["services"]
             if !self.triedStart {
@@ -356,7 +356,7 @@ struct Content: View {
                 // Never waits behind another action.
                 model.confirm("Emergency stop?", "All accounts: kill switch ON. Demo sessions and notification sending end. Open positions are NOT closed; read-only monitoring continues so positions remain recorded.",
                               "Stop now") { model.act("Emergency stop", ["emergency"], urgent: true) }
-            } label: { Text("PENGHENTIAN DARURAT") }.buttonStyle(Press(danger: true))
+            } label: { Text("EMERGENCY STOP") }.buttonStyle(Press(danger: true))
         }.padding(.horizontal, 18).padding(.vertical, 9).background(card)
     }
 
@@ -483,7 +483,7 @@ struct Content: View {
                     }.font(.caption).foregroundColor(dim)
                     Spacer()
                     if sessionOn {
-                        Button(item["enabled"].on ? "Pause" : "Lanjut") {
+                        Button(item["enabled"].on ? "Pause" : "Resume") {
                             model.act("\(frame)", ["monitor", item["enabled"].on ? "off" : "on", frame])
                         }.buttonStyle(Press()).disabled(!idle || !up)
                     }
@@ -595,7 +595,7 @@ struct Content: View {
             }
             Row(name: "Today", value: "\(item["day"]["entries"].text ?? "0") entries · TP \(item["day"]["targets"].text ?? "0") · SL \(item["day"]["stops"].text ?? "0") · \(item["day"]["realized"].text ?? "0")")
             ForEach(Array(item["positions"].list.enumerated()), id: \.offset) { _, row in
-                Row(name: "Posisi \(row["direction"].text ?? "") \(row["lot"].text ?? "")", value: "entry \(row["entry"].text ?? "—") · SL \(row["sl"].text ?? "—") · TP \(row["tp"].text ?? "—")")
+                Row(name: "Position \(row["direction"].text ?? "") \(row["lot"].text ?? "")", value: "entry \(row["entry"].text ?? "—") · SL \(row["sl"].text ?? "—") · TP \(row["tp"].text ?? "—")")
             }
             if !active, (item["managed_open"].int ?? 0) > 0 {
                 Label("Victory AI positions open outside a session: SL/TP remains with the broker and results are recorded, but 24-hour close and unprotected position management wait until the next session.", systemImage: "exclamationmark.triangle").font(.caption).foregroundColor(gold)
@@ -1000,7 +1000,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let main = NSMenu(), app = NSMenuItem(), sub = NSMenu()
         sub.addItem(withTitle: "Show Victory AI", action: #selector(reopen), keyEquivalent: "0").target = self
         sub.addItem(withTitle: "Close window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        sub.addItem(withTitle: "Minimalkan", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        sub.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         sub.addItem(.separator())
         sub.addItem(withTitle: "Close panel (session continues)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = sub

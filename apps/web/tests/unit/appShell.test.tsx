@@ -98,9 +98,10 @@ describe("AppShell", () => {
 
   it("renders the brand and a main landmark", () => {
     renderShell("/");
-    // The brand splits its accent letter into its own element, so the name
-    // is asserted on rendered text rather than a single text node.
-    expect(document.body.textContent).toContain("Victory AI");
+    // Sidebar lockup and mobile-header emblem are images named for the product.
+    const logos = screen.getAllByRole("img", { name: "Victory AI" });
+    expect(logos.map((img) => img.getAttribute("src"))).toEqual(
+      expect.arrayContaining(["/brand/victory-ai-logo.png", "/brand/victory-ai-emblem.png"]));
     expect(screen.getByRole("main")).toHaveTextContent("konten");
   });
 

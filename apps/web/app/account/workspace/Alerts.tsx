@@ -26,7 +26,7 @@ const GATES: Record<string, { title: string; blocked: string }> = {
   ENGINE_AUTHORIZED: { title: "Engine send authorization",
     blocked: "Disabled. Sending requires separate, owner-approved controlled UAT." },
   NATIVE_GRANT: { title: "Send permission from the Victory AI app",
-    blocked: "Not active for this account. Only the owner on this Mac can grant it in Victory AI, Smart Alerts." },
+    blocked: "Not active for this account. The owner must grant it in Victory AI Smart Alerts on the configured host." },
   DEVICE_PAIRED: { title: "MetaQuotes ID configured", blocked: "Enter the MetaQuotes ID from the MT5 app on your phone." },
   HOST_BOUND: { title: "Bound host", blocked: "Register one host in Accounts & Hosts, then configure the ID again." },
   HOST_REPORTING: { title: "Host reporting", blocked: "The bound host is not reporting." },
@@ -48,6 +48,11 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
   const [shown, setShown] = useState(PAGE);
   const [host, setHost] = useState("");
   const [ask, setAsk] = useState<"test" | "revoke" | null>(null);
+  const [ownerPassword, setOwnerPassword] = useState("");
+  const [mobileMinutes, setMobileMinutes] = useState(30);
+  const [mobileQuota, setMobileQuota] = useState(5);
+  const [mobileKinds, setMobileKinds] = useState<string[]>([]);
+  const [besideDemo, setBesideDemo] = useState(false);
 
   const readiness = alerts.readiness;
   const paired = !!alerts.mobile?.enabled;
@@ -59,6 +64,20 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
     && (frame === "all" || alert.context?.timeframe === frame)
     && (state === "all" || (state === "unread" ? !alert.read_utc : alert.severity !== "INFO")));
   const test = alerts.last_test;
+  const windows = alerts.windows;
+  const eligibleKinds = alerts.opted_in.filter((kind) => kind !== "NO_TRADE_SUMMARY");
+  const ownerMobile = (action: "START_TEST" | "START_ALERTS" | "REVOKE") => {
+    if (!window.confirm(action === "REVOKE"
+      ? "Revoke this account's notification grant now? An in-flight terminal message cannot be recalled."
+      : `Authorize ${action === "START_TEST" ? "one test message" : `up to ${mobileQuota} selected alerts`} for this account? No message is queued by this action.`)) return;
+    act("alerts-windows-session", {
+      action, review_id: windows?.policy?.review_id ?? "", password: ownerPassword,
+      confirmation: action.replaceAll("_", " "), minutes: mobileMinutes,
+      messages: mobileQuota, kinds: action === "START_ALERTS" ? mobileKinds : [],
+      beside_demo: action === "START_ALERTS" && besideDemo,
+    });
+    setOwnerPassword("");
+  };
   // A filter change starts from the first page of its own result.
   const filter = (set: (value: string) => void) => (value: string) => { set(value); setShown(PAGE); };
 
@@ -155,7 +174,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           </ul>
           <p className="mt-3 text-sm">Send permission: {alerts.authorization?.current
             ? `${alerts.authorization.scope === "MOBILE_ALERTS_BOUNDED" ? `up to ${alerts.authorization.max_messages} alerts` : "one test message"}, until ${wib(alerts.authorization.valid_until_utc)} WIB`
-            : "none. Permission is granted only in the Victory AI app"}.</p>
+            : "none. Permission requires explicit owner authorization"}.</p>
           {test && <p className="mt-3 text-sm">Last test {wib(test.created_utc)} WIB: {label(test.state)}{test.current_pairing ? "" : " (previous device)"}.</p>}
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={secondary} disabled={busy || !readiness.can_test} aria-describedby="mobile-test-note"
@@ -167,8 +186,51 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
           <p id="mobile-test-note" className="mt-2 text-xs text-secondary-foreground">
             {readiness.can_test
               ? "The test message contains no account or order data. Terminal acceptance does not prove phone delivery."
-              : "A test message cannot be sent until the above conditions are met. No message leaves this host, and one-message permission is not consumed. Open Victory AI app, Smart Alerts."}
+              : "A test message cannot be sent until the above conditions are met. No message leaves this host, and one-message permission is not consumed."}
           </p>
+        </Panel>}
+        {windows && <Panel title="Windows notification authorization" icon={<Smartphone size={18} />}>
+          <p className="text-sm">Capability review: {windows.policy
+            ? <><code>{windows.policy.review_id}</code> · {windows.policy.used ? "used" : "unused"} · valid until {wib(windows.policy.valid_until_utc)} WIB</>
+            : "none"}. Current grant: {windows.session
+              ? `${windows.session.scope} · until ${wib(windows.session.deadline_utc)} WIB` : "off"}.</p>
+          <p className="mt-2 text-xs text-secondary-foreground">IT must prepare the separate reviewed notification build while stopped. Start a monitoring session first. Pair the ID above, then the owner enters that same ID privately on the Windows host. This grant does not authorize trading.</p>
+          <Field label="Owner password">
+            <input type="password" autoComplete="current-password" className={input} value={ownerPassword}
+              onChange={(event) => setOwnerPassword(event.target.value)} />
+          </Field>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={secondary} disabled={busy || !ownerPassword || !!windows.session}
+              onClick={() => {
+                if (!window.confirm("Create a separate, one-day notification capability review for this bound Demo account? No sending is enabled.")) return;
+                act("alerts-windows-authorize", { password: ownerPassword, confirmation: "AUTHORIZE NOTIFICATIONS" });
+                setOwnerPassword("");
+              }}>Authorize capability review</button>
+            <button type="button" className={secondary} disabled={busy || !ownerPassword || !windows.policy || windows.policy.used || !!windows.session}
+              onClick={() => ownerMobile("START_TEST")}>Grant one test</button>
+            <button type="button" className={secondary} disabled={busy || !ownerPassword || !windows.policy || windows.policy.used || !!windows.session || !mobileKinds.length}
+              onClick={() => ownerMobile("START_ALERTS")}>Grant bounded alerts</button>
+            <button type="button" className={secondary} disabled={busy || !windows.session}
+              onClick={() => ownerMobile("REVOKE")}>Revoke notifications</button>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Field label="Grant minutes (test: at most 30; alerts: at most 1,440)">
+              <input type="number" min="1" max="1440" className={input} value={mobileMinutes}
+                onChange={(event) => setMobileMinutes(Number(event.target.value))} />
+            </Field>
+            <Field label="Maximum alerts (1–50)">
+              <input type="number" min="1" max="50" className={input} value={mobileQuota}
+                onChange={(event) => setMobileQuota(Number(event.target.value))} />
+            </Field>
+          </div>
+          <fieldset className="mt-3 text-sm"><legend className="font-medium">Kinds permitted for bounded delivery</legend>
+            {eligibleKinds.map((kind) => <label key={kind} className="flex items-center gap-2 py-1">
+              <input type="checkbox" checked={mobileKinds.includes(kind)} onChange={(event) => setMobileKinds((old) =>
+                event.target.checked ? [...old, kind] : old.filter((value) => value !== kind))} />{label(kind)}
+            </label>)}
+          </fieldset>
+          <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={besideDemo}
+            onChange={(event) => setBesideDemo(event.target.checked)} />Allow bounded alerts during this account&apos;s Demo session</label>
         </Panel>}
       </div>
       <Panel className="lg:col-span-2" title="Recent alerts" icon={<Inbox size={18} />}

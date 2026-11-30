@@ -30,6 +30,7 @@ from .domain import (
     VolumeSemantics,
     validate_instrument,
 )
+from .mt5_reference import configured_reference_symbols, selected_cross_asset_source
 from .providers import CrossAssetDataStatus, provider_mapping_for
 from .settings import CrossAssetSettings, cross_asset_settings
 
@@ -108,6 +109,30 @@ def catalog_entry(
     canonical = validate_instrument(instrument)
     spec = CANONICAL_INSTRUMENTS[canonical]
     mapping = provider_mapping_for(canonical)
+
+    if selected_cross_asset_source() == "MT5_REFERENCE":
+        symbols = configured_reference_symbols()
+        configured = canonical in symbols
+        return CrossAssetCatalogEntry(
+            instrument=spec.instrument,
+            display_name=spec.display_name,
+            asset_class=spec.asset_class,
+            quote_currency=spec.quote_currency,
+            denominated_in=spec.denominated_in,
+            supported_timeframes=CROSS_ASSET_TIMEFRAMES,
+            volume_semantics=spec.volume_semantics,
+            data_status=(
+                CrossAssetDataStatus.PROVIDER_CONFIGURED
+                if configured else CrossAssetDataStatus.PROVIDER_NOT_AVAILABLE
+            ),
+            provider="MT5_REFERENCE" if configured else None,
+            provider_note=(
+                "Dedicated MT5 reference source configured; availability is checked "
+                "on each request."
+                if configured else "No approved MT5 reference symbol is configured."
+            ),
+            verified_capabilities=(),
+        )
 
     provider_name = mapping.provider.value if mapping.provider is not None else None
     configured = mapping.is_resolved and _credential_present(

@@ -46,6 +46,7 @@ from app.local_gold_evidence import EvidenceRefused, capture_lower_bound
 from app.local_gold_evidence import accept as accept_evidence
 from app.local_gold_scheduler_status import scheduler_status
 from app.multi_strategy.domain import StrategyFamily
+from app.platform.host_fs import open_private
 from app.trading_modes.domain import TradingStyle
 
 router = APIRouter(prefix="/api/local/gold", tags=["local-gold"])
@@ -129,7 +130,7 @@ def _read_policy(timeframe: str) -> ApprovedPolicy | None:
     if not path:
         return None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = open_private(path, os.O_RDONLY)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size > 4096:

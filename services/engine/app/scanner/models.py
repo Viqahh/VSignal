@@ -36,6 +36,7 @@ from pydantic import BaseModel, model_validator
 
 from app.cross_asset.capability import DataKind, verified_capabilities_for
 from app.cross_asset.domain import CANONICAL_INSTRUMENTS
+from app.cross_asset.mt5_reference import selected_cross_asset_source
 from app.market_data.models import DecimalStr
 from app.market_data.symbols import SUPPORTED_SYMBOLS
 from app.signals.models import Direction
@@ -84,6 +85,13 @@ def eligible_scanner_universe(timeframe: str) -> tuple[str, ...]:
     """Canonical markets with a real accepted OHLC path at ``timeframe``."""
     if timeframe not in TIMEFRAME_TO_BINANCE_V2:
         return ()
+    if selected_cross_asset_source() == "MT5_REFERENCE":
+        # Each live fetch decides whether this configured source can serve the
+        # cell. Unmapped instruments appear explicitly as UNAVAILABLE.
+        return (
+            *CANONICAL_SCANNER_UNIVERSE,
+            *(CANONICAL_INSTRUMENTS if timeframe != "D1" else ()),
+        )
     cross_assets = tuple(
         instrument
         for instrument in CANONICAL_INSTRUMENTS

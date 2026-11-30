@@ -144,7 +144,7 @@ describe("platform BFF", () => {
       context(["login"]),
     );
     expect(answer.status).toBe(401);
-    expect(await answer.json()).toEqual({ error: "Email atau kata sandi salah." });
+    expect(await answer.json()).toEqual({ error: "Incorrect email or password." });
     expect(answer.headers.get("set-cookie")).toBeNull();
   });
 

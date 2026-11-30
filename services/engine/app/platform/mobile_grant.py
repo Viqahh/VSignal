@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -21,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from app import local_gold_mt5_exec
 from app.platform import demo_bridge
+from app.platform.host_fs import open_private, owned, private_mode
 
 MAX_WINDOW = timedelta(minutes=30)
 MAX_ALERT_WINDOW = timedelta(hours=24)
@@ -94,11 +94,10 @@ class MobileAlertsGrant(BaseModel):
 def load(path: Path) -> MobileTestGrant | MobileAlertsGrant | None:
     """An owner-only regular file, or nothing. Never created here."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = open_private(path, os.O_RDONLY)
         try:
             info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2048):
+            if (not owned(fd, info) or not private_mode(info) or info.st_size > 2048):
                 return None
             raw = os.read(fd, 2049)
             model = (MobileAlertsGrant if json.loads(raw).get("scope") == "MOBILE_ALERTS_BOUNDED"
@@ -131,6 +130,11 @@ def orders_possible(workspace) -> bool:
 
 def permitted(workspace, now: datetime) -> tuple[MobileTestGrant | MobileAlertsGrant | None, str]:
     """The current grant, or why no test may leave. Reads only, decided every time."""
+    if os.environ.get("VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT"):
+        from app.platform.cutoff_lease import current
+
+        if not current(now):
+            return None, "CUTOFF_UNAVAILABLE"
     grant = load(workspace.root / NAME)
     if grant is None:
         return None, "NO_GRANT"
