@@ -270,3 +270,23 @@ def test_a_definition_changed_after_freezing_records_nothing(tmp_path, monkeypat
     s = collect.collect(datetime(2026, 12, 1, tzinfo=UTC), tmp_path)
     assert s["state"] == "ERROR" and "changed after freezing" in s["detail"]
     assert not list(tmp_path.glob("*.ndjson"))
+
+
+def _t(s):
+    return int(datetime.fromisoformat(s + "+00:00").timestamp())
+
+
+def test_the_dated_thanksgiving_2026_closures_are_not_gaps_or_stale():
+    # Real Monex-Demo boundaries: last bar 19:29 Thu, reopen 23:01; last bar 19:44 Fri.
+    thu = np.array([_t("2026-11-26T19:29"), _t("2026-11-26T23:01")])
+    fri = np.array([_t("2026-11-27T19:44"), _t("2026-11-29T23:01")])
+    assert collect.gaps(thu, 0) == [] and collect.gaps(fri, 0) == []
+    assert collect.market_open_seconds(*fri) == 120
+
+
+def test_a_hole_beyond_a_known_closure_still_holds():
+    early = np.array([_t("2026-11-26T18:00"), _t("2026-11-26T23:01")])  # 90 extra minutes
+    late = np.array([_t("2026-11-26T19:29"), _t("2026-11-27T00:30")])  # 91 extra minutes
+    other_year = np.array([_t("2027-11-25T19:29"), _t("2027-11-25T23:01")])  # no entry
+    for hole in (early, late, other_year):
+        assert collect.gaps(hole, 0) == [tuple(int(x) for x in hole)]

@@ -34,8 +34,22 @@ ATTENTION = {"STALE_DATA", "SOURCE_MISSING", "SOURCE_MISMATCH", "SOURCE_UNSTABLE
              "DATA_GAP_HOLD", "REVISED", "ERROR"}
 
 
+# Closures of Monex-Demo XAUUSD.m only, [start, end) UTC, never overlapping the weekend. Each is a
+# dated entry with its evidence; nothing guesses holidays, so any other hole still holds.
+# US Thanksgiving 2026 early closes: the broker's own server history (re-synced after the
+# terminal's reconnect) has no bars 19:30-23:00 Thu and none after 19:45 Fri, the same shape
+# as its 2024 and 2025 history; the terminal was connected at 19:29 Thu (lost 21:44).
+KNOWN_CLOSURES = (
+    ("2026-11-26T19:30:00+00:00", "2026-11-26T23:00:00+00:00"),
+    ("2026-11-27T19:45:00+00:00", "2026-11-27T22:00:00+00:00"),
+)
+CLOSED = [(int(datetime.fromisoformat(a).timestamp()), int(datetime.fromisoformat(b).timestamp()))
+          for a, b in KNOWN_CLOSURES]
+
+
 def market_open_seconds(a: int, b: int) -> int:
-    """Seconds from `a` to `b` outside the weekend closure (Fri 22:00 - Sun 23:00 UTC)."""
+    """Seconds from `a` to `b` outside the weekend closure (Fri 22:00 - Sun 23:00 UTC) and the
+    dated broker closures above."""
     total, t = 0, a
     while t < b:
         step = min(b, (t // 3600 + 1) * 3600)
@@ -44,7 +58,7 @@ def market_open_seconds(a: int, b: int) -> int:
                   or (when.weekday() == 6 and when.hour < 23))
         total += 0 if closed else step - t
         t = step
-    return total
+    return total - sum(max(0, min(b, z) - max(a, s)) for s, z in CLOSED)
 
 
 def gaps(utc: np.ndarray, since: int) -> list[tuple[int, int]]:
