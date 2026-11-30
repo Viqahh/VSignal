@@ -1,4 +1,7 @@
-# P5 acceptance matrix — 30 Nov 2026 final acceptance run
+# P5 acceptance matrix — 30 Nov 2026 final acceptance run (feature frozen)
+
+P5 is frozen again after the exceptional-closure contract fix below. Only
+owner-supplied evidence, native Windows and company VPS acceptance remain.
 
 This is a draft PR review record. `PASS` means implementation and the named
 local check passed; it does not mean company deployment acceptance.
@@ -20,6 +23,8 @@ local check passed; it does not mean company deployment acceptance.
 | English website, desktop and EA copy | PASS | Owner accepted current website copy; prior Safari and desktop/EA compilation checks are recorded in `P5_IMPLEMENTATION_STATUS.md`. New Windows controls are English and typechecked; they have not rendered on native Windows. |
 | Dupoin H1, public performance, P4 soak and no sends | PASS | H1 remains `UNAVAILABLE`; public Signal Performance remains disabled; soak remains `DEFERRED`; static send gate check prints all capabilities false and review IDs empty. |
 | Broker evidence, genuine source switch and local end-to-end | BLOCKED | Market verified open 30 Nov 02:47 UTC; all 12 pages fresh (read age < 60 s). `validate_config.py --live-reference` on the genuine exports refuses every pair with `broker product identity is unverified` (exit 2) because no reviewed evidence ID exists. No public authoritative EGlobalTrade clock, DST or holiday document was found. Validated MT5 coverage: **none**. Source stays `VENDOR`. |
+| Exceptional closures and early closes | PASS (implementation) | Session proof now takes an optional, additive per-symbol `closures` list of exact UTC intervals, each with its own evidence ID, ordered, non-overlapping, at most seven days and inside the proof validity. A missing bar is accepted only when one closure covers its whole interval; partial cover, malformed, out-of-window or expired evidence is refused. A calendar-only evidence update keeps the cache and re-checks all retained bars; a clock or product change still requires cache recovery. Existing proofs without `closures` are unchanged (same cache digest after migration). No Thanksgiving notice was available, so live XAUUSD M5–H1 remain refused. |
+| Validator minimum history | PASS | `validate_config.py` reports `PASS` only with at least `--min-bars` bars (default 120); fewer is `UNAVAILABLE: insufficient history`. Regression tests cover 45 and 120 bars. |
 | Operator validation tooling on genuine history | PASS (after fix) | Two confirmed defects fixed in this run: `validate_config.py` crashed with a traceback on any adapter refusal instead of reporting `REFUSED`/per-pair `UNAVAILABLE`; the reference cache pruned by time (`latest − 500 × interval`), so every weekend erased pre-weekend M5 history (EURUSD M5 returned 45 of 120 bars). Both have regression tests; 388 cross-asset and 23 launcher tests pass; Ruff passes. |
 | Company Windows VPS acceptance and data rights | BLOCKED | IT needs the VPS, dedicated Windows account/terminals, credentials, HTTPS/firewall/secret manager and broker display/redistribution approval. No company deployment performed. |
 
@@ -73,10 +78,12 @@ XAUUSD M5/M15/M30/H1 `MT5 history has an unexpected trading-session gap`; D1
 `MT5 daily session dates require broker calendar verification` for both. The
 XAUUSD gaps are early closes on Thu 26 Nov (from 20:45 server) and Fri 27 Nov
 (from 20:50–21:00 server), i.e. US Thanksgiving holiday trading. The weekly
-session string cannot prove them, and the session proof format has no exception
-list, so these pairs stay UNAVAILABLE until the closures leave the validated
-window and the 500-bar cache (roughly two trading days for M5, two weeks for M30 and four weeks for H1),
-or a later phase adds a reviewed exceptional-closure contract. The EURUSD and
+session string cannot prove them. The session proof now accepts reviewed
+exceptional closures, but no broker notice was available, so these pairs stay
+UNAVAILABLE until the broker's early-close notice is reviewed and entered as
+`closures`, or until the gaps leave the validated window and the 500-bar cache
+(roughly two trading days for M5, two weeks for M30 and four weeks for H1).
+A rerun at 03:05 UTC after the closure fix gave the same results. The EURUSD and
 XAUUSD H4 windows also cross the 1 Nov US DST change, where the assumed constant
 offset is unproven. In-process Analysis (`/deterministic`) and Signal AI
 (explanation endpoint, no LLM key so `DETERMINISTIC_FALLBACK`) returned HTTP
@@ -101,10 +108,12 @@ UNAVAILABLE; public Signal Performance disabled; P4 soak DEFERRED.
    server-clock UTC offset history with the UTC instant of every DST change
    since at least 30 Oct 2026 (the 1 Nov US change in particular); (c) the
    effective trading/quote schedule and the 26–27 Nov holiday early-close
-   notice; (d) written data-use and website display rights. The owner then
+   notice, entered as UTC `closures` converted with the reviewed clock proof;
+   (d) written data-use and website display rights. The owner then
    assigns evidence IDs and reruns `validate_config.py --live-reference` for
    M1–H4. Expect EURUSD M1–H4 and XAUUSD M1/H4 to be the first candidates;
-   XAUUSD M5–H1 stay UNAVAILABLE until the holiday gap leaves the window.
+   XAUUSD M5–H1 pass only with a reviewed early-close notice or once the gap
+   ages out.
 2. Restore GitHub Actions billing or provide a Windows runner. Parse both
    PowerShell scripts, run the manual P5 workflow and exercise native
    install/start/restart/manual-stop/recover/backup/rollback, including cutoff

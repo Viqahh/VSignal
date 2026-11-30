@@ -139,10 +139,13 @@ def main() -> int:
     parser.add_argument("--live-reference", action="store_true")
     parser.add_argument("--market", action="append")
     parser.add_argument("--timeframe", action="append")
+    parser.add_argument("--min-bars", type=int, default=120)
     args = parser.parse_args()
     try:
         document = json.loads(args.settings.read_text())
         result = validate(document, live_reference=args.live_reference)
+        if not 1 <= args.min_bars <= 120:
+            raise InvalidConfig("minimum bars must be between 1 and 120")
         if bool(args.market) != bool(args.timeframe):
             raise InvalidConfig("market and timeframe must be requested together")
         if args.market:
@@ -157,7 +160,13 @@ def main() -> int:
                         bars = provider.fetch_candles(
                             instrument=market, timeframe=timeframe, limit=120,
                         )
-                        outcomes[f"{market}/{timeframe}"] = {"status": "PASS", "bars": len(bars)}
+                        outcomes[f"{market}/{timeframe}"] = (
+                            {"status": "PASS", "bars": len(bars)}
+                            if len(bars) >= args.min_bars else
+                            {"status": "UNAVAILABLE", "bars": len(bars),
+                             "reason": f"insufficient history: {len(bars)} of "
+                                       f"{args.min_bars} required bars"}
+                        )
                     except (CrossAssetError, RuntimeError, ValueError) as exc:
                         outcomes[f"{market}/{timeframe}"] = {
                             "status": "UNAVAILABLE", "reason": str(exc),

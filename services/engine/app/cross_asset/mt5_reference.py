@@ -27,6 +27,8 @@ _MAX_BARS = 121
 _MAX_BYTES = 131_072
 _MAX_EXPORT_AGE = 60
 _WEEK = 7 * 86400
+_EVIDENCE_ID = r"[A-Za-z0-9._-]{8,80}"
+_MAX_CLOSURES = 64
 _KINDS = {
     "EURUSD": "SPOT_FX", "GBPUSD": "SPOT_FX", "USDJPY": "SPOT_FX",
     "AUDUSD": "SPOT_FX", "XAUUSD": "SPOT_METAL", "XAGUSD": "SPOT_METAL",
@@ -56,7 +58,7 @@ def _clock_proof(read_utc: int, broker_epoch: int):
         if (not isinstance(item, dict) or type(item.get("utc_start")) is not int
             or type(item.get("offset_seconds")) is not int
             or not isinstance(item.get("evidence_id"), str)
-            or not re.fullmatch(r"[A-Za-z0-9._-]{8,80}", item["evidence_id"])
+            or not re.fullmatch(_EVIDENCE_ID, item["evidence_id"])
             or not -14 * 3600 <= item["offset_seconds"] <= 14 * 3600
             or item["offset_seconds"] % 900
             or (prior is not None and item["utc_start"] <= prior)):
@@ -95,8 +97,24 @@ def _session_proof(symbol: str, exported: str, quote_exported: str, read_utc: in
         or type(item.get("valid_until")) is not int
         or not item["valid_from"] < read_utc < item["valid_until"]
         or not isinstance(item.get("evidence_id"), str)
-        or not re.fullmatch(r"[A-Za-z0-9._-]{8,80}", item["evidence_id"])):
+        or not re.fullmatch(_EVIDENCE_ID, item["evidence_id"])):
         raise CrossAssetProviderNotConfigured("broker session evidence is missing or changed")
+    closures = item.get("closures", [])
+    if not isinstance(closures, list) or len(closures) > _MAX_CLOSURES:
+        raise CrossAssetProviderNotConfigured("invalid broker exceptional closure evidence")
+    prior_end = item["valid_from"]
+    for closure in closures:
+        # Exact UTC bounds (no broker-local ambiguity), one notice per entry,
+        # ordered, non-overlapping, at most one week, inside the proof's validity.
+        if (not isinstance(closure, dict)
+            or set(closure) != {"utc_start", "utc_end", "evidence_id"}
+            or type(closure["utc_start"]) is not int or type(closure["utc_end"]) is not int
+            or not prior_end <= closure["utc_start"] < closure["utc_end"] <= item["valid_until"]
+            or closure["utc_end"] - closure["utc_start"] > _WEEK
+            or not isinstance(closure["evidence_id"], str)
+            or not re.fullmatch(_EVIDENCE_ID, closure["evidence_id"])):
+            raise CrossAssetProviderNotConfigured("invalid broker exceptional closure evidence")
+        prior_end = closure["utc_end"]
     sessions = []
     for part in (exported + quote_exported).split(";"):
         if not part:
@@ -127,6 +145,11 @@ def _check_continuity(candles, session_proof, offset_at):
                 and missing + interval <= evidence["valid_until"]
             ):
                 raise CrossAssetDataInvalid("broker closure lies outside session evidence")
+            if any(
+                closure["utc_start"] <= missing and missing + interval <= closure["utc_end"]
+                for closure in evidence.get("closures", ())
+            ):
+                continue
             if offset_at(missing) != offset_at(missing + interval - 1):
                 raise CrossAssetDataInvalid("broker closure crosses an unverified DST change")
             broker = missing + offset_at(missing)
@@ -190,7 +213,7 @@ def configured_reference_symbols() -> dict[str, str]:
         if (not isinstance(item, dict) or item.get("symbol") != symbol
             or item.get("product_kind") != expected_kind
             or not isinstance(item.get("evidence_id"), str)
-            or not re.fullmatch(r"[A-Za-z0-9._-]{8,80}", item["evidence_id"])
+            or not re.fullmatch(_EVIDENCE_ID, item["evidence_id"])
             or any(key not in item for key in _PRODUCT_FIELDS)):
             raise CrossAssetProviderNotConfigured("broker product identity is unverified")
     return symbols
@@ -322,13 +345,21 @@ class Mt5ReferenceProvider:
             raise CrossAssetDataInvalid("MT5 reference cache is a symlink")
         first = candles[0]
         key = (login, server, first.instrument, first.timeframe)
-        proof = hashlib.sha256(json.dumps({
-            name: _proof(name) for name in (
-                "VSIGNAL_MT5_REFERENCE_CLOCK_PROOF",
-                "VSIGNAL_MT5_REFERENCE_SESSION_PROOF",
-                "VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF",
-            )
-        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        def digest(*names):
+            return hashlib.sha256(json.dumps(
+                {name: _proof(name) for name in names},
+                sort_keys=True, separators=(",", ":"),
+            ).encode()).hexdigest()
+        clock, session, product = (
+            "VSIGNAL_MT5_REFERENCE_CLOCK_PROOF", "VSIGNAL_MT5_REFERENCE_SESSION_PROOF",
+            "VSIGNAL_MT5_REFERENCE_PRODUCT_PROOF",
+        )
+        # Clock and product proofs fix each cached bar's UTC time and identity;
+        # the calendar only explains gaps, so a calendar-only update keeps the
+        # cache and the whole retained history is re-checked under it below.
+        identity = digest(clock, product)
+        proof = f"{identity}.{digest(session)}"
+        legacy = digest(clock, session, product)
         try:
             with closing(sqlite3.connect(cache, timeout=5)) as db, db:
                 db.execute("""CREATE TABLE IF NOT EXISTS candles (
@@ -354,7 +385,12 @@ class Mt5ReferenceProvider:
                         raise CrossAssetDataInvalid("MT5 legacy cache lacks broker proof")
                     db.execute("INSERT INTO proofs VALUES (?,?,?,?,?)", (*key, proof))
                 elif prior_proof[0] != proof:
-                    raise CrossAssetDataInvalid("MT5 broker proof changed; recover cache")
+                    if prior_proof[0] != legacy and not prior_proof[0].startswith(identity + "."):
+                        raise CrossAssetDataInvalid("MT5 broker proof changed; recover cache")
+                    db.execute(
+                        """UPDATE proofs SET digest=? WHERE login=? AND server=?
+                        AND instrument=? AND timeframe=?""", (proof, *key),
+                    )
                 for candle in candles:
                     epoch = int(candle.open_time.timestamp())
                     values = (

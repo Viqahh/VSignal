@@ -242,6 +242,23 @@ documents, reviewer and dates. Fill
 product fields, independently verified historical UTC transition start epochs,
 exact session strings, narrow validity windows and evidence IDs. Copy its
 values into `settings.review.json`; blank example IDs intentionally fail.
+
+Exceptional closures and early closes go in that symbol's optional
+`closures` list: one entry per broker notice, `{"utc_start", "utc_end",
+"evidence_id"}` in exact UTC epochs (convert the notice's server time with the
+reviewed clock proof, never an assumed offset), ordered, non-overlapping, at
+most seven days each and inside the proof's `valid_from`/`valid_until`. A
+missing bar is accepted only when its whole interval lies inside one entry;
+partial cover, an expired proof or a malformed entry stays unavailable. Remove
+the placeholder entry when there is no notice. Updating only the session
+evidence keeps the reference cache and re-checks all retained bars (up to 500
+per pair) under the new calendar, so the new validity window must cover them;
+if it does not, the pair stays unavailable until those bars age out. Changing
+the clock or product proof still requires `Recover` of the cache.
+
+The validator reports `PASS` only with at least `--min-bars` bars (default
+120, the analysis request size); fewer returns `UNAVAILABLE` with
+`insufficient history`.
 Validate **each** intended market and timeframe while fresh exports exist.
 Only then select `MT5_REFERENCE`. Ambiguous DST hours, unexplained gaps,
 unsupported instruments and unverified timeframes stay unavailable.

@@ -329,3 +329,86 @@ def test_cache_keeps_recent_bars_by_count_across_long_closure(configured):
         session_proof=proof, offset_at=lambda _epoch: 7200,
     )
     assert [item.open_time for item in history] == [item.open_time for item in candles]
+
+
+def _h1(epoch):
+    return CrossAssetCandle(
+        provider=CrossAssetProviderId.MT5_REFERENCE, instrument="XAUUSD",
+        asset_class="METAL", timeframe="H1",
+        open_time=datetime.fromtimestamp(epoch, UTC), open="10", high="11",
+        low="9", close="10", volume=None, is_closed=True,
+        source_symbol="XAUUSD.m", quote_basis="BID",
+    )
+
+
+HOLIDAY = int(datetime(2026, 11, 26, 18, tzinfo=UTC).timestamp())
+TRADING = [(day * 86400, day * 86400 + 22 * 3600) for day in range(1, 6)]
+
+
+def _holiday_proof(closures):
+    return ({"valid_from": HOLIDAY - 86400, "valid_until": HOLIDAY + 86400,
+             "evidence_id": "broker-session-1", "closures": closures}, TRADING)
+
+
+def test_verified_early_close_accepts_only_fully_covered_missing_bars():
+    bars = (_h1(HOLIDAY), _h1(HOLIDAY + 5 * 3600))  # 19:00-22:00 missing, in session
+    closure = {"utc_start": HOLIDAY + 3600, "utc_end": HOLIDAY + 4 * 3600,
+               "evidence_id": "broker-holiday-20261126"}
+    _check_continuity(bars, _holiday_proof([closure]), lambda _epoch: 0)
+    short = {**closure, "utc_end": HOLIDAY + 3 * 3600}
+    with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
+        _check_continuity(bars, _holiday_proof([short]), lambda _epoch: 0)
+    with pytest.raises(CrossAssetDataInvalid, match="unexpected trading-session gap"):
+        _check_continuity(bars, _holiday_proof([]), lambda _epoch: 0)
+
+
+@pytest.mark.parametrize("closure", [
+    {"utc_start": 10, "utc_end": 5, "evidence_id": "broker-holiday-1"},
+    {"utc_start": 0, "utc_end": 8 * 86400, "evidence_id": "broker-holiday-1"},
+    {"utc_start": 0, "utc_end": 3600, "evidence_id": "short"},
+    {"utc_start": 0, "utc_end": 3600, "evidence_id": "broker-holiday-1", "note": "x"},
+    {"utc_start": -90000, "utc_end": 3600, "evidence_id": "broker-holiday-1"},
+])
+def test_invalid_or_out_of_window_closure_evidence_is_refused(configured, monkeypatch, closure):
+    now = int(datetime.now(UTC).timestamp())
+    bounded = {key: value + now if key.startswith("utc_") else value
+               for key, value in closure.items()}
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SESSION_PROOF", json.dumps({"XAUUSD.m": {
+        "sessions": ALL_WEEK, "quote_sessions": ALL_WEEK, "valid_from": now - 86400,
+        "valid_until": now + 86400, "evidence_id": "broker-session-1",
+        "closures": [bounded],
+    }}))
+    with pytest.raises(CrossAssetProviderNotConfigured, match="closure evidence"):
+        _session_proof("XAUUSD.m", ALL_WEEK, ALL_WEEK, now)
+
+
+def test_expired_session_evidence_is_refused(configured, monkeypatch):
+    now = int(datetime.now(UTC).timestamp())
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SESSION_PROOF", json.dumps({"XAUUSD.m": {
+        "sessions": ALL_WEEK, "quote_sessions": ALL_WEEK, "valid_from": now - 86400,
+        "valid_until": now - 60, "evidence_id": "broker-session-1", "closures": [],
+    }}))
+    write_page(configured)
+    with pytest.raises(CrossAssetProviderNotConfigured, match="session evidence"):
+        fetch()
+
+
+def test_calendar_update_keeps_cache_but_clock_change_requires_recovery(configured, monkeypatch):
+    write_page(configured)
+    assert len(fetch()) == 2
+    now = int(datetime.now(UTC).timestamp())
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_SESSION_PROOF", json.dumps({"XAUUSD.m": {
+        "sessions": ALL_WEEK, "quote_sessions": ALL_WEEK, "valid_from": now - 30 * 86400,
+        "valid_until": now + 86400, "evidence_id": "broker-session-2",
+        "closures": [{"utc_start": now - 86400, "utc_end": now - 82800,
+                      "evidence_id": "broker-holiday-2"}],
+    }}))
+    assert len(fetch()) == 2
+    with sqlite3.connect(configured.parents[1] / "reference-cache.sqlite3") as db:
+        assert db.execute("SELECT COUNT(*) FROM candles").fetchone()[0] == 2
+    monkeypatch.setenv("VSIGNAL_MT5_REFERENCE_CLOCK_PROOF", json.dumps([
+        {"utc_start": now - 30 * 86400, "offset_seconds": 7200,
+         "evidence_id": "broker-clock-2"},
+    ]))
+    with pytest.raises(CrossAssetDataInvalid, match="recover cache"):
+        fetch()

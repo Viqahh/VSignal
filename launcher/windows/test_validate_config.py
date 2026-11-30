@@ -104,3 +104,18 @@ def test_cli_reports_unconfigured_reference_as_refused(tmp_path, monkeypatch, ca
     monkeypatch.setattr("sys.argv", ["validate_config.py", str(path), "--live-reference"])
     assert validator.main() == 2
     assert json.loads(capsys.readouterr().out)["result"] == "REFUSED"
+
+
+@pytest.mark.parametrize(("count", "code", "status"), [(45, 3, "UNAVAILABLE"), (120, 0, "PASS")])
+def test_cli_requires_minimum_history(tmp_path, monkeypatch, capsys, count, code, status):
+    class Provider:
+        def fetch_candles(self, *, instrument, timeframe, limit):
+            return tuple(range(count))
+    monkeypatch.setattr(validator, "Mt5ReferenceProvider", Provider)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(settings(tmp_path)))
+    monkeypatch.setattr("sys.argv", ["validate_config.py", str(path),
+                                     "--market", "EURUSD", "--timeframe", "M5"])
+    assert validator.main() == code
+    outcome = json.loads(capsys.readouterr().out)["history"]["EURUSD/M5"]
+    assert outcome["status"] == status and outcome["bars"] == count
