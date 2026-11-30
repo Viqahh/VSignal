@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -202,9 +203,8 @@ export function AppShell({
         aria-label="Main navigation"
       >
         <div className="flex h-14 items-center justify-between border-b border-border px-6">
-          <span className="text-xl font-bold tracking-tight">
-            <span className="text-primary">Victory</span> AI
-          </span>
+          <Image src="/brand/victory-ai-logo.png" alt="Victory AI" width={181} height={32} priority unoptimized
+            className="h-8 w-auto" />
           <button
             ref={closeButtonRef}
             type="button"
@@ -287,9 +287,8 @@ export function AppShell({
           >
             <Menu size={20} aria-hidden="true" />
           </button>
-          <span className="font-bold tracking-tight">
-            <span className="text-primary">Victory</span> AI
-          </span>
+          <Image src="/brand/victory-ai-emblem.png" alt="Victory AI" width={40} height={28} unoptimized
+            className="h-7 w-auto" />
         </header>
 
         <main

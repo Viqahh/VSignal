@@ -134,6 +134,21 @@ commit on `main` (`81df10c` reached Production for `vsignal-web` and
 CI is manual-only (`workflow_dispatch`) while billing is blocked, so nothing
 checks a merge automatically.
 
+Production state verified 30 Nov 2026 (read-only requests to the public
+domains and GitHub deployment records; Vercel environment variables could not
+be read because no Vercel session or CLI was available — the owner must
+confirm them in the dashboard):
+
+| Item | `vsignal-web` | `vsignal-engine` |
+|---|---|---|
+| Current production (commit `81df10c`, 27 Nov 17:05 UTC) | `vsignal-npsay340i-viqahhs-projects.vercel.app` | `vsignal-engine-mj49ehhav-viqahhs-projects.vercel.app` |
+| Previous production (`f7b7173`) | `vsignal-nnfmp1mhi-viqahhs-projects.vercel.app` | `vsignal-engine-p9r3fsq9l-viqahhs-projects.vercel.app` |
+| Public domain | `vsignal-web.vercel.app` | `vsignal-engine.vercel.app` |
+| Observed | `/` 200; `/account`, `/gold`, `/performance` 404 (platform and public performance off) | `/health` 200; `/api/platform/*` 404 (platform off); performance API 404 (not exposed); catalog providers only Twelve Data, FMP, cTrader (no `MT5_REFERENCE`); Windows routes 404 |
+
+Rollback target after the merge deploys: promote the `81df10c` deployments
+above (Vercel → Deployments → Instant Rollback).
+
 Therefore **merging PR #116 deploys it to production**. That is acceptable
 only because every capability added since `81df10c` is off by default:
 source `VENDOR`, Windows routes 404 unless `os.name == "nt"` and enabled,
@@ -199,6 +214,18 @@ IT never touches it. Criteria and evidence:
 - [ ] Vercel production env reviewed (section 7) before any merge.
 - [ ] Results recorded in [the acceptance record](P5_WINDOWS_INSTALL.md#acceptance-record) with masked logins.
 
+## 11a. Brand assets (*Reference*)
+
+Extracted from the owner's original logo (background, waves and glow
+removed): `apps/web/public/brand/victory-ai-logo.png` (sidebar and sign-in
+lockup), `apps/web/public/brand/victory-ai-emblem.png` (mobile header),
+`apps/web/app/icon.png` and `apple-icon.png` (browser), the macOS app icon
+`launcher/macos/VSignal.app/Contents/Resources/VictoryAI.icns`, and
+`launcher/windows/VictoryAI.ico`. The Windows package registers Scheduled
+Tasks and creates no shortcut, so the `.ico` is supplied for any shortcut IT
+creates. The owner's installed Mac app keeps its current icon until an
+owner-approved runtime refresh.
+
 ## 12. Known limitations and external dependencies
 
 - Native Windows execution has never run (no Windows runner; Actions billing
@@ -207,9 +234,13 @@ IT never touches it. Criteria and evidence:
 - Company VPS, HTTPS, firewall, secrets and data rights are outstanding.
 - Demo execution and handset notification delivery on Windows need owner UAT.
 - P4 24-hour soak is DEFERRED until the VPS is accepted.
-- Residual advisory: `zod` 3.x memory-exhaustion advisory (fix only in 4.x);
-  untrusted bodies are bounded by Vercel's 4.5 MB request limit. Track a zod 4
-  migration separately.
+- Residual advisory: `zod` 3.x memory-exhaustion advisory (fix only in 4.x).
+  Mitigated server-side: every BFF route that validates an untrusted request
+  body with zod now reads it through the bounded streaming reader first
+  (16 KB for cross-asset analysis requests, 1 MB for snapshot artifacts and
+  History's existing bounds) and answers 413 before zod runs; the platform and
+  local Gold proxies do not use zod and already refuse bodies over 8 KB / 4 KB. Track a
+  zod 4 migration separately.
 
 ## 13. Maintenance and ownership transfer
 
@@ -265,6 +296,11 @@ checkout. Fixture and synthetic results are labelled as such.
 | Company VPS deployment | BLOCKED | Infrastructure not provided. |
 | Demo execution and handset notifications on Windows | UNVERIFIED | Need owner-approved native UAT. |
 | P4 24-hour soak | DEFERRED | Starts after VPS acceptance. |
+| Final closeout: Gold Monitor polish | PASS | "Manual settings" label; "Effective trading values" shows M15 SL/TP and lot size left, H1 right, gold vertical divider (stacked with a separator on phones); Risk : Reward removed from that summary only; RR buttons still recalculate TP. Unit tests and an isolated synthetic browser check. |
+| Final closeout: branding | PASS | Transparent emblem and lockup assets; sidebar lockup, emblem-only mobile header, sign-in/registration lockup, favicon, Apple icon, macOS `.icns`, Windows `.ico`. Sharp at 1x/2x; images carry accessible names. The app has no collapsed sidebar mode. |
+| Final closeout: zod mitigation | PASS | Bounded body reads before zod on the three remaining routes; regression test (413, no upstream call). |
+| Final closeout: production controls | PASS (black-box) / owner check required | Deployment IDs and rollback targets recorded (section 7); production behaviour confirms every unverified capability is off. Vercel environment values not read (no session). |
+| Final closeout checks | PASS | Web unit 863/863, typecheck, ESLint 0 errors, production build, `next` 16.4.6 in lockfile, audit only zod. Full P6 suites not repeated (unchanged code). |
 
 Verdicts: **IT review — READY.** **Staging (company VPS) — READY TO
 ATTEMPT**, blocked only on IT infrastructure; acceptance requires the

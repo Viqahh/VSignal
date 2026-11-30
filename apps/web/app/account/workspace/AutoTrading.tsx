@@ -202,7 +202,7 @@ export function AutoTrading({ dashboard, busy, act, post, children }: {
                   className={`${secondary} ${draft.rr_ratio === ratio ? "gm-gold-selected" : ""}`}
                   onClick={() => set("rr_ratio", ratio)}>1:{ratio}</button>)}
                 {profile === "CUSTOM" && draft.rr_ratio && <button type="button" className={secondary}
-                  onClick={() => set("rr_ratio", null)}>TP manual</button>}
+                  onClick={() => set("rr_ratio", null)}>Manual settings</button>}
               </div>
               <p className="mt-2 text-xs text-secondary-foreground">
                 {draft.rr_ratio ? "With Manual exits, TP is calculated from the effective M15/H1 SL. Editing TP manually clears the RR selection; Dynamic exits still use ATR."
@@ -441,14 +441,14 @@ function Derived({ label: name, value, note }: { label: string; value: string; n
 function EffectiveSummary({ draft }: { draft: ExecSettings }) {
   return (
     <div className="mt-3 rounded-lg border border-border bg-background p-3">
-      <p className="mb-3 text-sm font-semibold">Effective M15 / H1 values</p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {TIMEFRAMES.map((frame) => {
+      <p className="mb-3 text-sm font-semibold">Effective trading values</p>
+      <div className="grid gap-4 sm:grid-cols-2 sm:gap-0">
+        {TIMEFRAMES.map((frame, index) => {
           const e = effective(draft, frame);
-          return <dl key={frame} aria-label={`Effective profile ${frame}`} className="grid grid-cols-3 gap-3">
+          return <dl key={frame} aria-label={`Effective profile ${frame}`}
+            className={`grid grid-cols-2 gap-3 ${index === 0 ? "sm:pr-4" : "border-t border-border pt-4 sm:border-t-0 sm:border-l sm:border-primary/50 sm:pt-0 sm:pl-4"}`}>
             <Figure label={`${frame} SL / TP`} value={e.exit_mode === "MANUAL" ? `${e.sl_distance} / ${e.tp_distance}` : e.exit_mode === "DYNAMIC" ? DYNAMIC_SHORT : "None"} />
-            <Figure label="Risk : Reward" value={e.exit_mode === "MANUAL" ? riskReward(e.sl_distance, e.tp_distance) ?? "—" : "—"} />
-            <Figure label="Size" value={lotText(e)} />
+            <Figure label={`${frame} Lot size`} value={lotText(e)} />
           </dl>;
         })}
       </div>

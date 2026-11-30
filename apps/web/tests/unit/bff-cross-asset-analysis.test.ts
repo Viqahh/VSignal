@@ -52,6 +52,15 @@ describe("POST /api/cross-assets/analysis", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("refuses an oversized body before parsing or upstream", async () => {
+    const response = await POST(request({ ...VALID_REQUEST, padding: "x".repeat(20_000) }));
+    expect(response.status).toBe(413);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const malformed = await POST(new Request("http://localhost/api/cross-assets/analysis",
+      { method: "POST", body: "{" }));
+    expect(malformed.status).toBe(400);
+  });
+
   it("accepts a cTrader engine response instead of turning it into 502", async () => {
     // The regression: the analysis schema kept its own provider union, so a
     // genuine 200 carrying provider="CTRADER" failed validation here and the
