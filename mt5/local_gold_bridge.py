@@ -20,8 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from app.platform.host_fs import open_private
-
+from mt5.host_files import open_private
 from mt5.offline_compare import IDENTITY, parse_snapshot
 
 

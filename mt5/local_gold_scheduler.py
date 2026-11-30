@@ -62,9 +62,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from app.platform.host_fs import lock as file_lock
-from app.platform.host_fs import open_private, read_at, unlock, write_at
-
+from mt5.host_files import lock as file_lock
+from mt5.host_files import open_private, read_at, unlock, write_at
 from mt5.local_gold_bridge import WINDOWS, Bounds, window_open
 
 # Health, exactly as the owner's dashboard reports it.
@@ -467,7 +466,9 @@ class State:
         finally:
             os.close(fd)
         os.replace(temporary, self.path)
-        directory = open_private(self.path.parent, os.O_RDONLY)
+        if os.name == "nt":
+            return  # A directory is not an fsync-able file handle on Windows.
+        directory = os.open(self.path.parent, os.O_RDONLY)
         try:
             os.fsync(directory)  # The rename itself must survive a power loss.
         finally:

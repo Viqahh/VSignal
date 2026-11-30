@@ -95,3 +95,29 @@ broker UTC/DST and exceptional-session proof has not yet validated it through
 the adapter. The reviewed gold CFD identity path resolves the overly strict
 currency rule without approving this account's product proof. No Windows host
 acceptance has been performed.
+
+## Mandatory handover acceptance: independent macOS and Windows operation
+
+The owner's personal macOS installation and the company Windows VPS are two
+separate deployments of the same source. Handover is accepted only when every
+criterion below holds; IT and the owner each sign off on their own side.
+
+| # | Criterion | How it is guaranteed and checked |
+|---|---|---|
+| 1 | macOS runs with the VPS offline, restarted, upgraded or transferred | The macOS launcher binds engine and web to `127.0.0.1`, has no company URL, token or VPS dependency; IT verifies by stopping the VPS while the owner's Gold Monitor keeps observing. |
+| 2 | Windows logic is inert on macOS | Windows owner-session and Smart Alerts routes return 404 unless `os.name == "nt"` **and** `VSIGNAL_WINDOWS_SESSIONS=true`; the cutoff lease is consulted only when `VSIGNAL_WINDOWS_CUTOFF_HEARTBEAT` is set, which the macOS launcher never sets; the scheduler's Windows stop-file and `msvcrt` locks run only on Windows. |
+| 3 | Shared file access and host startup are unchanged on macOS | `host_fs` POSIX branches equal the accepted calls (`O_NOFOLLOW`, owner uid, mode `0600`, `fchmod`, `flock`). The scheduler, bridge, agent and account export again import with the repository root alone, as the Gold Monitor docs and the `scheduler launchd` plist run them; only Windows loads the engine's `host_fs` through `mt5/host_files.py`. The scheduler's directory fsync uses the accepted POSIX call and is skipped on Windows. |
+| 4 | Separate databases and runtime storage | macOS: `~/Library/Application Support/VSignal/state` (`platform.db`, `workspaces`, agent and cache state). Windows: `C:\VictoryAI\state` from its own `settings.json` under a private ACL. Never copy, sync, share or restore one side's state, cache or backup into the other. |
+| 5 | Separate credentials, account bindings and tokens | Each side has its own platform users and passwords, own MT5 terminals and logins, own account binding, agent credential and (Windows only) `VSIGNAL_SERVICE_API_TOKEN`. The macOS config sets no service token, Windows variable or MT5 reference variable. A token, binding or password is never reused across sides. |
+| 6 | Separate execution and notification grants | Demo session grants, Smart Alerts grants, pairing, quotas and cutoff leases are written per workspace on each host and bound to that host's account; revoking or expiring one side never touches the other. Both default builds keep every send gate `False`. |
+| 7 | Separate configuration and release lineage | macOS refreshes through its own idle/flat-gated runtime release; Windows installs, upgrades and rolls back through `vsignal.ps1` releases. Upgrading, restarting or rolling back one side requires no action on the other. |
+| 8 | Ownership boundary | The owner alone operates the macOS installation, its terminals and accounts. IT operates the company VPS, its Windows account, terminals, HTTPS, firewall and secrets. Neither side changes the other's runtime, terminals, accounts or settings without that owner's explicit approval. Transferring the VPS transfers only Windows-side credentials and state. |
+
+Verification on 30 Nov 2026 (macOS source inspection and targeted tests, no
+installed runtime, terminal or account touched): criteria 2–5 PASS. Host
+suites 469 passed (scheduler, bridge, agent, multi-broker, macOS launcher,
+Windows launcher). Engine platform and Gold Monitor suites: 1002 passed; the
+11 failures are identical, test for test, on released `main` `81df10c` (stale
+Indonesian-copy assertions after the accepted English standardization), so
+they are not P5 regressions. Criteria 1, 6 and 7 need the live VPS-offline
+check and native Windows execution and are not claimed as passed.

@@ -40,8 +40,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.platform.host_fs import open_private
-
+from mt5.host_files import open_private
 from mt5.local_gold_scheduler import (
     MODE_MT5_BROKER,
     Bounds,

@@ -25,8 +25,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from app.platform.host_fs import open_private, restrict
-
+from mt5.host_files import open_private, restrict
 from mt5.offline_compare import InvalidInput
 
 HEADER = "VSignal MT5 account read-only snapshot"
