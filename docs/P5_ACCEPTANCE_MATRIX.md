@@ -43,7 +43,7 @@ local check passed; it does not mean company deployment acceptance.
 
 Terminal: isolated `VSignal-Reference-MT5` Wine portable terminal (separate
 process from the Dupoin, Markets4you and Demo-Offline operational terminals),
-`VSignalReferenceOnly.marker` present, account-bound config login `334707`,
+`VSignalReferenceOnly.marker` present, account-bound config login `****707`,
 server `EGlobalTrade-Demo`, markets `XAUUSD|XAUUSD`, `EURUSD|EURUSD`. Every
 page reported the same login/server and observed offset +3600 s. Monday market
 open was observed from the data: newest M1 bar 03:46 server time with a read at

@@ -44,7 +44,6 @@ export function Performance({ dashboard }: { dashboard: Dashboard }) {
     const accountId = dashboard.account_id;
     if (section !== "research" || !accountId) return;
     let cancelled = false;
-    setShadow(null);
     void (async () => {
       setShadowLoading(true);
       try {

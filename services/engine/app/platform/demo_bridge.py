@@ -381,8 +381,8 @@ def order_loss(sl_distance: Decimal, lot: Decimal, policy, contract: Decimal, po
     fee = settled_commission(lot, commission_per_lot, True)
     total = ((sl_distance + slip) * lot * contract + fee).quantize(Decimal("0.01"),
                                                                    rounding=ROUND_UP) + fee
-    return total, (f"(SL {sl_distance} + selip {slip}) × {lot} lot × {contract} "
-                   f"+ komisi {2 * fee} = {total}")
+    return total, (f"(SL {sl_distance} + slippage {slip}) × {lot} lot × {contract} "
+                   f"+ commission {2 * fee} = {total}")
 
 
 @dataclass(frozen=True)

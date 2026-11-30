@@ -3,7 +3,7 @@
 This is separate from Windows Smart Alerts and from any send-capable build.
 Keep `VSIGNAL_CROSS_ASSET_SOURCE=VENDOR` until every intended MT5 request passes
 with broker-reviewed evidence. The approved isolated Demo reference terminal is
-`334707` on `EGlobalTrade-Demo`; do not use a trading terminal or place orders.
+`****707` on `EGlobalTrade-Demo`; do not use a trading terminal or place orders.
 
 ## Current raw observation, not approval
 

@@ -155,8 +155,8 @@ test("public showcase is compact and reads no evidence", async ({ browser }) => 
   for (const query of ["", "?evidence=forward&target=CRYPTO_TP3", "?dimension=timeframe", "?mode=authorized"]) {
     await page.goto("/performance" + query);
     await expect(page.getByRole("heading", { level: 1, name: "Signal Performance" })).toBeVisible();
-    await expect(page.getByText(/data analitik publik belum tersedia/)).toBeVisible();
-    await expect(page.getByRole("link", { name: "Lihat Trading Performance akun" })).toBeVisible();
+    await expect(page.getByText(/public analytics data is not yet available/)).toBeVisible();
+    await expect(page.getByRole("link", { name: "View account Trading Performance" })).toBeVisible();
     await expect(page.getByTestId("tp-hit-chart")).toHaveCount(0);
     await expect(page.getByTestId("historical-breakdown")).toHaveCount(0);
   }
@@ -169,11 +169,11 @@ test("selectors change explanations only and stay usable on mobile", async ({ br
   await spyCount(true);
   const { context, page } = await showcasePage(browser);
   await page.goto("/performance");
-  await chooseEvidence(page, "Forward · pengamatan");
+  await chooseEvidence(page, "Forward · observation");
   await page.getByTestId("performance-apply").click();
   await expect(page).toHaveURL(/evidence=forward/);
-  await expect(page.getByRole("heading", { name: "Forward · pengamatan" })).toBeVisible();
-  await expect(page.getByRole("combobox", { name: "Bandingkan menurut" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Forward · observation" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Compare by" })).toHaveCount(0);
   for (const width of [375, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.reload();

@@ -179,7 +179,7 @@ def test_the_start_names_what_it_ends_and_safe_is_only_the_safe_direction(other)
     ledger.save_settings(ledger.settings().model_copy(update={"max_exposure_lots": Decimal("0.04")}))
     rs.session_path().write_text("{}")
     assert ds.transition() == ["MONITORING"]
-    assert "pemantauan baca saja diakhiri" in ds.summary(30)["confirmation"]
+    assert "Read-only monitoring session ended" in ds.summary(30)["confirmation"]
     (rs.support() / "mobile-test.json").write_text('{"beside_demo": true}')
     assert ds.transition() == ["MONITORING"]  # a grant that covers trading goes on
     (rs.support() / "mobile-test.json").write_text('{"beside_demo": false}')
@@ -207,7 +207,7 @@ def test_settings_wider_than_the_policy_are_named_before_anything_starts(other):
     ledger = other["ws"].store()
     ledger.save_settings(ledger.settings().model_copy(update={"max_trades_per_day": 9}))
     other["ds"].authorize(dict(ASK))
-    with pytest.raises(other["rs"].Refused, match="entri per hari, batas eksposur"):
+    with pytest.raises(other["rs"].Refused, match="entries per day limit, exposure limit"):
         other["ds"].summary(30)
     steps = {step["code"]: step["ok"] for step in other["ds"].readiness()}
     assert steps["SETTINGS"] is False and steps["POLICY"] is True
@@ -226,8 +226,8 @@ def test_a_timeframe_every_entry_of_which_the_cash_limit_refuses_is_named_with_i
         "h1": {"sl_distance": str(stop), "tp_distance": str(stop * 2)}, "max_exposure_lots": "0.04",
         "max_trades_per_day": 4, "lot_mode": "MANUAL", "manual_lot": "0.01"}))
     problem = other["ds"].settings_problem(other["ws"], policy)
-    assert problem.startswith("H1 diblokir: rugi terencana (SL ") and "M15" not in problem
-    assert "selip" in problem and f"> batas per order {limit}" in problem
+    assert problem.startswith("H1 blocked: planned loss (SL ") and "M15" not in problem
+    assert "slippage" in problem and f"> per-order limit {limit}" in problem
     steps = {step["code"]: (step["ok"], step["reason"]) for step in other["ds"].readiness()}
     assert steps["SETTINGS"] == (False, problem)  # never "OK" with a blocked timeframe
     assert ledger.settings().h1.sl_distance == stop  # nothing was changed for the owner
@@ -313,7 +313,7 @@ def test_a_session_begins_beside_its_own_reconciled_position_only(other):
     assert other["ws"].store().orders(1)[0]["status"] == "OPEN"
     ds, ws = other["ds"], other["ws"]
     ds.end("OWNER_ENDED")
-    with pytest.raises(other["rs"].Refused, match="rekonsiliasi"):
+    with pytest.raises(other["rs"].Refused, match="reconciled"):
         ds.revoke_policy()
     assert ws.store().killed() and ws.store().settings().mode == "DISABLED"
     assert ds.book_problem(ws, book(positions=held, positions_total=1)) == ""
@@ -335,7 +335,7 @@ def test_a_restart_disarms_and_only_the_owners_reconciled_resume_arms_again(othe
     ws.store().set_killed(True)  # what every launcher start does
     assert ds.status()["armed"] is False
     feed(other, book(positions=[position("x", magic=1, intent_comment="")], positions_total=1))
-    with pytest.raises(other["rs"].Refused, match="rekonsiliasi"):
+    with pytest.raises(other["rs"].Refused, match="reconciled"):
         real = ds.arm
         ds.arm = lambda: real(wait=1)
         ds.resume()
@@ -445,16 +445,16 @@ def test_the_owner_settles_an_unknown_outcome_only_with_broker_evidence(other, m
     armed(other)
     intent = entry(other)["intent_id"]
     ds, ws = other["ds"], other["ws"]
-    with pytest.raises(other["rs"].Refused, match="15 menit"):
+    with pytest.raises(other["rs"].Refused, match="15 minutes"):
         ds.resolve(intent)
     with other["store"].open() as db:
         db.execute("UPDATE demo_commands SET created_utc=?",
                    ((NOW() - timedelta(minutes=20)).isoformat(),))
     write(other, book(positions=[position(intent)], positions_total=1))
-    with pytest.raises(other["rs"].Refused, match="rekonsiliasi otomatis"):
+    with pytest.raises(other["rs"].Refused, match="automatic reconciliation"):
         ds.resolve(intent)
     write(other, book(history_from_utc=NOW().isoformat()))
-    with pytest.raises(other["rs"].Refused, match="riwayat"):
+    with pytest.raises(other["rs"].Refused, match="broker history"):
         ds.resolve(intent)
     write(other, book())
     ds.resolve(intent)
@@ -470,7 +470,7 @@ def test_no_stop_needs_the_policy_the_session_and_the_owners_setting(other):
     ledger = other["ws"].store()
     ledger.save_settings(ledger.settings().model_copy(update={"exit_mode": "NONE"}))
     other["ds"].authorize(dict(ASK))
-    with pytest.raises(other["rs"].Refused, match="tanpa SL/TP"):
+    with pytest.raises(other["rs"].Refused, match="without SL/TP"):
         other["ds"].start(30)
     assert not other["ws"].demo_unprotected()
 
@@ -762,7 +762,7 @@ def test_a_new_broker_is_added_empty_bound_from_its_own_report_and_isolated(guid
     assert terminal["step"] == "LOGIN_AND_DISCOVER"
     files = ob.files("new-broker")
     for change, why in (({"trade_mode": "REAL"}, "REAL_ACCOUNT"), ({"currency": "USC"}, "CURRENCY"),
-                        ({"symbols": []}, "simbol"), ({"connected": False}, "NOT_LOGGED_IN"),
+                        ({"symbols": []}, "symbol"), ({"connected": False}, "NOT_LOGGED_IN"),
                         ({"server_epoch": int(time.time()) + 1234}, "CLOCK_UNKNOWN")):
         (files / "VSignalDiscovery.json").write_text(json.dumps(found(**change)))
         with pytest.raises(ob.Refused, match=why):
@@ -789,7 +789,7 @@ def test_a_new_broker_is_added_empty_bound_from_its_own_report_and_isolated(guid
     # The same broker login is never registered twice.
     ob.add("copy", "Copy Broker")
     (ob.files("copy") / "VSignalDiscovery.json").write_text(json.dumps(found()))
-    with pytest.raises(ob.Refused, match="sudah terdaftar"):
+    with pytest.raises(ob.Refused, match="already registered"):
         ob.bind("copy", "GOLDx")
     # A terminal prepared for one account is never offered to another.
     store.set_setting(guided.t["user"], "broker:active", account)

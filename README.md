@@ -6,6 +6,14 @@ Victory AI is a research-first trading-signal platform.
 
 The project is intentionally built in phases. The first objective is not to produce a flashy AI trading UI; it is to create a reproducible market-data, signal, risk, outcome-tracking, and backtesting foundation before predictive ML or LLM features are introduced.
 
+## IT handover and release status (30 Nov 2026)
+
+**Start here: [`docs/IT_HANDOVER.md`](docs/IT_HANDOVER.md).** Production is
+`main` at `81df10c`. The P5/P6 release candidate is draft PR #116
+(`codex/p5-victory-data-vps`): IT-reviewable, not merged, not deployed and not
+production-accepted. Merging `main` triggers the Vercel production deployment.
+Native Windows acceptance and MT5 broker certification remain external gates.
+
 ## Source of truth
 
 Read first:

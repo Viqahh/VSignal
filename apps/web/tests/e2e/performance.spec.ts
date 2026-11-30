@@ -23,7 +23,7 @@ import { expect, test, type Page } from "@playwright/test";
  * naive word ban cannot fail the denial along with the claim.
  */
 const DENIALS = [
-  "These figures are recorded evaluation outcomes against a frozen target policy. They are not a forecast, not a profitability result, and not a guarantee of future results. Historical evidence is simulated over past market data; forward evidence is observed on a small and growing sample.",
+  "These figures are evaluations under frozen target rules, not forecasts, profit results, or performance guarantees. Historical evidence comes from simulation; forward evidence comes from observations with a growing sample.",
   "No profit, win rate or forecast is published here. These are recorded evaluation outcomes against a frozen target policy, not a guarantee of future results.",
   "An absent outcome means the result is not available yet, not that it was negative.",
 ];
@@ -159,7 +159,7 @@ test.describe("Performance page", () => {
       await expect(group.locator("legend")).not.toBeEmpty();
     }
     await expect(page.getByTestId("performance-apply")).toHaveAccessibleName(
-      /Update view/,
+      /Show results/,
     );
   });
 
@@ -198,7 +198,8 @@ test.describe("Performance page", () => {
     await expect(page.getByTestId("metric-evidence-status")).toContainText(
       "CRYPTO · TP2",
     );
-    // The stored level is published as itself alongside the label.
+    // The stored level is published as itself, inside the provenance disclosure (3beddcf).
+    await page.getByText("Methods, data sources and notes").click();
     await expect(page.getByText("Target level (stored)")).toBeVisible();
     await expect(
       page.locator("dd").filter({ hasText: /^2$/ }).first(),
@@ -260,7 +261,7 @@ test.describe("Performance page", () => {
       }
       // The mandatory disclosure is present on both.
       await expect(
-        page.getByText(/not a forecast, not a profitability result/),
+        page.getByText(/not forecasts, profit results, or performance guarantees/),
       ).toBeVisible();
     }
   });

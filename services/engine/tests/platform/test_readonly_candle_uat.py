@@ -32,7 +32,7 @@ def test_readonly_capture_is_unverified_and_private(account, client, monkeypatch
     assert "decision" not in observed and "execution" not in observed
 
     monitoring = account.dashboard()["monitoring"]["M15"]
-    assert monitoring["state"] == "DEGRADED"
+    assert monitoring["state"] == "BLOCKED"  # no authorization: never DEGRADED-as-observing
     assert monitoring["capture"]["verification"] == "UNVERIFIED"
     assert account.dashboard()["execution"]["orders"] == []
     assert another_account.dashboard()["monitoring"]["M15"]["capture"] is None

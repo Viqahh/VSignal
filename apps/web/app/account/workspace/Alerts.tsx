@@ -230,7 +230,7 @@ export function Alerts({ alerts, agents = [], busy, act, mobileId, setMobileId, 
             </label>)}
           </fieldset>
           <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={besideDemo}
-            onChange={(event) => setBesideDemo(event.target.checked)} />Allow bounded alerts during this account's Demo session</label>
+            onChange={(event) => setBesideDemo(event.target.checked)} />Allow bounded alerts during this account&apos;s Demo session</label>
         </Panel>}
       </div>
       <Panel className="lg:col-span-2" title="Recent alerts" icon={<Inbox size={18} />}
