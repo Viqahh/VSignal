@@ -14,7 +14,7 @@ requires the owner's MacBook.
 |---|---|
 | Repository | `https://github.com/Viqahh/VSignal` (private) |
 | Release | PR #116 (P5 + P6), merged to `main` 30 Nov 2026 07:24 UTC as `7c803f339fbf78a3a096b24836cfd6effe716897` |
-| Production today | `main` at `5b3e1e8` (PR #117, shadow-collector fix only), deployed to Vercel 30 Nov 2026 07:40 UTC |
+| Production today | `main` at `773a8f9` (PR #118, History migration `0007`), deployed to Vercel 1 Dec 2026 07:06 UTC; production database migrated to `0007` the same day (section 12b) |
 | Status | Released and deployed. Still pending (P7): native Windows VPS acceptance, broker certification, owner live UAT and the 24 h soak. |
 
 *Run* — retrieve the exact release (always install by exact SHA):
@@ -102,11 +102,11 @@ unknown keys refused). Engine/web examples: `.env.example`,
 | `VSIGNAL_PLATFORM_DB` / `_WORKSPACES` | VPS settings | Yes | absolute paths under `C:\VictoryAI\state` |
 | `VSIGNAL_MT5_REFERENCE_*` | VPS settings | Only for MT5 data | terminal, files, cache, login, server, symbols and the three reviewed proofs |
 | `VSIGNAL_MT5_DEMO_*`, `VSIGNAL_WINDOWS_SESSIONS`, `VSIGNAL_WINDOWS_POLICY_TEMPLATE`, `VSIGNAL_WINDOWS_NTP_SERVER` | VPS settings | Only with an enabled agent | account binding must be complete; sessions `false` by default |
-| Vendor/LLM keys (`TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `MASSIVE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `CTRADER_*`) | Vercel engine secrets | Optional | absent ⇒ that provider reports unavailable; Alpha Vantage news needs a premium plan |
-| `AI_PROVIDER` | engine | No | unset ⇒ `GEMINI` (`gemini-3.5-flash-lite`, fallback `gemini-3.8-flash`); `OPENAI` selects OpenAI |
-| `BINANCE_BASE_URL` | engine | No | `https://api.binance.com`; use `https://data-api.binance.vision` where the network blocks the former |
-| `VSIGNAL_HISTORY_SIGNING_KEY` | engine secret | Yes for AI Explanation, Chart Review capture and History | ≥ 32 bytes (`openssl rand -hex 32`), unique per deployment; absent ⇒ no snapshot/capture tokens, so AI Explanation and Save to History are unavailable |
-| `DATABASE_URL` | engine secret | Yes for History | PostgreSQL URL; schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
+| Vendor/LLM keys (`TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `MASSIVE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `CTRADER_*`) | Vercel engine secrets; VPS: DPAPI via `Configure -ProviderSecrets` | Optional | absent ⇒ that provider reports unavailable; Alpha Vantage news needs a premium plan |
+| `AI_PROVIDER` | engine; VPS `settings.json` (allow-listed) | No | unset ⇒ `GEMINI` (`gemini-3.5-flash-lite`, fallback `gemini-3.8-flash`); `OPENAI` selects OpenAI |
+| `BINANCE_BASE_URL` | engine; VPS `settings.json` (two official hosts only) | No | `https://api.binance.com`; use `https://data-api.binance.vision` where the network blocks the former |
+| `VSIGNAL_HISTORY_SIGNING_KEY` | engine secret; VPS: DPAPI | Yes for AI Explanation, Chart Review capture and History | ≥ 32 bytes (`openssl rand -hex 32`), unique per deployment; absent ⇒ no snapshot/capture tokens, so AI Explanation and Save to History are unavailable |
+| `DATABASE_URL` | engine secret; VPS: DPAPI, company PostgreSQL | Yes for History | PostgreSQL URL, strictly parsed (`sslmode=require`/`verify-full` unless loopback; no host/port/dbname/options overrides); schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
 | `VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, `VSIGNAL_PERFORMANCE_UI_ENABLED` | engine / web | No | `false`; public Signal Performance stays disabled |
 
 Secret ownership: IT owns the VPS account, DPAPI secrets, certificates, vault,
@@ -131,12 +131,13 @@ Postgres.app History setup is in
 
 **Update 1 Dec 2026:** PR #116 was merged as `7c803f3` and deployed
 (30 Nov 07:25 UTC); PR #117 followed as `5b3e1e8` (30 Nov 07:40 UTC, current
+production until 1 Dec); PR #118 followed as `773a8f9` (1 Dec 07:06 UTC, current
 production). The `81df10c` tables and the pre-merge checklist below are the
 record of that release; the rule itself still holds for every later PR —
 **any merge to `main` is a production deployment**. Instant-rollback target for
-the next release: the `5b3e1e8` deployments
-(`vsignal-40bj9qo4o-viqahhs-projects.vercel.app`,
-`vsignal-engine-q6vsdz38s-viqahhs-projects.vercel.app`). A database migration
+the next release: the `773a8f9` deployments
+(`vsignal-2rmu9wgxt-viqahhs-projects.vercel.app`,
+`vsignal-engine-fwmjy4ml0-viqahhs-projects.vercel.app`). A database migration
 is **not** applied by a deployment and is not undone by a rollback (section 12b).
 
 Verified 30 Nov 2026: the Vercel GitHub integration builds a **Preview** for
@@ -218,6 +219,10 @@ IT never touches it. Criteria and evidence:
 
 - [ ] Exact release SHA checked out, clean; `Install` completed; send gates printed `False`.
 - [ ] `validate_config.py` VALID for the company settings; source `VENDOR`.
+- [ ] `Configure -ProviderSecrets` stored the company secrets; `Status` lists their names only; no secret in `settings.json`, logs or history.
+- [ ] `MigrateHistory -Database <host:port/db>` printed `MIGRATED` with `after` = `head` = `0007_history_analysis_v3_type` on the company PostgreSQL (backup taken first).
+- [ ] With a provider secret removed (`-`) and the same name set as a machine variable, the engine reports that provider unavailable (fail-closed).
+- [ ] Through the VPS engine: Analysis, Signal AI (incl. AI Explanation), Scanner, Chart Review, History save/list/retrieve and Gold Monitor work.
 - [ ] Two dedicated portable terminals; Algo Trading off on the reference terminal.
 - [ ] HTTPS `/health` OK; unauthenticated `/api/v1` returns 401.
 - [ ] `Start` → `Stop` → `Backup` (hash recorded) → `Recover` → `Rollback` → `Start` observed.
@@ -246,13 +251,13 @@ owner-approved runtime refresh.
 - Company VPS, HTTPS, firewall, secrets and data rights are outstanding.
 - Demo execution and handset notification delivery on Windows need owner UAT.
 - P4 24-hour soak is DEFERRED until the VPS is accepted.
-- History saves of Signal AI crypto analyses (`ANALYSIS_V3`) fail until
-  migration `0007` is applied to the production database (section 12b).
-- The Windows `settings.json` validator accepts none of the provider keys,
-  `VSIGNAL_HISTORY_SIGNING_KEY` or `DATABASE_URL`. An engine started on the VPS
-  therefore serves no vendor analysis, AI Explanation or History. Keep the web
-  app's `VSIGNAL_ENGINE_BASE_URL` on the Vercel engine for those features until
-  a reviewed change adds the settings (as DPAPI secrets).
+- The VPS engine's provider secrets, signing key and company History database
+  (`Configure -ProviderSecrets`, `MigrateHistory`; see
+  [the runbook](P5_WINDOWS_INSTALL.md#provider-secrets-and-the-history-database))
+  are verified only off Windows: the validator, an engine-configuration probe
+  and the macOS/Linux test suite. The PowerShell steps have never run on
+  Windows. Keep the web app's `VSIGNAL_ENGINE_BASE_URL` on the Vercel engine
+  until the checklist items in section 11 pass on the VPS.
 - Residual advisory: `zod` 3.x memory-exhaustion advisory (fix only in 4.x).
   Mitigated server-side: every BFF route that validates an untrusted request
   body with zod now reads it through the bounded streaming reader first
@@ -264,11 +269,46 @@ owner-approved runtime refresh.
 ## 12b. History database migrations — production (*Run, owner approval required*)
 
 Vercel deployments never run migrations; `alembic` is applied by hand, and only
-with the owner's explicit approval. Known defect: the application saves
+with the owner's explicit approval. Background: the application saves
 Signal AI crypto analyses as `ANALYSIS_V3`, but up to `0006` the
-`ck_history_entries_artifact_type` CHECK does not admit it, so those saves fail
+`ck_history_entries_artifact_type` CHECK did not admit it, so those saves failed
 with 503 `HISTORY_UNAVAILABLE`. Migration `0007_history_analysis_v3_type` widens
 the CHECK; it changes nothing else.
+
+**Applied to production, 1 Dec 2026 (owner-approved).**
+- **Identity:** Vercel `vsignal-engine` (Production and Preview) uses Neon store
+  `neon-coral-candle` = project `small-block-31186022`, Singapore, Free plan.
+  Its only production branch is `main` (`br-curly-pine-b321sgtq`), default,
+  endpoint `ep-billowing-sun-b3i54i2v`, database `neondb`.
+- **Starting state:** revision `0004_d163b_cross_asset_history` — `0005` and
+  `0006` had never been applied, so US100 History saves were also failing. 7 History
+  rows, no notes, no forward tables.
+- **Backup:** branch `backup-pre-0005-0007-20261201` (`br-long-recipe-b3e9jnjn`,
+  endpoint `ep-little-tooth-b3xjgf1r`, never expires), created 1 Dec 07:04 UTC.
+  Verified identical to production: same revision, same 7 rows, same content
+  fingerprint `afc7a1430c16be646c53dc7f5f6376b9`.
+- **Rehearsal:** on `test-migration-0007-20261201` (`br-restless-scene-b3kex1ux`,
+  child of the backup, auto-deletes after 1 day), the full `0004`→`0007` chain
+  passed with every check below.
+- **Release:** PR #118 merged at head `2d8ec65` as `773a8f9` (07:05:45 UTC);
+  both Vercel production deployments succeeded.
+- **Migration:** run 07:09:05–07:09:09 UTC on the direct endpoint, with
+  `lock_timeout=5s` and `statement_timeout=60s`. A guard refused to start unless
+  the branch was `br-curly-pine-b321sgtq` at `0004`.
+- **Result:**
+  - revision `0007_history_analysis_v3_type`;
+  - `ANALYSIS_V3` and `US100` admitted;
+  - the 3 forward tables created, empty, with 3 append-only triggers;
+  - 0 unvalidated constraints;
+  - the original 7 rows unchanged (same fingerprint).
+- **Smoke test (owner-approved):** one BNBUSDT M30 Signal AI analysis was saved
+  as `ANALYSIS_V3` (`edb37a51-793d-4a96-bb79-01add58f57a6`, 200), then listed
+  and retrieved; the retrieved artifact is identical to the generated one. Production
+  now holds 8 History rows.
+- **Unchanged:** forward tracking, public performance, MT5 reference data,
+  platform and execution gates stay disabled; no engine variable sets them.
+
+The procedure below is the one that was used; keep it for future migrations.
 
 **1. Read-only verification (safe to run any time).** Use a read-only role, or
 the owner's connection, with the session forced read-only. It writes nothing:

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','PrepareAuthorizedMobile','PairMobile','Start','Stop','Status','Recover','Backup','Rollback','RunEngine','RunAgent','RunCutoff')]
+    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','PrepareAuthorizedMobile','PairMobile','Start','Stop','Status','Recover','Backup','Rollback','MigrateHistory','RunEngine','RunAgent','RunCutoff')]
     [string]$Action,
     [Parameter(Mandatory=$true)][string]$Root,
     [string]$Repo = '',
@@ -8,7 +8,9 @@ param(
     [string]$Backup = '',
     [string]$ReviewId = '',
     [string]$Python = 'py -3.12',
-    [switch]$RotateSecrets
+    [switch]$RotateSecrets,
+    [switch]$ProviderSecrets,
+    [string]$Database = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -197,6 +199,58 @@ function Read-Secret([string]$Name) {
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+}
+
+function Get-SecretNames([string]$Release) {
+    Set-ReleasePath $Release
+    $names = @(& (Get-Python $Release) (Join-Path $Release 'launcher\windows\validate_config.py') --secret-names)
+    if ($LASTEXITCODE -ne 0 -or $names.Count -eq 0) { throw 'Cannot list provider secrets.' }
+    return $names
+}
+
+function Set-ProviderSecrets([string]$Release) {
+    # Hidden prompts; a value reaches the validator on stdin only, never argv or logs.
+    foreach ($name in (Get-SecretNames $Release)) {
+        $file = Join-Path $State ("provider-$name.dpapi")
+        $secure = Read-Host "$name (Enter keeps current, '-' removes)" -AsSecureString
+        if ($secure.Length -eq 0) { continue }
+        $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+        if ($plain -eq '-') {
+            Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+            continue
+        }
+        $plain | & (Get-Python $Release) (Join-Path $Release 'launcher\windows\validate_config.py') --check-secret $name | Out-Null
+        $plain = $null
+        if ($LASTEXITCODE -ne 0) { throw "$name refused; nothing stored for it." }
+        ConvertFrom-SecureString $secure | Set-Content -LiteralPath $file
+        Set-PrivateAcl $file
+    }
+}
+
+function Clear-ManagedSecrets([string]$Release) {
+    # Fail closed: an inherited machine/user variable never stands in for a DPAPI secret.
+    foreach ($name in (Get-SecretNames $Release)) {
+        Remove-Item -Path ('Env:' + $name) -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath ('Env:' + $name)) { throw "Could not clear inherited $name." }
+    }
+}
+
+function Set-EngineSecrets([string]$Release) {
+    # Engine process only: RunAgent and RunCutoff clear these and never load them.
+    Clear-ManagedSecrets $Release
+    foreach ($name in (Get-SecretNames $Release)) {
+        if (Test-Path -LiteralPath (Join-Path $State ("provider-$name.dpapi")) -PathType Leaf) {
+            Set-Item -Path ('Env:' + $name) -Value (Read-Secret ("provider-$name"))
+        }
+    }
+}
+
+function Get-PresentSecrets([string]$Release) {
+    return @((Get-SecretNames $Release) | Where-Object {
+        Test-Path -LiteralPath (Join-Path $State ("provider-$_.dpapi")) -PathType Leaf
+    }) -join ', '
 }
 
 function Set-Environment($Config) {
@@ -413,8 +467,10 @@ switch ($Action) {
             ConvertFrom-SecureString $agent | Set-Content -LiteralPath (Join-Path $State 'agent-token.dpapi')
             Set-PrivateAcl (Join-Path $State 'agent-token.dpapi')
         }
+        if ($ProviderSecrets -or $RotateSecrets) { Set-ProviderSecrets $release }
         Assert-Gates $release
         Write-Output 'Configuration validated; secrets are protected for this Windows account.'
+        Write-Output "Provider secrets present: $(Get-PresentSecrets $release)"
     }
     'PrepareAuthorizedDemo' {
         $release = Get-Release
@@ -532,6 +588,25 @@ switch ($Action) {
         Write-Output "Source: $($config.environment.VSIGNAL_CROSS_ASSET_SOURCE)"
         Write-Output "Runtime: $(if ($runtime -eq $release) { 'default' } else { 'reviewed Demo' })"
         Write-Output "Release: $(Split-Path $release -Leaf)"
+        Write-Output "Provider secrets present: $(Get-PresentSecrets $release)"
+    }
+    'MigrateHistory' {
+        # Applies this release's History migrations to the company database named by -Database.
+        if ($Database -notmatch '^[a-z0-9.:\[\]-]+:[0-9]+/[A-Za-z0-9_.-]+$') {
+            throw 'Provide -Database host:port/database for the intended company History database.'
+        }
+        $release = Get-Release
+        Assert-TasksStopped
+        Get-Config $release | Out-Null
+        Clear-ManagedSecrets $release
+        try {
+            $env:DATABASE_URL = Read-Secret 'provider-DATABASE_URL'
+            $result = & (Get-Python $release) (Join-Path $release 'launcher\windows\migrate_history.py') --database $Database
+            $code = $LASTEXITCODE
+            Write-Output $result
+            if ($code -ne 0) { throw 'History migration did not complete; see the result above.' }
+        }
+        finally { Clear-ManagedSecrets $release; Remove-Item Env:PGOPTIONS -ErrorAction SilentlyContinue }
     }
     'Recover' {
         $release = Get-Release
@@ -601,6 +676,7 @@ switch ($Action) {
         Set-Environment $config
         Get-Runtime $release | Out-Null
         $env:VSIGNAL_SERVICE_API_TOKEN = Read-Secret 'service-token'
+        Set-EngineSecrets $release
         $log = Join-Path $State 'logs\engine.log'
         Rotate-Log $log
         Push-Location $release
@@ -610,6 +686,7 @@ switch ($Action) {
     }
     'RunAgent' {
         $release = Get-Release
+        Clear-ManagedSecrets $release
         $config = Get-Config $release
         if (-not $config.agent.enabled) { throw 'Agent is disabled.' }
         Set-Environment $config
@@ -647,6 +724,7 @@ switch ($Action) {
     }
     'RunCutoff' {
         $release = Get-Release
+        Clear-ManagedSecrets $release
         $config = Get-Config $release
         if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -ne 'true' -or -not $config.agent.enabled) {
             throw 'Windows session cutoff is not configured.'

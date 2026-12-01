@@ -6,9 +6,10 @@ import argparse
 import json
 import os
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from app.cross_asset.errors import CrossAssetError
 from app.cross_asset.mt5_reference import (
@@ -34,8 +35,18 @@ ALLOWED_ENV = {
     "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL",
     "VSIGNAL_MT5_DEMO_BINDING", "VSIGNAL_MT5_DEMO_LOGIN",
     "VSIGNAL_WINDOWS_SESSIONS", "VSIGNAL_WINDOWS_POLICY_TEMPLATE",
-    "VSIGNAL_WINDOWS_NTP_SERVER",
+    "VSIGNAL_WINDOWS_NTP_SERVER", "AI_PROVIDER", "BINANCE_BASE_URL",
 }
+#: Engine secrets. Never in settings.json: `Configure -ProviderSecrets` stores each
+#: one with DPAPI and `RunEngine` exports it to the engine process only.
+SECRET_ENV = (
+    "TWELVE_DATA_API_KEY", "FMP_API_KEY", "ALPHA_VANTAGE_API_KEY", "MASSIVE_API_KEY",
+    "CTRADER_CLIENT_ID", "CTRADER_CLIENT_SECRET", "CTRADER_ACCESS_TOKEN",
+    "CTRADER_REFRESH_TOKEN", "GEMINI_API_KEY", "OPENAI_API_KEY",
+    "VSIGNAL_HISTORY_SIGNING_KEY", "DATABASE_URL",
+)
+AI_PROVIDERS = ("GEMINI", "OPENAI")
+BINANCE_BASE_URLS = ("https://api.binance.com", "https://data-api.binance.vision")
 JSON_ENV = {name for name in ALLOWED_ENV if name.endswith((
     "_SYMBOLS", "_PROOF",
 ))}
@@ -47,11 +58,62 @@ def _absolute(value: object, name: str) -> Path:
     return Path(value)
 
 
+def check_secret(name: str, value: str) -> None:
+    """Shape checks only; the value is never echoed."""
+    if name not in SECRET_ENV:
+        raise InvalidConfig("unknown secret")
+    if not value or value != value.strip() or len(value) > 2048 or any(c.isspace() for c in value):
+        raise InvalidConfig(f"{name} must be one non-blank token without whitespace")
+    if name == "VSIGNAL_HISTORY_SIGNING_KEY" and len(value.encode()) < 32:
+        raise InvalidConfig(f"{name} must be at least 32 bytes")
+    if name == "DATABASE_URL":
+        database_target(value)
+
+
+#: libpq query parameters that cannot redirect the connection or weaken TLS.
+_DB_PARAMS = {"sslmode", "channel_binding", "connect_timeout", "application_name"}
+_REMOTE_SSLMODES = {"require", "verify-full"}
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def database_target(value: str) -> str:
+    """Validate a History DATABASE_URL strictly; return `host:port/database`.
+
+    Errors are fixed messages: no part of the value (credentials included) is
+    ever echoed or chained.
+    """
+    problem = "DATABASE_URL is not a valid PostgreSQL URL"
+    try:
+        url = urlsplit(value)
+        params = parse_qsl(url.query, keep_blank_values=True, strict_parsing=bool(url.query))
+        host, port, database = url.hostname, url.port or 5432, url.path.removeprefix("/")
+        username, password = url.username, url.password
+    except Exception:  # noqa: BLE001 - any parse failure is one refusal
+        raise InvalidConfig(problem) from None
+    keys = [key for key, _ in params]
+    query = dict(params)
+    if (url.scheme not in ("postgresql", "postgres") or not host or "," in url.netloc
+            or not (host == "::1" or re.fullmatch(r"[a-z0-9.-]{1,253}", host))
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", database)
+            or not username or not password
+            or url.fragment or len(keys) != len(set(keys))):
+        raise InvalidConfig(problem)
+    if set(keys) - _DB_PARAMS:
+        raise InvalidConfig("DATABASE_URL has a parameter that is not allowed")
+    if query.get("sslmode", "require") not in _REMOTE_SSLMODES | {"disable", "prefer"}:
+        raise InvalidConfig("DATABASE_URL has an unsupported sslmode")
+    if host not in _LOOPBACK and query.get("sslmode") not in _REMOTE_SSLMODES:
+        raise InvalidConfig("DATABASE_URL needs sslmode=require or verify-full for a remote host")
+    return f"{host}:{port}/{database}"
+
+
 def validate(document: object, *, live_reference: bool = False) -> dict:
     if not isinstance(document, dict) or set(document) != {"environment", "agent"}:
         raise InvalidConfig("expected environment and agent objects")
     values = document["environment"]
     agent = document["agent"]
+    if isinstance(values, dict) and set(values) & set(SECRET_ENV):
+        raise InvalidConfig("secrets are refused in settings.json; use Configure -ProviderSecrets")
     if (not isinstance(values, dict) or not isinstance(agent, dict)
         or set(values) - ALLOWED_ENV
         or any(not isinstance(key, str) or not isinstance(value, (str, dict, list))
@@ -67,6 +129,10 @@ def validate(document: object, *, live_reference: bool = False) -> dict:
         raise InvalidConfig("Windows sessions must be explicit")
     for name in ("VSIGNAL_PLATFORM_DB", "VSIGNAL_PLATFORM_WORKSPACES"):
         _absolute(values.get(name), name)
+    if values.get("AI_PROVIDER", "GEMINI") not in AI_PROVIDERS:
+        raise InvalidConfig("AI_PROVIDER must be GEMINI or OPENAI")
+    if values.get("BINANCE_BASE_URL", BINANCE_BASE_URLS[0]) not in BINANCE_BASE_URLS:
+        raise InvalidConfig("BINANCE_BASE_URL must be an official Binance market-data host")
     source = values.get("VSIGNAL_CROSS_ASSET_SOURCE", "VENDOR")
     if source not in ("VENDOR", "MT5_REFERENCE"):
         raise InvalidConfig("unknown cross-asset source")
@@ -134,6 +200,17 @@ def validate(document: object, *, live_reference: bool = False) -> dict:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--secret-names"]:
+        print("\n".join(SECRET_ENV))
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-secret":
+        try:  # the value arrives on stdin, never as an argument
+            check_secret(sys.argv[2], sys.stdin.read().rstrip("\r\n"))
+        except InvalidConfig as exc:
+            print(json.dumps({"result": "REFUSED", "reason": str(exc)}))
+            return 2
+        print(json.dumps({"result": "VALID"}))
+        return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("settings", type=Path)
     parser.add_argument("--live-reference", action="store_true")

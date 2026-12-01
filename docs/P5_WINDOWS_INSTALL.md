@@ -54,6 +54,71 @@ the agent starts. `Stop` revokes session grants and disables logon tasks; anothe
 `Start` is explicit. A cutoff task restart revokes the old session before it
 renews the lease.
 
+### Provider secrets and the History database
+
+The VPS engine serves Analysis, Signal AI, Scanner, AI Explanation, Chart Review
+and History only with its own provider credentials, signing key and PostgreSQL
+database. These are company credentials: never copy the owner's Mac values, the
+production Neon URL or any Vercel secret.
+
+```powershell
+& .\launcher\windows\vsignal.ps1 -Action Stop -Root C:\VictoryAI
+& .\launcher\windows\vsignal.ps1 -Action Configure -Root C:\VictoryAI -Settings C:\VictoryAI\settings.review.json -ProviderSecrets
+& .\launcher\windows\vsignal.ps1 -Action MigrateHistory -Root C:\VictoryAI -Database db.company.example:5432/victory_history
+& .\launcher\windows\vsignal.ps1 -Action Start -Root C:\VictoryAI
+& .\launcher\windows\vsignal.ps1 -Action Status -Root C:\VictoryAI
+```
+
+- **Secrets.** `-ProviderSecrets` prompts with hidden input for each secret, in order:
+  `TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `MASSIVE_API_KEY`,
+  the four `CTRADER_*` values, `GEMINI_API_KEY`, `OPENAI_API_KEY`,
+  `VSIGNAL_HISTORY_SIGNING_KEY` and `DATABASE_URL`.
+  - **Enter** keeps the current value; a single **`-`** removes it.
+  - Each value is checked on stdin and stored as `state\provider-<NAME>.dpapi`
+    (owner ACL; DPAPI for this Windows account). `-RotateSecrets` prompts again.
+  - A secret in `settings.json` is refused.
+  - Loading fails closed: every managed name is first cleared from the process
+    environment, so a machine or user variable never stands in for a missing or
+    removed DPAPI secret. `RunEngine` then loads the DPAPI values for the engine
+    process only; the agent and cutoff tasks start with all of them cleared.
+  - The engine and `MigrateHistory` also remove every inherited `PG*` variable
+    (`PGHOSTADDR`, `PGSERVICE`, `PGSSLMODE`, `PGPASSFILE`, …), so only the
+    validated URL decides the destination and TLS. Both refuse to start if a
+    `.env` file sits in the release folder. Delete any such file; secrets come
+    from DPAPI only.
+  - `Status` and `Configure` list the secret **names** present, never values.
+- **Signing key.** At least 32 bytes, generated on the VPS (`openssl rand -hex 32`
+  or 32 random bytes as hex). Unique to this deployment.
+- **History database.** A company PostgreSQL database, role and password
+  dedicated to Victory AI. Use `postgresql://user:password@host:5432/db?sslmode=require`
+  (or `verify-full`).
+  - The URL is parsed strictly. The only parameters allowed are `sslmode`,
+    `channel_binding`, `connect_timeout` and `application_name`, each at most once.
+  - Anything that could redirect the connection or weaken TLS is refused: `host`,
+    `hostaddr`, `port`, `dbname`, `user`, `options`, `service`, `sslrootcert`,
+    several hosts, or a socket path.
+  - A remote host needs `sslmode=require` or `verify-full`. Only loopback may omit
+    it or use `disable`/`prefer`.
+  - Errors never include the URL or its credentials.
+  - `MigrateHistory` needs the tasks stopped and
+    `-Database host:port/database`. It refuses unless the stored URL points
+    exactly there.
+  - It applies **this release's** migration chain with `lock_timeout=5s` and
+    `statement_timeout=60s`, then checks that the final revision equals the
+    release head (`0007_history_analysis_v3_type`).
+  - It prints one JSON line: `MIGRATED` with before/after/head, `REFUSED`, or
+    `FAILED` with a redacted reason; it exits non-zero unless migrated.
+  - Back up the database first, and re-run `MigrateHistory` after every `Install`
+    that adds a migration.
+  - Rollback limits are in [IT_HANDOVER §12b](IT_HANDOVER.md#12b-history-database-migrations--production-run-owner-approval-required).
+- **Non-secret choices** belong in `settings.json` and are allow-listed:
+  - `AI_PROVIDER`: `GEMINI` (default) or `OPENAI`.
+  - `BINANCE_BASE_URL`: `https://api.binance.com` (default) or
+    `https://data-api.binance.vision`.
+- **Defaults are unchanged:** `VSIGNAL_CROSS_ASSET_SOURCE` stays `VENDOR`, and
+  `MT5_REFERENCE` keeps its certification gates. No secret enables an execution
+  or notification gate.
+
 ## Dedicated MT5 installation and owner sessions
 
 Use the broker's interactive installer to install MT5 twice into new writable
