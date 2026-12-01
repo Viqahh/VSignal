@@ -1,5 +1,10 @@
 # P5 implementation status — 29 Nov 2026
 
+> **Status (1 Dec 2026):** released — PR #116 merged to `main` as `7c803f3` and deployed
+> 30 Nov 2026. References below to a draft PR or an unmerged candidate are the
+> pre-merge record. Native Windows acceptance, broker certification, live UAT and the
+> 24 h soak remain pending (P7).
+
 ## 29 Nov Windows owner-session continuation
 
 The existing draft PR now includes an authenticated Windows owner flow in the

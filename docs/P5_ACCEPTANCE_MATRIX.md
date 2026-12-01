@@ -1,5 +1,10 @@
 # P5 acceptance matrix — 30 Nov 2026 final acceptance run (feature frozen)
 
+> **Status (1 Dec 2026):** released — PR #116 merged to `main` as `7c803f3` and deployed
+> 30 Nov 2026. References below to a draft PR or an unmerged candidate are the
+> pre-merge record. Native Windows acceptance, broker certification, live UAT and the
+> 24 h soak remain pending (P7).
+
 P5 is frozen again after the exceptional-closure contract fix below. Only
 owner-supplied evidence, native Windows and company VPS acceptance remain.
 

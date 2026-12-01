@@ -30,6 +30,39 @@ Prerequisites: macOS, Python 3.13, Node.js, pnpm matching `apps/web/package.json
 
 To update the **app bundle source** after this PR is approved, stop Victory AI, copy the approved `VSignal.app` bundle into the same install location, and launch it again. Do not copy `config.env`, `state/`, or a built runtime from the checkout. The runtime refresh is a separate explicit step using an approved SHA.
 
+## Local providers and History storage
+
+The launcher passes its environment to the engine (only send gates are removed), so
+provider settings live as `export` lines in the owner-only `config.env` (chmod 600).
+Never copy production secrets or the production database URL into it.
+
+- **Market data / AI:** `TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`,
+  `MASSIVE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`. `AI_PROVIDER` unset means Gemini.
+- **Crypto:** where the network blocks `api.binance.com`, set
+  `BINANCE_BASE_URL=https://data-api.binance.vision` (Binance's public market-data host).
+- **Signing:** `VSIGNAL_HISTORY_SIGNING_KEY` (64 hex chars, generated locally with
+  `openssl rand -hex 32`). Without it no snapshot or capture token is issued, so AI
+  Explanation and Save to History are unavailable.
+- **History database:** Postgres.app (PostgreSQL 18, `127.0.0.1:5432`) with its server set
+  to *start on login*. Database `victory_ai_history`, owned by its own login role
+  `victory_history`. `pg_hba.conf` checks that role's password (`scram-sha-256`) on
+  loopback only; `CONNECT` is revoked from `PUBLIC`. Configure
+  `export DATABASE_URL=postgresql://victory_history:<password>@127.0.0.1:5432/victory_ai_history`.
+- **Schema:** apply the migrations of the installed release from an approved checkout,
+  with the runtime's interpreter:
+
+  ```bash
+  git archive <installed-sha> services/engine/alembic services/engine/alembic.ini | tar -x -C /tmp/vsignal-mig
+  cd /tmp/vsignal-mig/services/engine
+  DATABASE_URL=... PYTHONPATH="$HOME/Library/Application Support/VSignal/runtime/services/engine" \
+    "$HOME/Library/Application Support/VSignal/runtime/services/engine/.venv/bin/python" -m alembic upgrade head
+  ```
+
+  Re-run it after every runtime refresh that adds a migration. History is unavailable
+  (HTTP 503 `HISTORY_UNAVAILABLE`) while PostgreSQL is stopped or the schema is behind.
+- Apply changes with Stop, then Start, only when no session is active and the broker
+  books show no position or pending order.
+
 ## Phase 4B prerequisites
 
 For a separately approved read-only Demo session, the operator may place

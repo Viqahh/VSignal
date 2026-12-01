@@ -8,29 +8,24 @@ which order, and which document holds each **executable** step. Sections
 marked *Reference* explain; sections marked *Run* are commands. Nothing here
 requires the owner's MacBook.
 
-## 1. Release candidate
+## 1. Release
 
 | Item | Value |
 |---|---|
 | Repository | `https://github.com/Viqahh/VSignal` (private) |
-| Candidate branch | `codex/p5-victory-data-vps`, draft PR #116 |
-| Candidate commit | The PR #116 head commit named in its description (P6 candidate, 30 Nov 2026). Always install by exact SHA. |
-| Production today | `main` at `81df10c` (deployed to Vercel 27 Nov 2026) |
-| Status | IT-reviewable source candidate. **Not** merged, **not** deployed, **not** production-accepted. |
+| Release | PR #116 (P5 + P6), merged to `main` 30 Nov 2026 07:24 UTC as `7c803f339fbf78a3a096b24836cfd6effe716897` |
+| Production today | `main` at `5b3e1e8` (PR #117, shadow-collector fix only), deployed to Vercel 30 Nov 2026 07:40 UTC |
+| Status | Released and deployed. Still pending (P7): native Windows VPS acceptance, broker certification, owner live UAT and the 24 h soak. |
 
-*Run* — retrieve the exact candidate (replace `<SHA>` with the PR #116 head):
+*Run* — retrieve the exact release (always install by exact SHA):
 
 ```bash
 git clone https://github.com/Viqahh/VSignal.git VictoryAI-Source
 cd VictoryAI-Source
-git fetch origin codex/p5-victory-data-vps
-git checkout --detach <SHA>
+git checkout --detach <SHA>   # the main commit IT was told to install
 git rev-parse HEAD        # must print <SHA>
 git status --porcelain    # must print nothing (the Windows installer refuses a dirty checkout)
 ```
-
-After the owner approves the merge, use `git switch main && git pull --ff-only`
-and confirm `git rev-parse HEAD` equals the merge commit.
 
 ## 2. Architecture and repository (*Reference*)
 
@@ -60,8 +55,8 @@ default; MT5 reference only after broker certification) and the account host.
 ## 4. Install and operate the Windows VPS (*Run*)
 
 The executable runbook is [`P5_WINDOWS_INSTALL.md`](P5_WINDOWS_INSTALL.md).
-Follow it in this order, using the candidate checkout from section 1 as
-`C:\VictoryAI-Source` (its `git switch main` line applies only after merge):
+Follow it in this order, using the release checkout from section 1 as
+`C:\VictoryAI-Source`:
 
 1. [Host preparation](P5_WINDOWS_INSTALL.md#host-preparation) — `Install`,
    `Configure` (prompts for the service token; DPAPI-stored), `Start`, `Status`.
@@ -107,13 +102,20 @@ unknown keys refused). Engine/web examples: `.env.example`,
 | `VSIGNAL_PLATFORM_DB` / `_WORKSPACES` | VPS settings | Yes | absolute paths under `C:\VictoryAI\state` |
 | `VSIGNAL_MT5_REFERENCE_*` | VPS settings | Only for MT5 data | terminal, files, cache, login, server, symbols and the three reviewed proofs |
 | `VSIGNAL_MT5_DEMO_*`, `VSIGNAL_WINDOWS_SESSIONS`, `VSIGNAL_WINDOWS_POLICY_TEMPLATE`, `VSIGNAL_WINDOWS_NTP_SERVER` | VPS settings | Only with an enabled agent | account binding must be complete; sessions `false` by default |
-| Vendor/LLM keys, `VSIGNAL_HISTORY_SIGNING_KEY` | Vercel engine secrets | Optional | absent ⇒ feature reports unavailable |
+| Vendor/LLM keys (`TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `MASSIVE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `CTRADER_*`) | Vercel engine secrets | Optional | absent ⇒ that provider reports unavailable; Alpha Vantage news needs a premium plan |
+| `AI_PROVIDER` | engine | No | unset ⇒ `GEMINI` (`gemini-3.5-flash-lite`, fallback `gemini-3.8-flash`); `OPENAI` selects OpenAI |
+| `BINANCE_BASE_URL` | engine | No | `https://api.binance.com`; use `https://data-api.binance.vision` where the network blocks the former |
+| `VSIGNAL_HISTORY_SIGNING_KEY` | engine secret | Yes for AI Explanation, Chart Review capture and History | ≥ 32 bytes (`openssl rand -hex 32`), unique per deployment; absent ⇒ no snapshot/capture tokens, so AI Explanation and Save to History are unavailable |
+| `DATABASE_URL` | engine secret | Yes for History | PostgreSQL URL; schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
 | `VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, `VSIGNAL_PERFORMANCE_UI_ENABLED` | engine / web | No | `false`; public Signal Performance stays disabled |
 
 Secret ownership: IT owns the VPS account, DPAPI secrets, certificates, vault,
 broker Demo credentials it enters interactively, and the agent credential.
 The owner owns Vercel, GitHub, the personal Mac and every authorization
-password. A secret is never shared between the Mac and the VPS.
+password. A secret is never shared between the Mac and the VPS — this includes the
+signing key and the History database. The Mac's own provider, signing-key and
+Postgres.app History setup is in
+[`launcher/macos/README.md`](../launcher/macos/README.md#local-providers-and-history-storage).
 
 ## 6. HTTPS, firewall and Vercel (*Run, owner + IT*)
 
@@ -126,6 +128,16 @@ password. A secret is never shared between the Mac and the VPS.
    request without the bearer token must return `401 SERVICE_UNAUTHORIZED`.
 
 ## 7. Release controls — merge equals deployment (*Reference, mandatory*)
+
+**Update 1 Dec 2026:** PR #116 was merged as `7c803f3` and deployed
+(30 Nov 07:25 UTC); PR #117 followed as `5b3e1e8` (30 Nov 07:40 UTC, current
+production). The `81df10c` tables and the pre-merge checklist below are the
+record of that release; the rule itself still holds for every later PR —
+**any merge to `main` is a production deployment**. Instant-rollback target for
+the next release: the `5b3e1e8` deployments
+(`vsignal-40bj9qo4o-viqahhs-projects.vercel.app`,
+`vsignal-engine-q6vsdz38s-viqahhs-projects.vercel.app`). A database migration
+is **not** applied by a deployment and is not undone by a rollback (section 12b).
 
 Verified 30 Nov 2026: the Vercel GitHub integration builds a **Preview** for
 every pushed commit (both projects) and a **Production** deployment for every
@@ -204,7 +216,7 @@ IT never touches it. Criteria and evidence:
 
 ## 11. IT acceptance checklist
 
-- [ ] Exact candidate SHA checked out, clean; `Install` completed; send gates printed `False`.
+- [ ] Exact release SHA checked out, clean; `Install` completed; send gates printed `False`.
 - [ ] `validate_config.py` VALID for the company settings; source `VENDOR`.
 - [ ] Two dedicated portable terminals; Algo Trading off on the reference terminal.
 - [ ] HTTPS `/health` OK; unauthenticated `/api/v1` returns 401.
@@ -234,6 +246,13 @@ owner-approved runtime refresh.
 - Company VPS, HTTPS, firewall, secrets and data rights are outstanding.
 - Demo execution and handset notification delivery on Windows need owner UAT.
 - P4 24-hour soak is DEFERRED until the VPS is accepted.
+- History saves of Signal AI crypto analyses (`ANALYSIS_V3`) fail until
+  migration `0007` is applied to the production database (section 12b).
+- The Windows `settings.json` validator accepts none of the provider keys,
+  `VSIGNAL_HISTORY_SIGNING_KEY` or `DATABASE_URL`. An engine started on the VPS
+  therefore serves no vendor analysis, AI Explanation or History. Keep the web
+  app's `VSIGNAL_ENGINE_BASE_URL` on the Vercel engine for those features until
+  a reviewed change adds the settings (as DPAPI secrets).
 - Residual advisory: `zod` 3.x memory-exhaustion advisory (fix only in 4.x).
   Mitigated server-side: every BFF route that validates an untrusted request
   body with zod now reads it through the bounded streaming reader first
@@ -241,6 +260,71 @@ owner-approved runtime refresh.
   History's existing bounds) and answers 413 before zod runs; the platform and
   local Gold proxies do not use zod and already refuse bodies over 8 KB / 4 KB. Track a
   zod 4 migration separately.
+
+## 12b. History database migrations — production (*Run, owner approval required*)
+
+Vercel deployments never run migrations; `alembic` is applied by hand, and only
+with the owner's explicit approval. Known defect: the application saves
+Signal AI crypto analyses as `ANALYSIS_V3`, but up to `0006` the
+`ck_history_entries_artifact_type` CHECK does not admit it, so those saves fail
+with 503 `HISTORY_UNAVAILABLE`. Migration `0007_history_analysis_v3_type` widens
+the CHECK; it changes nothing else.
+
+**1. Read-only verification (safe to run any time).** Use a read-only role, or
+the owner's connection, with the session forced read-only. It writes nothing:
+
+```bash
+psql "$NEON_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+SET default_transaction_read_only = on;
+SELECT version_num FROM alembic_version;
+SELECT pg_get_constraintdef(oid) FROM pg_constraint
+ WHERE conname = 'ck_history_entries_artifact_type';
+SELECT artifact_type, count(*) FROM history_entries GROUP BY 1 ORDER BY 1;
+SQL
+```
+
+The defect is present when `version_num` is `0006_a11b_forward_tracking` (or
+older) and the constraint text lacks `'ANALYSIS_V3'`. After `0007` the version
+is `0007_history_analysis_v3_type` and the text lists `'ANALYSIS_V3'`. Do not
+confirm it by saving a History entry in production.
+
+**2. Backup (mandatory).** Immediately before migrating, create a Neon branch
+of the production branch (Neon console → Branches → *Create branch*, from
+*now*) and record its name and timestamp; keep it until the release is
+accepted. A `pg_dump --format=custom` of the database is an acceptable
+alternative.
+
+**3. Compatibility checks.**
+- Run the read-only check above. It must show exactly `0006` (or `0007`
+  already applied ⇒ stop, nothing to do).
+- Migrate from the approved `main` commit that contains `0007`, using the
+  **direct (non-`-pooler`) Neon host**, so the DDL does not pass through PgBouncer.
+- `0007` is additive. Older and newer application code both work with the
+  wider constraint, so code and migration can be released in either order, and
+  every existing row stays valid.
+- Cost: PostgreSQL takes an `ACCESS EXCLUSIVE` lock on `history_entries` while it
+  re-validates existing rows. On a small table this is sub-second. History reads
+  and writes wait for that moment; nothing else is affected.
+
+**4. Apply** (one transaction; a failure leaves the database unchanged):
+
+```bash
+cd services/engine
+DATABASE_URL="$NEON_DIRECT_URL" ./.venv/bin/python -m alembic upgrade 0007_history_analysis_v3_type
+DATABASE_URL="$NEON_DIRECT_URL" ./.venv/bin/python -m alembic current   # 0007_history_analysis_v3_type (head)
+```
+
+Re-run step 1, then save one crypto Signal AI analysis to History in
+production only with the owner's approval.
+
+**5. Rollback limitations.**
+- A Vercel rollback does **not** undo the migration. The wider constraint is
+  harmless to older code, so leaving it in place is the normal rollback.
+- `alembic downgrade 0006_a11b_forward_tracking` succeeds only while no
+  `ANALYSIS_V3` row exists. After the first save it fails by design: History is
+  append-only, and rows are never deleted to make a downgrade pass.
+- Restoring the Neon backup branch also discards every History entry saved
+  after the backup. Use it only for a failed migration, never for a code rollback.
 
 ## 13. Maintenance and ownership transfer
 

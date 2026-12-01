@@ -172,3 +172,18 @@ def test_downgrade_to_phase7_removes_only_a5_objects_and_phase6_data_survives():
     with get_engine().connect() as conn:
         after_count = conn.execute(text("SELECT COUNT(*) FROM signals")).scalar_one()
     assert after_count == before_count
+
+
+def test_artifact_type_constraint_admits_every_application_type():
+    """Regression: ANALYSIS_V3 saves failed because the CHECK lagged the enum."""
+    from app.history.models import HistoryArtifactType
+
+    with get_engine().connect() as conn:
+        definition = conn.execute(
+            text(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                "WHERE conname = 'ck_history_entries_artifact_type'"
+            )
+        ).scalar_one()
+    for member in HistoryArtifactType:
+        assert f"'{member.value}'" in definition, member
