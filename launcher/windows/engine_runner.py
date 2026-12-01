@@ -69,4 +69,7 @@ if __name__ == "__main__":
     if sys.argv[1] == "stop":
         request_stop(root)
     else:
+        import process_guard
+
+        process_guard.isolate()  # before app.main (and its settings) is imported
         asyncio.run(serve(root))

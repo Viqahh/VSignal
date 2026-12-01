@@ -81,6 +81,11 @@ production Neon URL or any Vercel secret.
     environment, so a machine or user variable never stands in for a missing or
     removed DPAPI secret. `RunEngine` then loads the DPAPI values for the engine
     process only; the agent and cutoff tasks start with all of them cleared.
+  - The engine and `MigrateHistory` also remove every inherited `PG*` variable
+    (`PGHOSTADDR`, `PGSERVICE`, `PGSSLMODE`, `PGPASSFILE`, …), so only the
+    validated URL decides the destination and TLS. Both refuse to start if a
+    `.env` file sits in the release folder. Delete any such file; secrets come
+    from DPAPI only.
   - `Status` and `Configure` list the secret **names** present, never values.
 - **Signing key.** At least 32 bytes, generated on the VPS (`openssl rand -hex 32`
   or 32 random bytes as hex). Unique to this deployment.

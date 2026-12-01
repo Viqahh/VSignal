@@ -13,11 +13,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from validate_config import InvalidConfig, database_target
+import process_guard
 
-ENGINE = Path(__file__).resolve().parents[2] / "services" / "engine"
+RELEASE = Path(__file__).resolve().parents[2]
+ENGINE = RELEASE / "services" / "engine"
 TIMEOUTS = "-c lock_timeout=5s -c statement_timeout=60s"
 
 
@@ -38,6 +39,7 @@ def migrate(expected: str) -> dict:
     from alembic import command
     from alembic.config import Config
     from alembic.script import ScriptDirectory
+    from validate_config import InvalidConfig, database_target
 
     url = os.environ.get("DATABASE_URL", "")
     target = database_target(url)
@@ -56,12 +58,16 @@ def migrate(expected: str) -> dict:
 
 
 def _redact(text: str, url: str) -> str:
+    """Remove the URL and its credentials, percent-encoded and decoded."""
     secrets = [url]
     try:
-        secrets.append(urlsplit(url).password or "")
+        parts = urlsplit(url)
+        raw = parts.netloc.rpartition("@")[0]  # user:password as written
+        secrets += [raw, *raw.split(":", 1)]
     except ValueError:
         pass
-    for secret in filter(None, secrets):
+    secrets += [unquote(secret) for secret in secrets]
+    for secret in sorted(filter(None, set(secrets)), key=len, reverse=True):
         text = text.replace(secret, "***")
     return text
 
@@ -70,14 +76,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--database", required=True, help="expected host:port/database")
     args = parser.parse_args(argv)
+    os.chdir(RELEASE)  # the directory engine settings would read a .env from
     try:
-        result = {"result": "MIGRATED", **migrate(args.database)}
-        code = 0
-    except InvalidConfig as exc:
+        process_guard.isolate()  # before validate_config imports engine settings
+        import validate_config
+
+        try:
+            result, code = {"result": "MIGRATED", **migrate(args.database)}, 0
+        except validate_config.InvalidConfig as exc:
+            result, code = {"result": "REFUSED", "reason": str(exc)}, 2
+    except process_guard.GuardRefused as exc:
         result, code = {"result": "REFUSED", "reason": str(exc)}, 2
     except Exception as exc:  # noqa: BLE001 - report every failure, redacted
-        reason = _redact(f"{type(exc).__name__}: {str(exc).splitlines()[0] if str(exc) else ''}",
-                         os.environ.get("DATABASE_URL", ""))
+        first = str(exc).splitlines()[0] if str(exc) else ""
+        reason = _redact(f"{type(exc).__name__}: {first}", os.environ.get("DATABASE_URL", ""))
         result, code = {"result": "FAILED", "reason": reason}, 1
     print(json.dumps(result))
     return code
