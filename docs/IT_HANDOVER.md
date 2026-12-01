@@ -14,7 +14,7 @@ requires the owner's MacBook.
 |---|---|
 | Repository | `https://github.com/Viqahh/VSignal` (private) |
 | Release | PR #116 (P5 + P6), merged to `main` 30 Nov 2026 07:24 UTC as `7c803f339fbf78a3a096b24836cfd6effe716897` |
-| Production today | `main` at `5b3e1e8` (PR #117, shadow-collector fix only), deployed to Vercel 30 Nov 2026 07:40 UTC |
+| Production today | `main` at `773a8f9` (PR #118, History migration `0007`), deployed to Vercel 1 Dec 2026 07:06 UTC; production database migrated to `0007` the same day (section 12b) |
 | Status | Released and deployed. Still pending (P7): native Windows VPS acceptance, broker certification, owner live UAT and the 24 h soak. |
 
 *Run* — retrieve the exact release (always install by exact SHA):
@@ -131,12 +131,13 @@ Postgres.app History setup is in
 
 **Update 1 Dec 2026:** PR #116 was merged as `7c803f3` and deployed
 (30 Nov 07:25 UTC); PR #117 followed as `5b3e1e8` (30 Nov 07:40 UTC, current
+production until 1 Dec); PR #118 followed as `773a8f9` (1 Dec 07:06 UTC, current
 production). The `81df10c` tables and the pre-merge checklist below are the
 record of that release; the rule itself still holds for every later PR —
 **any merge to `main` is a production deployment**. Instant-rollback target for
-the next release: the `5b3e1e8` deployments
-(`vsignal-40bj9qo4o-viqahhs-projects.vercel.app`,
-`vsignal-engine-q6vsdz38s-viqahhs-projects.vercel.app`). A database migration
+the next release: the `773a8f9` deployments
+(`vsignal-2rmu9wgxt-viqahhs-projects.vercel.app`,
+`vsignal-engine-fwmjy4ml0-viqahhs-projects.vercel.app`). A database migration
 is **not** applied by a deployment and is not undone by a rollback (section 12b).
 
 Verified 30 Nov 2026: the Vercel GitHub integration builds a **Preview** for
@@ -246,8 +247,6 @@ owner-approved runtime refresh.
 - Company VPS, HTTPS, firewall, secrets and data rights are outstanding.
 - Demo execution and handset notification delivery on Windows need owner UAT.
 - P4 24-hour soak is DEFERRED until the VPS is accepted.
-- History saves of Signal AI crypto analyses (`ANALYSIS_V3`) fail until
-  migration `0007` is applied to the production database (section 12b).
 - The Windows `settings.json` validator accepts none of the provider keys,
   `VSIGNAL_HISTORY_SIGNING_KEY` or `DATABASE_URL`. An engine started on the VPS
   therefore serves no vendor analysis, AI Explanation or History. Keep the web
@@ -264,11 +263,46 @@ owner-approved runtime refresh.
 ## 12b. History database migrations — production (*Run, owner approval required*)
 
 Vercel deployments never run migrations; `alembic` is applied by hand, and only
-with the owner's explicit approval. Known defect: the application saves
+with the owner's explicit approval. Background: the application saves
 Signal AI crypto analyses as `ANALYSIS_V3`, but up to `0006` the
-`ck_history_entries_artifact_type` CHECK does not admit it, so those saves fail
+`ck_history_entries_artifact_type` CHECK did not admit it, so those saves failed
 with 503 `HISTORY_UNAVAILABLE`. Migration `0007_history_analysis_v3_type` widens
 the CHECK; it changes nothing else.
+
+**Applied to production, 1 Dec 2026 (owner-approved).**
+- **Identity:** Vercel `vsignal-engine` (Production and Preview) uses Neon store
+  `neon-coral-candle` = project `small-block-31186022`, Singapore, Free plan.
+  Its only production branch is `main` (`br-curly-pine-b321sgtq`), default,
+  endpoint `ep-billowing-sun-b3i54i2v`, database `neondb`.
+- **Starting state:** revision `0004_d163b_cross_asset_history` — `0005` and
+  `0006` had never been applied, so US100 History saves were also failing. 7 History
+  rows, no notes, no forward tables.
+- **Backup:** branch `backup-pre-0005-0007-20261201` (`br-long-recipe-b3e9jnjn`,
+  endpoint `ep-little-tooth-b3xjgf1r`, never expires), created 1 Dec 07:04 UTC.
+  Verified identical to production: same revision, same 7 rows, same content
+  fingerprint `afc7a1430c16be646c53dc7f5f6376b9`.
+- **Rehearsal:** on `test-migration-0007-20261201` (`br-restless-scene-b3kex1ux`,
+  child of the backup, auto-deletes after 1 day), the full `0004`→`0007` chain
+  passed with every check below.
+- **Release:** PR #118 merged at head `2d8ec65` as `773a8f9` (07:05:45 UTC);
+  both Vercel production deployments succeeded.
+- **Migration:** run 07:09:05–07:09:09 UTC on the direct endpoint, with
+  `lock_timeout=5s` and `statement_timeout=60s`. A guard refused to start unless
+  the branch was `br-curly-pine-b321sgtq` at `0004`.
+- **Result:**
+  - revision `0007_history_analysis_v3_type`;
+  - `ANALYSIS_V3` and `US100` admitted;
+  - the 3 forward tables created, empty, with 3 append-only triggers;
+  - 0 unvalidated constraints;
+  - the original 7 rows unchanged (same fingerprint).
+- **Smoke test (owner-approved):** one BNBUSDT M30 Signal AI analysis was saved
+  as `ANALYSIS_V3` (`edb37a51-793d-4a96-bb79-01add58f57a6`, 200), then listed
+  and retrieved; the retrieved artifact is identical to the generated one. Production
+  now holds 8 History rows.
+- **Unchanged:** forward tracking, public performance, MT5 reference data,
+  platform and execution gates stay disabled; no engine variable sets them.
+
+The procedure below is the one that was used; keep it for future migrations.
 
 **1. Read-only verification (safe to run any time).** Use a read-only role, or
 the owner's connection, with the session forced read-only. It writes nothing:
