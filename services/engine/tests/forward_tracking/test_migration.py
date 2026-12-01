@@ -37,7 +37,10 @@ def test_revision_identifiers_extend_the_existing_chain() -> None:
     script = ScriptDirectory.from_config(cfg)
     rev = script.get_revision("0006_a11b_forward_tracking")
     assert rev.down_revision == "0005_us100_history_symbol"
-    assert script.get_current_head() == "0006_a11b_forward_tracking"
+    # A single head that still descends from 0006 (later migrations may follow it).
+    head = script.get_current_head()
+    chain = {r.revision for r in script.iterate_revisions(head, "base")}
+    assert "0006_a11b_forward_tracking" in chain
 
 
 def test_upgrade_created_the_three_tables(_migrated_database) -> None:

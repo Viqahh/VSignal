@@ -1,5 +1,10 @@
 # Victory AI P5: Windows installation and recovery
 
+> **Status (1 Dec 2026):** released — PR #116 merged to `main` as `7c803f3` and deployed
+> 30 Nov 2026. References below to a draft PR or an unmerged candidate are the
+> pre-merge record. Native Windows acceptance, broker certification, live UAT and the
+> 24 h soak remain pending (P7).
+
 This runbook executes the package in `launcher/windows/vsignal.ps1`. It is for a
 dedicated Windows x64 host and an interactive Windows account reserved for
 Victory AI. The script has not yet run on the company host. Keep this PR draft;
