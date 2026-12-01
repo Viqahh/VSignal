@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)]
-    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','PrepareAuthorizedMobile','PairMobile','Start','Stop','Status','Recover','Backup','Rollback','RunEngine','RunAgent','RunCutoff')]
+    [ValidateSet('Install','Configure','PrepareAuthorizedDemo','PrepareAuthorizedMobile','PairMobile','Start','Stop','Status','Recover','Backup','Rollback','MigrateHistory','RunEngine','RunAgent','RunCutoff')]
     [string]$Action,
     [Parameter(Mandatory=$true)][string]$Root,
     [string]$Repo = '',
@@ -8,7 +8,8 @@ param(
     [string]$Backup = '',
     [string]$ReviewId = '',
     [string]$Python = 'py -3.12',
-    [switch]$RotateSecrets
+    [switch]$RotateSecrets,
+    [switch]$ProviderSecrets
 )
 
 $ErrorActionPreference = 'Stop'
@@ -197,6 +198,49 @@ function Read-Secret([string]$Name) {
     $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
     try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
     finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+}
+
+function Get-SecretNames([string]$Release) {
+    Set-ReleasePath $Release
+    $names = @(& (Get-Python $Release) (Join-Path $Release 'launcher\windows\validate_config.py') --secret-names)
+    if ($LASTEXITCODE -ne 0 -or $names.Count -eq 0) { throw 'Cannot list provider secrets.' }
+    return $names
+}
+
+function Set-ProviderSecrets([string]$Release) {
+    # Hidden prompts; a value reaches the validator on stdin only, never argv or logs.
+    foreach ($name in (Get-SecretNames $Release)) {
+        $file = Join-Path $State ("provider-$name.dpapi")
+        $secure = Read-Host "$name (Enter keeps current, '-' removes)" -AsSecureString
+        if ($secure.Length -eq 0) { continue }
+        $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+        try { $plain = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
+        finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer) }
+        if ($plain -eq '-') {
+            Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+            continue
+        }
+        $plain | & (Get-Python $Release) (Join-Path $Release 'launcher\windows\validate_config.py') --check-secret $name | Out-Null
+        $plain = $null
+        if ($LASTEXITCODE -ne 0) { throw "$name refused; nothing stored for it." }
+        ConvertFrom-SecureString $secure | Set-Content -LiteralPath $file
+        Set-PrivateAcl $file
+    }
+}
+
+function Set-EngineSecrets([string]$Release) {
+    # Engine process only: RunAgent and RunCutoff never receive provider secrets.
+    foreach ($name in (Get-SecretNames $Release)) {
+        if (Test-Path -LiteralPath (Join-Path $State ("provider-$name.dpapi")) -PathType Leaf) {
+            Set-Item -Path ('Env:' + $name) -Value (Read-Secret ("provider-$name"))
+        }
+    }
+}
+
+function Get-PresentSecrets([string]$Release) {
+    return @((Get-SecretNames $Release) | Where-Object {
+        Test-Path -LiteralPath (Join-Path $State ("provider-$_.dpapi")) -PathType Leaf
+    }) -join ', '
 }
 
 function Set-Environment($Config) {
@@ -413,8 +457,10 @@ switch ($Action) {
             ConvertFrom-SecureString $agent | Set-Content -LiteralPath (Join-Path $State 'agent-token.dpapi')
             Set-PrivateAcl (Join-Path $State 'agent-token.dpapi')
         }
+        if ($ProviderSecrets -or $RotateSecrets) { Set-ProviderSecrets $release }
         Assert-Gates $release
         Write-Output 'Configuration validated; secrets are protected for this Windows account.'
+        Write-Output "Provider secrets present: $(Get-PresentSecrets $release)"
     }
     'PrepareAuthorizedDemo' {
         $release = Get-Release
@@ -532,6 +578,25 @@ switch ($Action) {
         Write-Output "Source: $($config.environment.VSIGNAL_CROSS_ASSET_SOURCE)"
         Write-Output "Runtime: $(if ($runtime -eq $release) { 'default' } else { 'reviewed Demo' })"
         Write-Output "Release: $(Split-Path $release -Leaf)"
+        Write-Output "Provider secrets present: $(Get-PresentSecrets $release)"
+    }
+    'MigrateHistory' {
+        # Applies the release's History migrations to the company PostgreSQL database.
+        $release = Get-Release
+        Assert-TasksStopped
+        Get-Config $release | Out-Null
+        $env:DATABASE_URL = Read-Secret 'provider-DATABASE_URL'
+        $env:PGOPTIONS = '-c lock_timeout=5s -c statement_timeout=60s'
+        Push-Location (Join-Path $release 'services\engine')
+        try {
+            & (Get-Python $release) -m alembic upgrade head
+            if ($LASTEXITCODE -ne 0) { throw 'History migration failed; the database was left at its previous revision.' }
+            & (Get-Python $release) -m alembic current
+        }
+        finally {
+            Pop-Location
+            Remove-Item Env:DATABASE_URL, Env:PGOPTIONS -ErrorAction SilentlyContinue
+        }
     }
     'Recover' {
         $release = Get-Release
@@ -601,6 +666,7 @@ switch ($Action) {
         Set-Environment $config
         Get-Runtime $release | Out-Null
         $env:VSIGNAL_SERVICE_API_TOKEN = Read-Secret 'service-token'
+        Set-EngineSecrets $release
         $log = Join-Path $State 'logs\engine.log'
         Rotate-Log $log
         Push-Location $release

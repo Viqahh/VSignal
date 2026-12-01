@@ -119,3 +119,64 @@ def test_cli_requires_minimum_history(tmp_path, monkeypatch, capsys, count, code
     assert validator.main() == code
     outcome = json.loads(capsys.readouterr().out)["history"]["EURUSD/M5"]
     assert outcome["status"] == status and outcome["bars"] == count
+
+
+@pytest.mark.parametrize("name", validator.SECRET_ENV)
+def test_secrets_are_refused_in_settings_json(tmp_path, name):
+    document = settings(tmp_path)
+    document["environment"][name] = "x" * 40
+    with pytest.raises(validator.InvalidConfig, match="Configure -ProviderSecrets"):
+        validator.validate(document)
+
+
+def test_provider_choices_are_allow_listed(tmp_path):
+    document = settings(tmp_path)
+    document["environment"].update(
+        AI_PROVIDER="OPENAI", BINANCE_BASE_URL="https://data-api.binance.vision"
+    )
+    assert validator.validate(document)["source"] == "VENDOR"
+    for name, value in (("AI_PROVIDER", "ANTHROPIC"),
+                        ("BINANCE_BASE_URL", "https://binance.example.com")):
+        bad = settings(tmp_path)
+        bad["environment"][name] = value
+        with pytest.raises(validator.InvalidConfig):
+            validator.validate(bad)
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("VSIGNAL_HISTORY_SIGNING_KEY", "short"),
+    ("GEMINI_API_KEY", " padded "),
+    ("FMP_API_KEY", ""),
+    ("DATABASE_URL", "mysql://u:p@db.example.com/history"),
+    ("DATABASE_URL", "postgresql://u:p@db.example.com/history"),
+    ("DATABASE_URL", "postgresql://db.example.com/history?sslmode=require"),
+    ("DATABASE_URL", "postgresql://u:p@db.example.com/?sslmode=require"),
+    ("UNLISTED_SECRET", "x" * 40),
+])
+def test_secret_shapes_are_refused(name, value):
+    with pytest.raises(validator.InvalidConfig):
+        validator.check_secret(name, value)
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("VSIGNAL_HISTORY_SIGNING_KEY", "a" * 64),
+    ("DATABASE_URL", "postgresql://history:pw@db.company.example/history?sslmode=require"),
+    ("DATABASE_URL", "postgresql://history:pw@127.0.0.1:5432/history"),
+    ("TWELVE_DATA_API_KEY", "abc123"),
+])
+def test_secret_shapes_are_accepted(name, value):
+    validator.check_secret(name, value)
+
+
+def test_secret_cli_reads_stdin_and_never_echoes(monkeypatch, capsys):
+    import io
+
+    secret = "postgresql://history:do-not-echo@db.company.example/history"
+    monkeypatch.setattr("sys.argv", ["validate_config.py", "--check-secret", "DATABASE_URL"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(secret + "\r\n"))
+    assert validator.main() == 2
+    out = capsys.readouterr().out
+    assert "REFUSED" in out and "do-not-echo" not in out
+    monkeypatch.setattr("sys.argv", ["validate_config.py", "--secret-names"])
+    assert validator.main() == 0
+    assert capsys.readouterr().out.split() == list(validator.SECRET_ENV)

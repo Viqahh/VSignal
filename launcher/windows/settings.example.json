@@ -5,6 +5,7 @@
     "VSIGNAL_PLATFORM_DB": "C:\\VictoryAI\\state\\platform.db",
     "VSIGNAL_PLATFORM_WORKSPACES": "C:\\VictoryAI\\state\\workspaces",
     "VSIGNAL_CROSS_ASSET_SOURCE": "VENDOR",
+    "AI_PROVIDER": "GEMINI",
     "VSIGNAL_WINDOWS_SESSIONS": "false"
   },
   "agent": {

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -34,8 +35,18 @@ ALLOWED_ENV = {
     "VSIGNAL_MT5_DEMO_SERVER", "VSIGNAL_MT5_DEMO_SYMBOL",
     "VSIGNAL_MT5_DEMO_BINDING", "VSIGNAL_MT5_DEMO_LOGIN",
     "VSIGNAL_WINDOWS_SESSIONS", "VSIGNAL_WINDOWS_POLICY_TEMPLATE",
-    "VSIGNAL_WINDOWS_NTP_SERVER",
+    "VSIGNAL_WINDOWS_NTP_SERVER", "AI_PROVIDER", "BINANCE_BASE_URL",
 }
+#: Engine secrets. Never in settings.json: `Configure -ProviderSecrets` stores each
+#: one with DPAPI and `RunEngine` exports it to the engine process only.
+SECRET_ENV = (
+    "TWELVE_DATA_API_KEY", "FMP_API_KEY", "ALPHA_VANTAGE_API_KEY", "MASSIVE_API_KEY",
+    "CTRADER_CLIENT_ID", "CTRADER_CLIENT_SECRET", "CTRADER_ACCESS_TOKEN",
+    "CTRADER_REFRESH_TOKEN", "GEMINI_API_KEY", "OPENAI_API_KEY",
+    "VSIGNAL_HISTORY_SIGNING_KEY", "DATABASE_URL",
+)
+AI_PROVIDERS = ("GEMINI", "OPENAI")
+BINANCE_BASE_URLS = ("https://api.binance.com", "https://data-api.binance.vision")
 JSON_ENV = {name for name in ALLOWED_ENV if name.endswith((
     "_SYMBOLS", "_PROOF",
 ))}
@@ -47,11 +58,34 @@ def _absolute(value: object, name: str) -> Path:
     return Path(value)
 
 
+def check_secret(name: str, value: str) -> None:
+    """Shape checks only; the value is never echoed."""
+    if name not in SECRET_ENV:
+        raise InvalidConfig("unknown secret")
+    if not value or value != value.strip() or len(value) > 2048 or any(c.isspace() for c in value):
+        raise InvalidConfig(f"{name} must be one non-blank token without whitespace")
+    if name == "VSIGNAL_HISTORY_SIGNING_KEY" and len(value.encode()) < 32:
+        raise InvalidConfig(f"{name} must be at least 32 bytes")
+    if name == "DATABASE_URL":
+        url = urlsplit(value)
+        loopback = url.hostname in ("127.0.0.1", "localhost", "::1")
+        if (url.scheme not in ("postgresql", "postgres") or not url.hostname
+                or not url.username or not url.password or url.path in ("", "/")
+                or (not loopback and "sslmode=require" not in url.query
+                    and "sslmode=verify-full" not in url.query)):
+            raise InvalidConfig(
+                f"{name} must be a PostgreSQL URL with user, password and database, "
+                "and sslmode=require unless loopback"
+            )
+
+
 def validate(document: object, *, live_reference: bool = False) -> dict:
     if not isinstance(document, dict) or set(document) != {"environment", "agent"}:
         raise InvalidConfig("expected environment and agent objects")
     values = document["environment"]
     agent = document["agent"]
+    if isinstance(values, dict) and set(values) & set(SECRET_ENV):
+        raise InvalidConfig("secrets are refused in settings.json; use Configure -ProviderSecrets")
     if (not isinstance(values, dict) or not isinstance(agent, dict)
         or set(values) - ALLOWED_ENV
         or any(not isinstance(key, str) or not isinstance(value, (str, dict, list))
@@ -67,6 +101,10 @@ def validate(document: object, *, live_reference: bool = False) -> dict:
         raise InvalidConfig("Windows sessions must be explicit")
     for name in ("VSIGNAL_PLATFORM_DB", "VSIGNAL_PLATFORM_WORKSPACES"):
         _absolute(values.get(name), name)
+    if values.get("AI_PROVIDER", "GEMINI") not in AI_PROVIDERS:
+        raise InvalidConfig("AI_PROVIDER must be GEMINI or OPENAI")
+    if values.get("BINANCE_BASE_URL", BINANCE_BASE_URLS[0]) not in BINANCE_BASE_URLS:
+        raise InvalidConfig("BINANCE_BASE_URL must be an official Binance market-data host")
     source = values.get("VSIGNAL_CROSS_ASSET_SOURCE", "VENDOR")
     if source not in ("VENDOR", "MT5_REFERENCE"):
         raise InvalidConfig("unknown cross-asset source")
@@ -134,6 +172,17 @@ def validate(document: object, *, live_reference: bool = False) -> dict:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--secret-names"]:
+        print("\n".join(SECRET_ENV))
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] == "--check-secret":
+        try:  # the value arrives on stdin, never as an argument
+            check_secret(sys.argv[2], sys.stdin.read().rstrip("\r\n"))
+        except InvalidConfig as exc:
+            print(json.dumps({"result": "REFUSED", "reason": str(exc)}))
+            return 2
+        print(json.dumps({"result": "VALID"}))
+        return 0
     parser = argparse.ArgumentParser()
     parser.add_argument("settings", type=Path)
     parser.add_argument("--live-reference", action="store_true")

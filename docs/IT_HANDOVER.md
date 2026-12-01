@@ -102,11 +102,11 @@ unknown keys refused). Engine/web examples: `.env.example`,
 | `VSIGNAL_PLATFORM_DB` / `_WORKSPACES` | VPS settings | Yes | absolute paths under `C:\VictoryAI\state` |
 | `VSIGNAL_MT5_REFERENCE_*` | VPS settings | Only for MT5 data | terminal, files, cache, login, server, symbols and the three reviewed proofs |
 | `VSIGNAL_MT5_DEMO_*`, `VSIGNAL_WINDOWS_SESSIONS`, `VSIGNAL_WINDOWS_POLICY_TEMPLATE`, `VSIGNAL_WINDOWS_NTP_SERVER` | VPS settings | Only with an enabled agent | account binding must be complete; sessions `false` by default |
-| Vendor/LLM keys (`TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `MASSIVE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `CTRADER_*`) | Vercel engine secrets | Optional | absent ⇒ that provider reports unavailable; Alpha Vantage news needs a premium plan |
-| `AI_PROVIDER` | engine | No | unset ⇒ `GEMINI` (`gemini-3.5-flash-lite`, fallback `gemini-3.8-flash`); `OPENAI` selects OpenAI |
-| `BINANCE_BASE_URL` | engine | No | `https://api.binance.com`; use `https://data-api.binance.vision` where the network blocks the former |
-| `VSIGNAL_HISTORY_SIGNING_KEY` | engine secret | Yes for AI Explanation, Chart Review capture and History | ≥ 32 bytes (`openssl rand -hex 32`), unique per deployment; absent ⇒ no snapshot/capture tokens, so AI Explanation and Save to History are unavailable |
-| `DATABASE_URL` | engine secret | Yes for History | PostgreSQL URL; schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
+| Vendor/LLM keys (`TWELVE_DATA_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `MASSIVE_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `CTRADER_*`) | Vercel engine secrets; VPS: DPAPI via `Configure -ProviderSecrets` | Optional | absent ⇒ that provider reports unavailable; Alpha Vantage news needs a premium plan |
+| `AI_PROVIDER` | engine; VPS `settings.json` (allow-listed) | No | unset ⇒ `GEMINI` (`gemini-3.5-flash-lite`, fallback `gemini-3.8-flash`); `OPENAI` selects OpenAI |
+| `BINANCE_BASE_URL` | engine; VPS `settings.json` (two official hosts only) | No | `https://api.binance.com`; use `https://data-api.binance.vision` where the network blocks the former |
+| `VSIGNAL_HISTORY_SIGNING_KEY` | engine secret; VPS: DPAPI | Yes for AI Explanation, Chart Review capture and History | ≥ 32 bytes (`openssl rand -hex 32`), unique per deployment; absent ⇒ no snapshot/capture tokens, so AI Explanation and Save to History are unavailable |
+| `DATABASE_URL` | engine secret; VPS: DPAPI, company PostgreSQL | Yes for History | PostgreSQL URL (`sslmode=require` unless loopback); schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
 | `VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, `VSIGNAL_PERFORMANCE_UI_ENABLED` | engine / web | No | `false`; public Signal Performance stays disabled |
 
 Secret ownership: IT owns the VPS account, DPAPI secrets, certificates, vault,
@@ -219,6 +219,9 @@ IT never touches it. Criteria and evidence:
 
 - [ ] Exact release SHA checked out, clean; `Install` completed; send gates printed `False`.
 - [ ] `validate_config.py` VALID for the company settings; source `VENDOR`.
+- [ ] `Configure -ProviderSecrets` stored the company secrets; `Status` lists their names only; no secret in `settings.json`, logs or history.
+- [ ] `MigrateHistory` printed `0007_history_analysis_v3_type (head)` on the company PostgreSQL (backup taken first).
+- [ ] Through the VPS engine: Analysis, Signal AI (incl. AI Explanation), Scanner, Chart Review, History save/list/retrieve and Gold Monitor work.
 - [ ] Two dedicated portable terminals; Algo Trading off on the reference terminal.
 - [ ] HTTPS `/health` OK; unauthenticated `/api/v1` returns 401.
 - [ ] `Start` → `Stop` → `Backup` (hash recorded) → `Recover` → `Rollback` → `Start` observed.
@@ -247,11 +250,13 @@ owner-approved runtime refresh.
 - Company VPS, HTTPS, firewall, secrets and data rights are outstanding.
 - Demo execution and handset notification delivery on Windows need owner UAT.
 - P4 24-hour soak is DEFERRED until the VPS is accepted.
-- The Windows `settings.json` validator accepts none of the provider keys,
-  `VSIGNAL_HISTORY_SIGNING_KEY` or `DATABASE_URL`. An engine started on the VPS
-  therefore serves no vendor analysis, AI Explanation or History. Keep the web
-  app's `VSIGNAL_ENGINE_BASE_URL` on the Vercel engine for those features until
-  a reviewed change adds the settings (as DPAPI secrets).
+- The VPS engine's provider secrets, signing key and company History database
+  (`Configure -ProviderSecrets`, `MigrateHistory`; see
+  [the runbook](P5_WINDOWS_INSTALL.md#provider-secrets-and-the-history-database))
+  are verified only off Windows: the validator, an engine-configuration probe
+  and the macOS/Linux test suite. The PowerShell steps have never run on
+  Windows. Keep the web app's `VSIGNAL_ENGINE_BASE_URL` on the Vercel engine
+  until the checklist items in section 11 pass on the VPS.
 - Residual advisory: `zod` 3.x memory-exhaustion advisory (fix only in 4.x).
   Mitigated server-side: every BFF route that validates an untrusted request
   body with zod now reads it through the bounded streaming reader first
