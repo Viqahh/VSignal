@@ -9,7 +9,8 @@ param(
     [string]$ReviewId = '',
     [string]$Python = 'py -3.12',
     [switch]$RotateSecrets,
-    [switch]$ProviderSecrets
+    [switch]$ProviderSecrets,
+    [string]$Database = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -228,8 +229,17 @@ function Set-ProviderSecrets([string]$Release) {
     }
 }
 
+function Clear-ManagedSecrets([string]$Release) {
+    # Fail closed: an inherited machine/user variable never stands in for a DPAPI secret.
+    foreach ($name in (Get-SecretNames $Release)) {
+        Remove-Item -Path ('Env:' + $name) -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath ('Env:' + $name)) { throw "Could not clear inherited $name." }
+    }
+}
+
 function Set-EngineSecrets([string]$Release) {
-    # Engine process only: RunAgent and RunCutoff never receive provider secrets.
+    # Engine process only: RunAgent and RunCutoff clear these and never load them.
+    Clear-ManagedSecrets $Release
     foreach ($name in (Get-SecretNames $Release)) {
         if (Test-Path -LiteralPath (Join-Path $State ("provider-$name.dpapi")) -PathType Leaf) {
             Set-Item -Path ('Env:' + $name) -Value (Read-Secret ("provider-$name"))
@@ -581,22 +591,22 @@ switch ($Action) {
         Write-Output "Provider secrets present: $(Get-PresentSecrets $release)"
     }
     'MigrateHistory' {
-        # Applies the release's History migrations to the company PostgreSQL database.
+        # Applies this release's History migrations to the company database named by -Database.
+        if ($Database -notmatch '^[a-z0-9.:\[\]-]+:[0-9]+/[A-Za-z0-9_.-]+$') {
+            throw 'Provide -Database host:port/database for the intended company History database.'
+        }
         $release = Get-Release
         Assert-TasksStopped
         Get-Config $release | Out-Null
-        $env:DATABASE_URL = Read-Secret 'provider-DATABASE_URL'
-        $env:PGOPTIONS = '-c lock_timeout=5s -c statement_timeout=60s'
-        Push-Location (Join-Path $release 'services\engine')
+        Clear-ManagedSecrets $release
         try {
-            & (Get-Python $release) -m alembic upgrade head
-            if ($LASTEXITCODE -ne 0) { throw 'History migration failed; the database was left at its previous revision.' }
-            & (Get-Python $release) -m alembic current
+            $env:DATABASE_URL = Read-Secret 'provider-DATABASE_URL'
+            $result = & (Get-Python $release) (Join-Path $release 'launcher\windows\migrate_history.py') --database $Database
+            $code = $LASTEXITCODE
+            Write-Output $result
+            if ($code -ne 0) { throw 'History migration did not complete; see the result above.' }
         }
-        finally {
-            Pop-Location
-            Remove-Item Env:DATABASE_URL, Env:PGOPTIONS -ErrorAction SilentlyContinue
-        }
+        finally { Clear-ManagedSecrets $release; Remove-Item Env:PGOPTIONS -ErrorAction SilentlyContinue }
     }
     'Recover' {
         $release = Get-Release
@@ -676,6 +686,7 @@ switch ($Action) {
     }
     'RunAgent' {
         $release = Get-Release
+        Clear-ManagedSecrets $release
         $config = Get-Config $release
         if (-not $config.agent.enabled) { throw 'Agent is disabled.' }
         Set-Environment $config
@@ -713,6 +724,7 @@ switch ($Action) {
     }
     'RunCutoff' {
         $release = Get-Release
+        Clear-ManagedSecrets $release
         $config = Get-Config $release
         if ($config.environment.VSIGNAL_WINDOWS_SESSIONS -ne 'true' -or -not $config.agent.enabled) {
             throw 'Windows session cutoff is not configured.'

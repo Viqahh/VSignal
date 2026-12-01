@@ -106,7 +106,7 @@ unknown keys refused). Engine/web examples: `.env.example`,
 | `AI_PROVIDER` | engine; VPS `settings.json` (allow-listed) | No | unset ⇒ `GEMINI` (`gemini-3.5-flash-lite`, fallback `gemini-3.8-flash`); `OPENAI` selects OpenAI |
 | `BINANCE_BASE_URL` | engine; VPS `settings.json` (two official hosts only) | No | `https://api.binance.com`; use `https://data-api.binance.vision` where the network blocks the former |
 | `VSIGNAL_HISTORY_SIGNING_KEY` | engine secret; VPS: DPAPI | Yes for AI Explanation, Chart Review capture and History | ≥ 32 bytes (`openssl rand -hex 32`), unique per deployment; absent ⇒ no snapshot/capture tokens, so AI Explanation and Save to History are unavailable |
-| `DATABASE_URL` | engine secret; VPS: DPAPI, company PostgreSQL | Yes for History | PostgreSQL URL (`sslmode=require` unless loopback); schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
+| `DATABASE_URL` | engine secret; VPS: DPAPI, company PostgreSQL | Yes for History | PostgreSQL URL, strictly parsed (`sslmode=require`/`verify-full` unless loopback; no host/port/dbname/options overrides); schema at `alembic` head (section 12b); absent or behind ⇒ History answers 503 `HISTORY_UNAVAILABLE` |
 | `VSIGNAL_FORWARD_ANALYTICS_EXPOSED`, `VSIGNAL_PERFORMANCE_UI_ENABLED` | engine / web | No | `false`; public Signal Performance stays disabled |
 
 Secret ownership: IT owns the VPS account, DPAPI secrets, certificates, vault,
@@ -220,7 +220,8 @@ IT never touches it. Criteria and evidence:
 - [ ] Exact release SHA checked out, clean; `Install` completed; send gates printed `False`.
 - [ ] `validate_config.py` VALID for the company settings; source `VENDOR`.
 - [ ] `Configure -ProviderSecrets` stored the company secrets; `Status` lists their names only; no secret in `settings.json`, logs or history.
-- [ ] `MigrateHistory` printed `0007_history_analysis_v3_type (head)` on the company PostgreSQL (backup taken first).
+- [ ] `MigrateHistory -Database <host:port/db>` printed `MIGRATED` with `after` = `head` = `0007_history_analysis_v3_type` on the company PostgreSQL (backup taken first).
+- [ ] With a provider secret removed (`-`) and the same name set as a machine variable, the engine reports that provider unavailable (fail-closed).
 - [ ] Through the VPS engine: Analysis, Signal AI (incl. AI Explanation), Scanner, Chart Review, History save/list/retrieve and Gold Monitor work.
 - [ ] Two dedicated portable terminals; Algo Trading off on the reference terminal.
 - [ ] HTTPS `/health` OK; unauthenticated `/api/v1` returns 401.

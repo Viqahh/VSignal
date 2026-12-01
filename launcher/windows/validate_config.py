@@ -9,7 +9,7 @@ import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from app.cross_asset.errors import CrossAssetError
 from app.cross_asset.mt5_reference import (
@@ -67,16 +67,44 @@ def check_secret(name: str, value: str) -> None:
     if name == "VSIGNAL_HISTORY_SIGNING_KEY" and len(value.encode()) < 32:
         raise InvalidConfig(f"{name} must be at least 32 bytes")
     if name == "DATABASE_URL":
+        database_target(value)
+
+
+#: libpq query parameters that cannot redirect the connection or weaken TLS.
+_DB_PARAMS = {"sslmode", "channel_binding", "connect_timeout", "application_name"}
+_REMOTE_SSLMODES = {"require", "verify-full"}
+_LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+
+
+def database_target(value: str) -> str:
+    """Validate a History DATABASE_URL strictly; return `host:port/database`.
+
+    Errors are fixed messages: no part of the value (credentials included) is
+    ever echoed or chained.
+    """
+    problem = "DATABASE_URL is not a valid PostgreSQL URL"
+    try:
         url = urlsplit(value)
-        loopback = url.hostname in ("127.0.0.1", "localhost", "::1")
-        if (url.scheme not in ("postgresql", "postgres") or not url.hostname
-                or not url.username or not url.password or url.path in ("", "/")
-                or (not loopback and "sslmode=require" not in url.query
-                    and "sslmode=verify-full" not in url.query)):
-            raise InvalidConfig(
-                f"{name} must be a PostgreSQL URL with user, password and database, "
-                "and sslmode=require unless loopback"
-            )
+        params = parse_qsl(url.query, keep_blank_values=True, strict_parsing=bool(url.query))
+        host, port, database = url.hostname, url.port or 5432, url.path.removeprefix("/")
+        username, password = url.username, url.password
+    except Exception:  # noqa: BLE001 - any parse failure is one refusal
+        raise InvalidConfig(problem) from None
+    keys = [key for key, _ in params]
+    query = dict(params)
+    if (url.scheme not in ("postgresql", "postgres") or not host or "," in url.netloc
+            or not (host == "::1" or re.fullmatch(r"[a-z0-9.-]{1,253}", host))
+            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,63}", database)
+            or not username or not password
+            or url.fragment or len(keys) != len(set(keys))):
+        raise InvalidConfig(problem)
+    if set(keys) - _DB_PARAMS:
+        raise InvalidConfig("DATABASE_URL has a parameter that is not allowed")
+    if query.get("sslmode", "require") not in _REMOTE_SSLMODES | {"disable", "prefer"}:
+        raise InvalidConfig("DATABASE_URL has an unsupported sslmode")
+    if host not in _LOOPBACK and query.get("sslmode") not in _REMOTE_SSLMODES:
+        raise InvalidConfig("DATABASE_URL needs sslmode=require or verify-full for a remote host")
+    return f"{host}:{port}/{database}"
 
 
 def validate(document: object, *, live_reference: bool = False) -> dict:
