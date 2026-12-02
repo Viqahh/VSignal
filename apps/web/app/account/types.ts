@@ -19,7 +19,7 @@ export type Monitoring = {
   enabled: boolean;
   state: MonitoringState;
   detail: string;
-  approval?: { approval_id: string | null; valid_until_utc: string | null; active: boolean };
+  approval?: { approval_id: string | null; valid_from_utc?: string | null; valid_until_utc: string | null; active: boolean };
   decision?: {
     verification: string | null;
     reason: string | null;

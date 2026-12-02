@@ -79,6 +79,7 @@ def run_cycle(
     *,
     clock: Clock | None = None,
     bar_open_utc: datetime | None = None,
+    unavailable_reason: str | None = None,
 ) -> dict:
     """Run at most one cycle for the journal timeframe's latest completed candle.
 
@@ -129,6 +130,8 @@ def run_cycle(
             verification, reason, direction = "UNAVAILABLE", POLICY_TIMEFRAME_REASON, "NONE"
         else:
             verification, reason, direction = offline_verdict(journal, policy, bar_open, now)
+            if reason == UNEVALUATED_REASON and unavailable_reason:
+                reason = unavailable_reason
         if completed_bar(tick(), timeframe) != bar_open:
             # The candle rolled over while this cycle ran, so the verdict is
             # about a candle that is no longer the one being claimed.

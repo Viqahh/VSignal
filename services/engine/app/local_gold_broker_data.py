@@ -64,6 +64,7 @@ class BrokerCandleGateway:
         # Contiguity is judged in raw broker time, because the broker's own
         # session schedule is in raw broker seconds.
         latest = self._journal.latest()
+        full_history = rows
         rows = _run_to_newest(rows, step, timeframe,
                               latest.sessions if latest is not None else None)
         candles: list[CrossAssetCandle] = []
@@ -87,9 +88,13 @@ class BrokerCandleGateway:
         if candles and origins.get(candles[-1].open_time) != "CAPTURE":
             raise InsufficientBrokerHistory(NEWEST_BAR_NOT_LIVE)
         if len(candles) < MINIMUM_BROKER_CANDLES:
+            gap = (f"; broker history has an open-session gap between "
+                   f"{full_history[-len(rows) - 1]['bar_open_server']} and "
+                   f"{rows[0]['bar_open_server']} (broker time)"
+                   if len(full_history) > len(rows) else "")
             raise InsufficientBrokerHistory(
                 f"{INSUFFICIENT_HISTORY}: {len(candles)} of {MINIMUM_BROKER_CANDLES} "
-                f"{timeframe} bars observed"
+                f"consecutive {timeframe} bars observed{gap}"
             )
         return tuple(candles[-limit:] if limit else candles)
 

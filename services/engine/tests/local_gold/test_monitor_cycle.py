@@ -244,6 +244,15 @@ def test_a_verdict_for_another_candle_is_never_recorded_under_this_bar(
     ]
 
 
+def test_current_check_reason_is_recorded_without_promoting_verification(tmp_path: Path):
+    journal = armed(tmp_path)
+    reason = "Not enough completed broker candles to decide: 54 of 60 consecutive M15 bars observed"
+    outcome = run_cycle(journal, alert_policy, clock=lambda: NOW, unavailable_reason=reason)
+    assert (outcome["verification"], outcome["reason"], outcome["direction"]) == (
+        "UNAVAILABLE", reason, "NONE")
+    assert cycles(journal)[-1][1:4] == ("UNAVAILABLE", reason, "NONE")
+
+
 def test_a_comparison_from_other_evidence_or_another_policy_is_not_this_candles(
     tmp_path: Path
 ):

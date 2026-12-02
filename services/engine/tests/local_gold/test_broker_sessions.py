@@ -143,6 +143,10 @@ def test_an_unscheduled_gap_still_breaks_the_run(tmp_path: Path):
         fetched(journal, "H1")
     kept = int(str(refused.value).split(":")[1].split("of")[0])
     assert 0 < kept < MINIMUM_BROKER_CANDLES
+    assert "consecutive H1 bars" in str(refused.value)
+    assert "open-session gap between" in str(refused.value)
+    assert (midday - timedelta(hours=1)).isoformat(" ") in str(refused.value)
+    assert (midday + timedelta(hours=1)).isoformat(" ") in str(refused.value)
 
 
 def test_the_series_still_ends_at_a_live_capture(tmp_path: Path):

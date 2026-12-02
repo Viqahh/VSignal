@@ -366,7 +366,9 @@ def test_every_operation_state_is_told_apart(c, monkeypatch):
     agents = [{"agent_id": "a1", "state": "LIVE"}]
 
     def state(at=now, agents=agents, read=0, tick=0, approved=True, on=True, **extra):
-        approval = type("A", (), {"current": lambda _s, _n: approved, "valid_until_utc": now})()
+        approval = type("A", (), {"current": lambda _s, _n: approved,
+                                   "valid_from_utc": now - timedelta(hours=1),
+                                   "valid_until_utc": now})()
         monkeypatch.setattr(Workspace, "read_only_full_book_approval", lambda _s: approval)
         settings = {"monitoring:M15": "ON" if on else "OFF", "host:report": json.dumps({
             "agent_id": "a1", "at": at.isoformat(),
@@ -385,3 +387,39 @@ def test_every_operation_state_is_told_apart(c, monkeypatch):
     assert state(tick=90) == "DATA_STALE"
     assert state(observing_since_utc=(now - timedelta(hours=1)).isoformat()) == "CANDLE_MISSED"
     assert store and user
+
+
+def test_active_demo_grant_replaces_ended_monitoring_summary(c, monkeypatch):
+    from types import SimpleNamespace
+
+    ws = c.t["ws"]
+    now = datetime.now(UTC).replace(microsecond=0)
+    stale = {"session_id": "old", "deadline_utc": (now - timedelta(days=1)).isoformat(),
+             "ended_reason": "DEADLINE"}
+    grant = SimpleNamespace(session_id="demo-current", valid_from_utc=now - timedelta(minutes=5),
+                            valid_until_utc=now + timedelta(minutes=30))
+    expired = SimpleNamespace(current=lambda at: False, valid_from_utc=now - timedelta(days=2),
+                              valid_until_utc=now - timedelta(days=1))
+    monkeypatch.setattr(Workspace, "read_only_full_book_approval", lambda _s: expired)
+    monkeypatch.setattr(Workspace, "demo_session_grant", lambda _s: grant)
+    result = operation.view(ws, {"operation:session": json.dumps(stale)}, [], now)["session"]
+    assert result["session_id"] == "demo-current"
+    assert result["kind"] == "DEMO_EXECUTION"
+    assert result["deadline_utc"] == grant.valid_until_utc.isoformat()
+    assert result["ended_reason"] is None
+
+
+def test_active_read_only_grant_replaces_ended_summary(c, monkeypatch):
+    from types import SimpleNamespace
+
+    ws = c.t["ws"]
+    now = datetime.now(UTC).replace(microsecond=0)
+    grant = SimpleNamespace(current=lambda at: True, valid_from_utc=now - timedelta(minutes=5),
+                            valid_until_utc=now + timedelta(minutes=30))
+    monkeypatch.setattr(Workspace, "read_only_full_book_approval", lambda _s: grant)
+    monkeypatch.setattr(Workspace, "demo_session_grant", lambda _s: None)
+    result = operation.view(ws, {"operation:session": json.dumps({"ended_reason": "DEADLINE"})},
+                            [], now)["session"]
+    assert result["kind"] == "READ_ONLY_MONITORING"
+    assert result["deadline_utc"] == grant.valid_until_utc.isoformat()
+    assert result["ended_reason"] is None

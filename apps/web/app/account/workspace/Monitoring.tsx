@@ -29,11 +29,14 @@ const RECOVERY: Record<string, string> = { NONE: "no disruption", RECOVERED: "re
 function Operation({ item }: { item: NonNullable<Dashboard["operation"]> }) {
   const [title, detail] = OPERATION[item.state] ?? [item.state, ""];
   const good = item.state === "OBSERVING" || item.state === "MARKET_CLOSED";
-  const until = item.session.ended_reason ? null : item.session.deadline_utc;
+  const until = item.state === "NOT_AUTHORIZED" || item.state === "AUTHORIZATION_EXPIRED"
+    || item.session.ended_reason ? null : item.session.deadline_utc;
+  const session = item.session.kind === "DEMO_EXECUTION" ? "Demo execution" : "Read-only monitoring";
   return (
     <Panel title="Operational status" icon={<Activity size={18} />} aside={<Badge kind={good ? "ok" : "warn"}>{title}</Badge>}>
       <p className="text-sm text-secondary-foreground">{detail}</p>
       <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Figure label="Session" value={until ? session : "No active session"} />
         <Figure label="Authorization until" value={until ? `${wib(until)} WIB` : "no session"}
           note={item.session.max_until_utc ? `extension limit ${wib(item.session.max_until_utc)} WIB` : undefined} />
         <Figure label="Market" value={item.market === "OPEN" ? "open" : item.market === "CLOSED" ? "closed" : "unknown"} />
@@ -60,6 +63,10 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
           const ok = approved(item);
           const state = monitoringState(item);
           const decision = item.decision;
+          const started = item.approval?.valid_from_utc;
+          const current = (at: string | null | undefined) =>
+            ok && !!started && !!at && Date.parse(at) >= Date.parse(started);
+          const historicalDecision = !!decision?.checked_at_utc && !current(decision.checked_at_utc);
           return (
             <Panel key={frame} title={`Monitoring ${frame}`} icon={<Activity size={18} />}
               aside={<Badge kind={badge(state)}>{label(state)}</Badge>}>
@@ -93,9 +100,10 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
               <dl className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">
                 <Figure label="Latest decision" value={label(decision?.direction)}
                   tone={decision?.direction === "BUY" ? "positive" : decision?.direction === "SELL" ? "negative" : undefined}
-                  note={decision?.reason ? label(decision.reason) : "No decision yet"} />
+                  note={historicalDecision ? `Previous session · ${label(decision?.reason)}`
+                    : decision?.reason ? label(decision.reason) : "No decision yet"} />
                 <Figure label="Verification" value={label(decision?.verification)}
-                  note={decision?.bar_open_utc ? `candle ${wib(decision.bar_open_utc)} WIB` : "No candle yet"} />
+                  note={decision?.bar_open_utc ? `${historicalDecision ? "Previous session · " : ""}candle ${wib(decision.bar_open_utc)} WIB` : "No candle yet"} />
                 <Figure label="Analysis entry price" value={decision?.entry ?? "—"}
                   note={decision?.quote_eligibility ? `quote eligibility: ${label(decision.quote_eligibility)}` : undefined} />
                 <Figure label="Latest check" value={decision?.checked_at_utc ? `${wib(decision.checked_at_utc)} WIB` : "—"} />
@@ -122,7 +130,7 @@ export function Monitoring({ dashboard, busy, act }: { dashboard: Dashboard; bus
                   <thead><tr>{["Candle (WIB)", "Verification", "Direction", "Reason"].map((name) => <th key={name} scope="col">{name}</th>)}</tr></thead>
                   <tbody>{item.cycles!.slice(0, 12).map((cycle) => <tr key={`${cycle.bar_open_utc}-${cycle.recorded_utc}`}>
                     <td data-label="Candle (WIB)">{wib(cycle.bar_open_utc)}</td>
-                    <td data-label="Verification"><Badge kind={badge(cycle.verification)}>{label(cycle.verification)}</Badge></td>
+                    <td data-label="Verification"><Badge kind={badge(cycle.verification)}>{label(cycle.verification)}</Badge>{!current(cycle.recorded_utc) && <span className="ml-2 text-xs text-secondary-foreground">Previous session</span>}</td>
                     <td data-label="Direction">{label(cycle.direction)}</td>
                     <td data-label="Reason" className="text-secondary-foreground">{label(cycle.reason)}</td>
                   </tr>)}</tbody>

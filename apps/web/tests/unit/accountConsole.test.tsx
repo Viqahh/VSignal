@@ -223,6 +223,39 @@ describe("account console", () => {
     expect(await screen.findByText(/This state comes from the last failed verification cycle/)).toBeTruthy();
   });
 
+  it("shows the active Demo session and labels earlier verification", async () => {
+    const old = "2026-12-01T05:00:04Z";
+    fetchMock.mockImplementation(() => answer(dashboard({
+      operation: {
+        state: "OBSERVING", market: "OPEN",
+        session: { kind: "DEMO_EXECUTION", deadline_utc: "2026-12-02T07:31:46Z" },
+        recovery: { state: "NONE" },
+        timeframes: {
+          M15: { enabled: true, last_observation_utc: null, next_utc: null, missed_candle_utc: null },
+          H1: { enabled: true, last_observation_utc: null, next_utc: null, missed_candle_utc: null },
+        },
+      },
+      monitoring: { M15: monitoring(), H1: monitoring({
+        enabled: true, state: "RUNNING", detail: "Waiting for this session's first H1 cycle.",
+        approval: { approval_id: "current", valid_from_utc: "2026-12-02T06:31:46Z",
+          valid_until_utc: "2026-12-02T07:31:46Z", active: true },
+        decision: { verification: "BROKER_VERIFIED", reason: "Old decision", direction: "NO_TRADE",
+          entry: null, bar_open_utc: "2026-12-01T04:00:00Z", quote_eligibility: null,
+          checked_at_utc: old },
+        cycles: [{ bar_open_utc: "2026-12-01T04:00:00Z", recorded_utc: old,
+          verification: "UNAVAILABLE", reason: "Old failure", direction: "NONE", alert: "NONE" }],
+      }) },
+    })));
+    render(<AccountConsole />);
+    await screen.findByRole("heading", { name: "Gold Monitor" });
+    open("Monitoring");
+    expect(await screen.findByText("Demo execution")).toBeTruthy();
+    expect(screen.getAllByText(/2:31 PM WIB/).length).toBeGreaterThan(0);
+    const h1 = within(screen.getByRole("region", { name: "Monitoring H1" }));
+    expect(h1.getAllByText(/Previous session/).length).toBeGreaterThan(0);
+    expect(h1.getByText(/Waiting for this session's first H1 cycle/)).toBeTruthy();
+  });
+
   it("prepares a private MT5 Mobile ID without claiming delivery", async () => {
     fetchMock.mockImplementation((url: string) => url.endsWith("/alerts-mobile")
       ? answer({ enabled: true, state: "PREPARED_DISABLED" })
