@@ -56,9 +56,20 @@ def view(workspace: Workspace, settings: dict[str, str], agents: list[dict],
     approval = workspace.read_only_full_book_approval()
     demo = workspace.demo_session_grant()
     authorized = approval is not None and approval.current(now)
-    if approval is None and demo is not None:  # a Demo session observes the same candles
+    if demo is not None and demo.valid_from_utc <= now <= demo.valid_until_utc:
         approval = demo
-        authorized = demo.valid_from_utc <= now <= demo.valid_until_utc
+        authorized = True
+    if authorized and approval is demo:
+        record = {"session_id": demo.session_id, "kind": "DEMO_EXECUTION",
+                  "started_utc": demo.valid_from_utc.isoformat(),
+                  "deadline_utc": demo.valid_until_utc.isoformat()}
+    elif authorized:
+        if record.get("ended_reason") or (record.get("deadline_utc") and
+                                          _time(record["deadline_utc"]) != approval.valid_until_utc):
+            record = {}
+        record = {**record, "kind": record.get("kind") or "READ_ONLY_MONITORING",
+                  "started_utc": approval.valid_from_utc.isoformat(),
+                  "deadline_utc": approval.valid_until_utc.isoformat()}
     frames = [frame for frame in TIMEFRAMES if monitoring_enabled(settings, frame)]
     sessions, offset = market_hours.calendar(workspace.demo_state_path())
     market = market_hours.open_at(sessions, offset, now)

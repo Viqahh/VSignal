@@ -406,7 +406,12 @@ def observe(
 
     bar = completed_bar(moment, timeframe)
     try:
-        cycle = run_cycle(journal, lambda: policy, bar_open_utc=bar)
+        cycle = run_cycle(
+            journal, lambda: policy, bar_open_utc=bar,
+            unavailable_reason=(str(view.get("reason"))
+                                if source.provenance == "MT5_BROKER"
+                                and view.get("verification") == "UNAVAILABLE" else None),
+        )
     except CandleMismatch as refusal:
         # The boundary moved between the capture and the cycle. Nothing was
         # claimed or recorded for either candle; the next pass takes the new one.

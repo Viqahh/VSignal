@@ -2277,6 +2277,11 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             state, detail = "DEGRADED", (
                 "No agent is reporting for this account, so nothing is observing."
             )
+        elif history and datetime.fromisoformat(history[0]["recorded_utc"]) < policy.valid_from_utc:
+            state, detail = "RUNNING", (
+                f"Waiting for this session's first {timeframe} cycle. "
+                f"The previous result was recorded {history[0]['recorded_utc']}."
+            )
         elif history and history[0]["verification"] not in ("VERIFIED", "BROKER_VERIFIED"):
             state, detail = "DEGRADED", (
                 f"The last {timeframe} cycle was {history[0]['verification']}: "
@@ -2292,6 +2297,7 @@ def _dashboard(store: Store, principal: Principal, workspace: Workspace) -> dict
             "detail": detail,
             "approval": {
                 "approval_id": policy.approval_id if policy else None,
+                "valid_from_utc": policy.valid_from_utc.isoformat() if policy else None,
                 "valid_until_utc": policy.valid_until_utc.isoformat() if policy else None,
                 "active": approved,
             },

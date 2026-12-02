@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from app.api.platform import _latest
 from app.local_gold import completed_bar
+from app.platform.workspace import Workspace
 
 
 def _armed(account, timeframes=("M15",)):
@@ -191,6 +192,22 @@ def test_the_dashboard_reports_no_agent_as_degraded_rather_than_running(account)
     assert monitoring["enabled"] is True
     assert monitoring["state"] == "DEGRADED"
     assert "No agent is reporting" in monitoring["detail"]
+
+
+def test_previous_cycle_does_not_degrade_a_new_approval(account, monkeypatch):
+    account.approve("M15")
+    account.monitor("M15")
+    account.enroll_agent()
+    assert account.observe().status_code == 200
+    policy = Workspace.policy
+    new_start = datetime.now(UTC)
+    monkeypatch.setattr(Workspace, "policy", lambda self, tf: (
+        policy(self, tf).model_copy(update={"valid_from_utc": new_start})
+        if tf == "M15" else policy(self, tf)))
+    frame = account.dashboard()["monitoring"]["M15"]
+    assert frame["state"] == "RUNNING"
+    assert "previous result" in frame["detail"]
+    assert frame["approval"]["valid_from_utc"] == new_start.isoformat()
 
 
 def test_latest_attempt_uses_confirmed_not_placed_order_status():
