@@ -332,7 +332,7 @@ struct Content: View {
             dot("Engine", doc["services"]["engine"].on)
             dot("Website", doc["services"]["web"].on)
             dot("Host", doc["services"]["host"].on)
-            dot("Terminal data", account["local"]["fresh"].on || account["connection"].text == "LIVE")
+            dot("Terminal data", doc["terminal_data_fresh"].on)
             Button("Open Website") {
                 if let url = URL(string: doc["url"].text ?? "") { NSWorkspace.shared.open(url) }
             }.buttonStyle(Press(strong: true)).disabled(!doc["services"]["web"].on)
@@ -364,9 +364,9 @@ struct Content: View {
 
     var broker: some View {
         let terminal = account["local"].exists ? account["local"] : account["terminal"]
-        let live = account["local"]["fresh"].on || account["connection"].text == "LIVE"
+        let fresh = doc["terminal_data_fresh"].on
         return Panel(title: "Broker & Accounts",
-                     badge: live ? ("Terminal connected", good) : ("Terminal data stale", bad)) {
+                     badge: fresh ? ("Terminal data fresh", good) : ("Terminal data stale", bad)) {
             ForEach(Array(doc["accounts"].list.enumerated()), id: \.offset) { _, item in
                 HStack {
                     Image(systemName: item["active"].on ? "largecircle.fill.circle" : "circle")

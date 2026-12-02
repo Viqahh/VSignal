@@ -149,6 +149,9 @@ def status() -> dict:
         "evidence": None, "hub": hub(), "onboarding": onboarding.status(),
         "monitoring_policy_until": policy_until(),
     }
+    answer["terminal_data_fresh"] = any(
+        item["name"] == answer["profile"] and item.get("data_fresh", False)
+        for item in answer["onboarding"]["terminals"])
     store, who = principal()
     if who is None:
         return answer

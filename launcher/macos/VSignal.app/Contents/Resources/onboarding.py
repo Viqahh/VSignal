@@ -212,6 +212,11 @@ def stage(name: str, now: datetime) -> dict:
         one = abs(now - datetime.fromisoformat(seen["read_at_utc"])) <= FRESH
     except (OSError, ValueError, KeyError, TypeError):
         one = False
+    try:
+        item["data_fresh"] = (fresh and one and
+                              abs(now - datetime.fromisoformat(book["tick_at_utc"])) <= FRESH)
+    except (KeyError, ValueError, TypeError):
+        item["data_fresh"] = False
     if not item["running"] and not fresh:
         return {**item, "step": "OPEN_TERMINAL"}
     if not one:
