@@ -73,7 +73,7 @@ let words: [String: String] = [
     "CAPABLE": "Broker specifications supported", "POLICY": "Owner Demo authorization valid", "SETTINGS": "Settings within authorization limits",
     "MONITORING_APPROVAL": "Monitoring approval valid", "EA": "Victory AI EA ready",
     "RECONCILED": "Broker positions match records", "NO_READ_ONLY_SESSION": "No read-only session",
-    "TRADER_NOT_UP": "trading component is not running", "HUB_MISSING": "Victory AI EA is not attached; select Upgrade to one EA in Broker & Accounts",
+    "TRADER_NOT_UP": "trading component is not running", "HUB_MISSING": "Victory AI EA is not reporting; check its attachment in MetaTrader",
     "HUB_NOT_READY": "Victory AI EA is not registered for this account", "HUB_WRONG_ACCOUNT": "terminal is signed in to another account or is not Demo",
     "HUB_OUTDATED": "older version; upgrade available", "TERMINAL_OFFLINE": "terminal is not connected to the broker",
     "ALGO_TRADING_OFF": "enable Algo Trading in the MT5 toolbar",
@@ -332,7 +332,7 @@ struct Content: View {
             dot("Engine", doc["services"]["engine"].on)
             dot("Website", doc["services"]["web"].on)
             dot("Host", doc["services"]["host"].on)
-            dot("Terminal", account["local"]["fresh"].on || account["connection"].text == "LIVE")
+            dot("Terminal data", account["local"]["fresh"].on || account["connection"].text == "LIVE")
             Button("Open Website") {
                 if let url = URL(string: doc["url"].text ?? "") { NSWorkspace.shared.open(url) }
             }.buttonStyle(Press(strong: true)).disabled(!doc["services"]["web"].on)

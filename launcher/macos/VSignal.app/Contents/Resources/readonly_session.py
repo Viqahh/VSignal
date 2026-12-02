@@ -240,7 +240,7 @@ WORDS = (
                                 "try again in one minute"),
     ("TRADER_NOT_UP", "the trading component is not running in the terminal; ensure the terminal is open "
                       "and the Victory AI EA is attached"),
-    ("HUB_MISSING", "Victory AI EA is not attached in this terminal"),
+    ("HUB_MISSING", "Victory AI EA is not reporting; check its attachment in MetaTrader"),
     ("HUB_OUTDATED", "Terminal EA is outdated; select Upgrade to one EA in Broker & Accounts"),
     ("HUB_NOT_READY", "Victory AI EA is not registered for this account; open Broker & Accounts"),
     ("HUB_WRONG_ACCOUNT", "terminal is signed in to another account or is not Demo"),
