@@ -378,16 +378,22 @@ def test_a_tampered_or_foreign_grant_never_sends_and_the_cutoff_ends_it(native):
 
 
 def test_the_cutoff_ends_at_its_deadline_without_engine_or_browser(native, monkeypatch):
-    ds, ws = native["ds"], native["ws"]
+    ds, ws, files = native["ds"], native["ws"], native["files"]
     started(native)
     ds.watch()
     assert ws.demo_session_grant_path().exists()
+    hub = (files / "VSignalHub.json").read_bytes()
+    book = (files / "VSignalDemoState.json").read_bytes()
     later = NOW() + timedelta(minutes=31)
     monkeypatch.setattr(native["rs"], "now_utc", lambda: later)
     ds.watch()
     ended = json.loads(ds.ledger_path().read_text().splitlines()[-1])
     assert ended["reason"] == "DEADLINE"
     assert not any(path.exists() for path in ds.grant_files(ws))
+    assert (files / "VSignalHub.json").read_bytes() == hub
+    assert (files / "VSignalDemoState.json").read_bytes() == book
+    assert sys.modules["workers"].current() == {"m15", "h1"}
+    assert sys.modules["workers"].report("hub", NOW())["connected"] is True
 
 
 def test_a_grant_never_crosses_users_and_the_website_cannot_mint_one(native, client):
